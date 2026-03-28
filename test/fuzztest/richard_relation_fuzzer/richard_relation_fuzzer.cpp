@@ -1,0 +1,1200 @@
+/*
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "richard_relation_fuzzer.h"
+
+#include <fuzzer/FuzzedDataProvider.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "data_asset.h"
+#include "oh_data_value.h"
+#include "oh_data_values.h"
+#include "oh_data_values_buckets.h"
+#include "oh_predicates.h"
+#include "oh_rdb_crypto_param.h"
+#include "oh_rdb_types.h"
+#include "oh_value_object.h"
+#include "relational_store.h"
+
+namespace OHOS {
+namespace {
+constexpr char kIdentifierAlphabet[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
+
+constexpr std::array<FuzzStage, static_cast<size_t>(FuzzStage::Count)> kFuzzStages = {
+    FuzzStage::Asset,
+    FuzzStage::DataValue,
+    FuzzStage::DataValues,
+    FuzzStage::Bucket,
+    FuzzStage::VBuckets,
+    FuzzStage::Predicate,
+    FuzzStage::Crypto,
+    FuzzStage::ConfigAndReturning,
+};
+
+constexpr std::array<ValueKind, static_cast<size_t>(ValueKind::Count)> kValueKinds = {
+    ValueKind::Null,
+    ValueKind::Int64,
+    ValueKind::Real,
+    ValueKind::Text,
+    ValueKind::Blob,
+    ValueKind::Asset,
+    ValueKind::Assets,
+    ValueKind::FloatVector,
+    ValueKind::UnlimitedInt,
+};
+
+constexpr std::array<PredicateKind, static_cast<size_t>(PredicateKind::Count)> kPredicateKinds = {
+    PredicateKind::EqualTo,
+    PredicateKind::NotEqualTo,
+    PredicateKind::BeginWrap,
+    PredicateKind::EndWrap,
+    PredicateKind::OrOperate,
+    PredicateKind::AndOperate,
+    PredicateKind::IsNull,
+    PredicateKind::IsNotNull,
+    PredicateKind::Like,
+    PredicateKind::Between,
+    PredicateKind::NotBetween,
+    PredicateKind::GreaterThan,
+    PredicateKind::LessThan,
+    PredicateKind::GreaterThanOrEqualTo,
+    PredicateKind::LessThanOrEqualTo,
+    PredicateKind::OrderBy,
+    PredicateKind::Distinct,
+    PredicateKind::Limit,
+    PredicateKind::Offset,
+    PredicateKind::GroupBy,
+    PredicateKind::In,
+    PredicateKind::NotIn,
+    PredicateKind::Clear,
+};
+
+constexpr std::array<AssetStatusKind, static_cast<size_t>(AssetStatusKind::Count)> kAssetStatusKinds = {
+    AssetStatusKind::Null,
+    AssetStatusKind::Normal,
+    AssetStatusKind::Insert,
+    AssetStatusKind::Update,
+    AssetStatusKind::Delete,
+    AssetStatusKind::Abnormal,
+    AssetStatusKind::Downloading,
+};
+
+constexpr std::array<OrderKind, static_cast<size_t>(OrderKind::Count)> kOrderKinds = {
+    OrderKind::Asc,
+    OrderKind::Desc,
+};
+
+constexpr std::array<int, 4> kSecurityLevels = {
+    static_cast<int>(S1),
+    static_cast<int>(S2),
+    static_cast<int>(S3),
+    static_cast<int>(S4),
+};
+
+constexpr std::array<int, 5> kSecurityAreas = {
+    static_cast<int>(RDB_SECURITY_AREA_EL1),
+    static_cast<int>(RDB_SECURITY_AREA_EL2),
+    static_cast<int>(RDB_SECURITY_AREA_EL3),
+    static_cast<int>(RDB_SECURITY_AREA_EL4),
+    static_cast<int>(RDB_SECURITY_AREA_EL5),
+};
+
+constexpr std::array<int, 2> kDbTypes = {
+    static_cast<int>(RDB_SQLITE),
+    static_cast<int>(RDB_CAYLEY),
+};
+
+constexpr std::array<Rdb_Tokenizer, 3> kTokenizers = {
+    RDB_NONE_TOKENIZER,
+    RDB_ICU_TOKENIZER,
+    RDB_CUSTOM_TOKENIZER,
+};
+
+constexpr std::array<Rdb_EncryptionAlgo, 3> kEncryptionAlgos = {
+    RDB_AES_256_GCM,
+    RDB_AES_256_CBC,
+    RDB_PLAIN_TEXT,
+};
+
+constexpr std::array<Rdb_HmacAlgo, 3> kHmacAlgos = {
+    RDB_HMAC_SHA1,
+    RDB_HMAC_SHA256,
+    RDB_HMAC_SHA512,
+};
+
+constexpr std::array<Rdb_KdfAlgo, 3> kKdfAlgos = {
+    RDB_KDF_SHA1,
+    RDB_KDF_SHA256,
+    RDB_KDF_SHA512,
+};
+
+constexpr std::array<int64_t, 4> kValidPageSizes = {
+    1024,
+    2048,
+    4096,
+    8192,
+};
+
+template<typename T, size_t N>
+T ConsumeFromArray(FuzzedDataProvider &provider, const std::array<T, N> &values)
+{
+    const size_t index = provider.ConsumeIntegralInRange<size_t>(0, N - 1);
+    return values[index];
+}
+
+std::string ConsumeIdentifier(FuzzedDataProvider &provider, size_t maxLength)
+{
+    const size_t alphabetLength = sizeof(kIdentifierAlphabet) - 1;
+    const size_t length = provider.ConsumeIntegralInRange<size_t>(1, maxLength);
+    std::string identifier;
+    identifier.reserve(length);
+    for (size_t i = 0; i < length; ++i) {
+        const size_t index = provider.ConsumeIntegralInRange<size_t>(0, alphabetLength - 1);
+        identifier.push_back(kIdentifierAlphabet[index]);
+    }
+    return identifier;
+}
+
+std::string ConsumeText(FuzzedDataProvider &provider, size_t maxLength)
+{
+    return provider.ConsumeRandomLengthString(maxLength);
+}
+
+std::vector<uint8_t> ConsumeBlob(FuzzedDataProvider &provider)
+{
+    const size_t length = provider.ConsumeIntegralInRange<size_t>(1, kMaxBlobLength);
+    return provider.ConsumeBytes<uint8_t>(length);
+}
+
+std::vector<float> ConsumeFloatVector(FuzzedDataProvider &provider)
+{
+    const size_t length = provider.ConsumeIntegralInRange<size_t>(1, kMaxFloatVectorLength);
+    std::vector<float> values(length);
+    for (float &value : values) {
+        value = provider.ConsumeFloatingPoint<float>();
+    }
+    return values;
+}
+
+std::vector<uint64_t> ConsumeBigIntLimbs(FuzzedDataProvider &provider)
+{
+    const size_t length = provider.ConsumeIntegralInRange<size_t>(1, kMaxBigIntLength);
+    std::vector<uint64_t> values(length);
+    for (uint64_t &value : values) {
+        value = provider.ConsumeIntegral<uint64_t>();
+    }
+    return values;
+}
+
+std::vector<std::string> ConsumeIdentifiers(FuzzedDataProvider &provider, size_t maxCount)
+{
+    const size_t count = provider.ConsumeIntegralInRange<size_t>(1, maxCount);
+    std::vector<std::string> values;
+    values.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        values.push_back(ConsumeIdentifier(provider, kMaxIdentifierLength));
+    }
+    return values;
+}
+
+std::vector<const char *> ToCStringVector(const std::vector<std::string> &values)
+{
+    std::vector<const char *> result;
+    result.reserve(values.size());
+    for (const std::string &value : values) {
+        result.push_back(value.c_str());
+    }
+    return result;
+}
+
+Data_AssetStatus ToAssetStatus(AssetStatusKind kind)
+{
+    switch (kind) {
+        case AssetStatusKind::Null:
+            return ASSET_NULL;
+        case AssetStatusKind::Normal:
+            return ASSET_NORMAL;
+        case AssetStatusKind::Insert:
+            return ASSET_INSERT;
+        case AssetStatusKind::Update:
+            return ASSET_UPDATE;
+        case AssetStatusKind::Delete:
+            return ASSET_DELETE;
+        case AssetStatusKind::Abnormal:
+            return ASSET_ABNORMAL;
+        case AssetStatusKind::Downloading:
+            return ASSET_DOWNLOADING;
+        default:
+            return ASSET_NULL;
+    }
+}
+
+OH_OrderType ToOrderType(OrderKind kind)
+{
+    return (kind == OrderKind::Desc) ? DESC : ASC;
+}
+
+void DestroyAsset(Data_Asset *asset)
+{
+    if (asset != nullptr) {
+        OH_Data_Asset_DestroyOne(asset);
+    }
+}
+
+void DestroyAssets(Data_Asset **assets, uint32_t count)
+{
+    if (assets != nullptr) {
+        OH_Data_Asset_DestroyMultiple(assets, count);
+    }
+}
+
+void DestroyValue(OH_Data_Value *value)
+{
+    if (value != nullptr) {
+        OH_Value_Destroy(value);
+    }
+}
+
+void DestroyValues(OH_Data_Values *values)
+{
+    if (values != nullptr) {
+        OH_Values_Destroy(values);
+    }
+}
+
+void DestroyValueObject(OH_VObject *valueObject)
+{
+    if (valueObject != nullptr && valueObject->destroy != nullptr) {
+        valueObject->destroy(valueObject);
+    }
+}
+
+void DestroyBucket(OH_VBucket *bucket)
+{
+    if (bucket != nullptr && bucket->destroy != nullptr) {
+        bucket->destroy(bucket);
+    }
+}
+
+void DestroyBuckets(OH_Data_VBuckets *buckets)
+{
+    if (buckets != nullptr) {
+        OH_VBuckets_Destroy(buckets);
+    }
+}
+
+void DestroyPredicates(OH_Predicates *predicates)
+{
+    if (predicates != nullptr && predicates->destroy != nullptr) {
+        predicates->destroy(predicates);
+    }
+}
+
+void DestroyCryptoParam(OH_Rdb_CryptoParam *param)
+{
+    if (param != nullptr) {
+        OH_Rdb_DestroyCryptoParam(param);
+    }
+}
+
+void DestroyConfig(OH_Rdb_ConfigV2 *config)
+{
+    if (config != nullptr) {
+        OH_Rdb_DestroyConfig(config);
+    }
+}
+
+void DestroyReturningContext(OH_RDB_ReturningContext *context)
+{
+    if (context != nullptr) {
+        OH_RDB_DestroyReturningContext(context);
+    }
+}
+
+void PopulateAsset(FuzzedDataProvider &provider, Data_Asset *asset)
+{
+    if (asset == nullptr) {
+        return;
+    }
+    const std::string name = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    const std::string uri = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    const std::string path = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    OH_Data_Asset_SetName(asset, name.c_str());
+    OH_Data_Asset_SetUri(asset, uri.c_str());
+    OH_Data_Asset_SetPath(asset, path.c_str());
+    OH_Data_Asset_SetCreateTime(asset, provider.ConsumeIntegral<int64_t>());
+    OH_Data_Asset_SetModifyTime(asset, provider.ConsumeIntegral<int64_t>());
+    OH_Data_Asset_SetSize(asset, provider.ConsumeIntegralInRange<size_t>(1, kLargeBufferLength));
+    const AssetStatusKind statusKind = ConsumeFromArray(provider, kAssetStatusKinds);
+    OH_Data_Asset_SetStatus(asset, ToAssetStatus(statusKind));
+}
+
+Data_Asset *CreateAsset(FuzzedDataProvider &provider)
+{
+    Data_Asset *asset = OH_Data_Asset_CreateOne();
+    PopulateAsset(provider, asset);
+    return asset;
+}
+
+Data_Asset **CreateAssets(FuzzedDataProvider &provider, uint32_t count)
+{
+    Data_Asset **assets = OH_Data_Asset_CreateMultiple(count);
+    if (assets == nullptr) {
+        return nullptr;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        PopulateAsset(provider, assets[i]);
+    }
+    return assets;
+}
+
+OH_Data_Value *CreateValue(FuzzedDataProvider &provider, ValueKind kind)
+{
+    OH_Data_Value *value = OH_Value_Create();
+    if (value == nullptr) {
+        return nullptr;
+    }
+
+    switch (kind) {
+        case ValueKind::Null:
+            OH_Value_PutNull(value);
+            break;
+        case ValueKind::Int64:
+            OH_Value_PutInt(value, provider.ConsumeIntegral<int64_t>());
+            break;
+        case ValueKind::Real:
+            OH_Value_PutReal(value, provider.ConsumeFloatingPoint<double>());
+            break;
+        case ValueKind::Text: {
+            const std::string text = ConsumeText(provider, kMaxTextLength);
+            OH_Value_PutText(value, text.c_str());
+            break;
+        }
+        case ValueKind::Blob: {
+            const std::vector<uint8_t> blob = ConsumeBlob(provider);
+            OH_Value_PutBlob(value, blob.data(), blob.size());
+            break;
+        }
+        case ValueKind::Asset: {
+            Data_Asset *asset = CreateAsset(provider);
+            OH_Value_PutAsset(value, asset);
+            DestroyAsset(asset);
+            break;
+        }
+        case ValueKind::Assets: {
+            const uint32_t count = provider.ConsumeIntegralInRange<uint32_t>(1, kMaxAssetCount);
+            Data_Asset **assets = CreateAssets(provider, count);
+            OH_Value_PutAssets(value, assets, count);
+            DestroyAssets(assets, count);
+            break;
+        }
+        case ValueKind::FloatVector: {
+            const std::vector<float> floatVector = ConsumeFloatVector(provider);
+            OH_Value_PutFloatVector(value, floatVector.data(), floatVector.size());
+            break;
+        }
+        case ValueKind::UnlimitedInt: {
+            const std::vector<uint64_t> limbs = ConsumeBigIntLimbs(provider);
+            const int sign = provider.ConsumeBool() ? 1 : 0;
+            OH_Value_PutUnlimitedInt(value, sign, limbs.data(), limbs.size());
+            break;
+        }
+        default:
+            break;
+    }
+    return value;
+}
+
+void AppendValue(FuzzedDataProvider &provider, OH_Data_Values *values, ValueKind kind)
+{
+    if (values == nullptr) {
+        return;
+    }
+    switch (kind) {
+        case ValueKind::Null:
+            OH_Values_PutNull(values);
+            break;
+        case ValueKind::Int64:
+            OH_Values_PutInt(values, provider.ConsumeIntegral<int64_t>());
+            break;
+        case ValueKind::Real:
+            OH_Values_PutReal(values, provider.ConsumeFloatingPoint<double>());
+            break;
+        case ValueKind::Text: {
+            const std::string text = ConsumeText(provider, kMaxTextLength);
+            OH_Values_PutText(values, text.c_str());
+            break;
+        }
+        case ValueKind::Blob: {
+            const std::vector<uint8_t> blob = ConsumeBlob(provider);
+            OH_Values_PutBlob(values, blob.data(), blob.size());
+            break;
+        }
+        case ValueKind::Asset: {
+            Data_Asset *asset = CreateAsset(provider);
+            OH_Values_PutAsset(values, asset);
+            DestroyAsset(asset);
+            break;
+        }
+        case ValueKind::Assets: {
+            const uint32_t count = provider.ConsumeIntegralInRange<uint32_t>(1, kMaxAssetCount);
+            Data_Asset **assets = CreateAssets(provider, count);
+            OH_Values_PutAssets(values, assets, count);
+            DestroyAssets(assets, count);
+            break;
+        }
+        case ValueKind::FloatVector: {
+            const std::vector<float> floatVector = ConsumeFloatVector(provider);
+            OH_Values_PutFloatVector(values, floatVector.data(), floatVector.size());
+            break;
+        }
+        case ValueKind::UnlimitedInt: {
+            const std::vector<uint64_t> limbs = ConsumeBigIntLimbs(provider);
+            const int sign = provider.ConsumeBool() ? 1 : 0;
+            OH_Values_PutUnlimitedInt(values, sign, limbs.data(), limbs.size());
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+OH_VObject *CreateValueObject(FuzzedDataProvider &provider, PredicateObjectKind kind)
+{
+    OH_VObject *valueObject = OH_Rdb_CreateValueObject();
+    if (valueObject == nullptr) {
+        return nullptr;
+    }
+
+    switch (kind) {
+        case PredicateObjectKind::Int64Single: {
+            std::array<int64_t, 1> values = { provider.ConsumeIntegral<int64_t>() };
+            valueObject->putInt64(valueObject, values.data(), values.size());
+            break;
+        }
+        case PredicateObjectKind::Int64Pair: {
+            std::array<int64_t, 2> values = {
+                provider.ConsumeIntegral<int64_t>(),
+                provider.ConsumeIntegral<int64_t>(),
+            };
+            valueObject->putInt64(valueObject, values.data(), values.size());
+            break;
+        }
+        case PredicateObjectKind::DoubleSingle: {
+            std::array<double, 1> values = { provider.ConsumeFloatingPoint<double>() };
+            valueObject->putDouble(valueObject, values.data(), values.size());
+            break;
+        }
+        case PredicateObjectKind::DoublePair: {
+            std::array<double, 2> values = {
+                provider.ConsumeFloatingPoint<double>(),
+                provider.ConsumeFloatingPoint<double>(),
+            };
+            valueObject->putDouble(valueObject, values.data(), values.size());
+            break;
+        }
+        case PredicateObjectKind::TextSingle: {
+            const std::string text = ConsumeText(provider, kMaxTextLength);
+            valueObject->putText(valueObject, text.c_str());
+            break;
+        }
+        case PredicateObjectKind::TextList: {
+            const std::vector<std::string> texts = ConsumeIdentifiers(provider, kMaxFieldCount);
+            std::vector<const char *> cTexts = ToCStringVector(texts);
+            valueObject->putTexts(valueObject, cTexts.data(), cTexts.size());
+            break;
+        }
+        default:
+            break;
+    }
+    return valueObject;
+}
+
+OH_VBucket *CreateBucket(FuzzedDataProvider &provider)
+{
+    OH_VBucket *bucket = OH_Rdb_CreateValuesBucket();
+    if (bucket == nullptr) {
+        return nullptr;
+    }
+    const std::string intField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    const std::string textField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    const std::string blobField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    bucket->putInt64(bucket, intField.c_str(), provider.ConsumeIntegral<int64_t>());
+    const std::string textValue = ConsumeText(provider, kMaxTextLength);
+    bucket->putText(bucket, textField.c_str(), textValue.c_str());
+    const std::vector<uint8_t> blob = ConsumeBlob(provider);
+    bucket->putBlob(bucket, blobField.c_str(), blob.data(), blob.size());
+    return bucket;
+}
+
+OH_Predicates *CreatePredicates(FuzzedDataProvider &provider)
+{
+    const std::string table = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    return OH_Rdb_CreatePredicates(table.c_str());
+}
+
+OH_Rdb_CryptoParam *CreateCryptoParam(FuzzedDataProvider &provider)
+{
+    OH_Rdb_CryptoParam *param = OH_Rdb_CreateCryptoParam();
+    if (param == nullptr) {
+        return nullptr;
+    }
+    const std::vector<uint8_t> key = ConsumeBlob(provider);
+    OH_Crypto_SetEncryptionKey(param, key.data(), static_cast<int32_t>(key.size()));
+    OH_Crypto_SetIteration(param, provider.ConsumeIntegralInRange<int64_t>(0, kLargeBufferLength));
+    OH_Crypto_SetEncryptionAlgo(param, static_cast<int32_t>(ConsumeFromArray(provider, kEncryptionAlgos)));
+    OH_Crypto_SetHmacAlgo(param, static_cast<int32_t>(ConsumeFromArray(provider, kHmacAlgos)));
+    OH_Crypto_SetKdfAlgo(param, static_cast<int32_t>(ConsumeFromArray(provider, kKdfAlgos)));
+    OH_Crypto_SetCryptoPageSize(param, ConsumeFromArray(provider, kValidPageSizes));
+    return param;
+}
+
+OH_Rdb_ConfigV2 *CreateConfig(FuzzedDataProvider &provider)
+{
+    OH_Rdb_ConfigV2 *config = OH_Rdb_CreateConfig();
+    if (config == nullptr) {
+        return nullptr;
+    }
+    const std::string databaseDir = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    const std::string storeName = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    const std::string bundleName = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    const std::string moduleName = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    OH_Rdb_SetDatabaseDir(config, databaseDir.c_str());
+    OH_Rdb_SetStoreName(config, storeName.c_str());
+    OH_Rdb_SetBundleName(config, bundleName.c_str());
+    OH_Rdb_SetModuleName(config, moduleName.c_str());
+    return config;
+}
+
+void ExerciseValueGetters(OH_Data_Value *value)
+{
+    OH_ColumnType type = TYPE_NULL;
+    bool isNull = false;
+    int64_t intValue = 0;
+    double realValue = 0;
+    const char *textValue = nullptr;
+    const uint8_t *blobValue = nullptr;
+    size_t blobLength = 0;
+    Data_Asset *asset = OH_Data_Asset_CreateOne();
+    const uint32_t assetCount = kMaxAssetCount;
+    Data_Asset **assets = OH_Data_Asset_CreateMultiple(assetCount);
+    std::vector<float> floatVector(kMaxFloatVectorLength);
+    size_t floatLength = 0;
+    size_t assetLength = 0;
+    int sign = 0;
+    std::vector<uint64_t> limbs(kMaxBigIntLength);
+    size_t limbLength = 0;
+
+    OH_Value_GetType(value, &type);
+    OH_Value_IsNull(value, &isNull);
+    OH_Value_GetInt(value, &intValue);
+    OH_Value_GetReal(value, &realValue);
+    OH_Value_GetText(value, &textValue);
+    OH_Value_GetBlob(value, &blobValue, &blobLength);
+    OH_Value_GetAsset(value, asset);
+    OH_Value_GetAssetsCount(value, &assetLength);
+    OH_Value_GetAssets(value, assets, assetCount, &assetLength);
+    OH_Value_GetFloatVectorCount(value, &floatLength);
+    OH_Value_GetFloatVector(value, floatVector.data(), floatVector.size(), &floatLength);
+    OH_Value_GetUnlimitedIntBand(value, &limbLength);
+    OH_Value_GetUnlimitedInt(value, &sign, limbs.data(), limbs.size(), &limbLength);
+
+    DestroyAssets(assets, assetCount);
+    DestroyAsset(asset);
+}
+
+void ExerciseValuesGetters(OH_Data_Values *values, int index)
+{
+    OH_ColumnType type = TYPE_NULL;
+    OH_Data_Value *innerValue = nullptr;
+    bool isNull = false;
+    int64_t intValue = 0;
+    double realValue = 0;
+    const char *textValue = nullptr;
+    const uint8_t *blobValue = nullptr;
+    size_t blobLength = 0;
+    Data_Asset *asset = OH_Data_Asset_CreateOne();
+    const uint32_t assetCount = kMaxAssetCount;
+    Data_Asset **assets = OH_Data_Asset_CreateMultiple(assetCount);
+    std::vector<float> floatVector(kMaxFloatVectorLength);
+    size_t floatLength = 0;
+    size_t assetLength = 0;
+    int sign = 0;
+    std::vector<uint64_t> limbs(kMaxBigIntLength);
+    size_t limbLength = 0;
+
+    OH_Values_GetType(values, index, &type);
+    OH_Values_Get(values, index, &innerValue);
+    OH_Values_IsNull(values, index, &isNull);
+    OH_Values_GetInt(values, index, &intValue);
+    OH_Values_GetReal(values, index, &realValue);
+    OH_Values_GetText(values, index, &textValue);
+    OH_Values_GetBlob(values, index, &blobValue, &blobLength);
+    OH_Values_GetAsset(values, index, asset);
+    OH_Values_GetAssetsCount(values, index, &assetLength);
+    OH_Values_GetAssets(values, index, assets, assetCount, &assetLength);
+    OH_Values_GetFloatVectorCount(values, index, &floatLength);
+    OH_Values_GetFloatVector(values, index, floatVector.data(), floatVector.size(), &floatLength);
+    OH_Values_GetUnlimitedIntBand(values, index, &limbLength);
+    OH_Values_GetUnlimitedInt(values, index, &sign, limbs.data(), limbs.size(), &limbLength);
+
+    DestroyAssets(assets, assetCount);
+    DestroyAsset(asset);
+}
+
+void AssetScenario(FuzzedDataProvider &provider)
+{
+    Data_Asset *asset = CreateAsset(provider);
+    if (asset != nullptr) {
+        std::vector<char> largeBuffer(kLargeBufferLength);
+        std::vector<char> smallBuffer(kSmallBufferLength);
+        size_t largeLength = largeBuffer.size();
+        size_t smallLength = smallBuffer.size();
+        int64_t createTime = 0;
+        int64_t modifyTime = 0;
+        size_t sizeValue = 0;
+        Data_AssetStatus status = ASSET_NULL;
+
+        OH_Data_Asset_GetName(asset, largeBuffer.data(), &largeLength);
+        largeLength = largeBuffer.size();
+        OH_Data_Asset_GetUri(asset, largeBuffer.data(), &largeLength);
+        largeLength = largeBuffer.size();
+        OH_Data_Asset_GetPath(asset, largeBuffer.data(), &largeLength);
+        OH_Data_Asset_GetCreateTime(asset, &createTime);
+        OH_Data_Asset_GetModifyTime(asset, &modifyTime);
+        OH_Data_Asset_GetSize(asset, &sizeValue);
+        OH_Data_Asset_GetStatus(asset, &status);
+
+        OH_Data_Asset_GetName(asset, smallBuffer.data(), &smallLength);
+        smallLength = smallBuffer.size();
+        OH_Data_Asset_GetUri(asset, smallBuffer.data(), &smallLength);
+        smallLength = smallBuffer.size();
+        OH_Data_Asset_GetPath(asset, smallBuffer.data(), &smallLength);
+    }
+
+    OH_Data_Asset_SetName(nullptr, nullptr);
+    OH_Data_Asset_SetUri(nullptr, nullptr);
+    OH_Data_Asset_SetPath(nullptr, nullptr);
+    OH_Data_Asset_SetCreateTime(nullptr, 0);
+    OH_Data_Asset_SetModifyTime(nullptr, 0);
+    OH_Data_Asset_SetSize(nullptr, 0);
+    OH_Data_Asset_SetStatus(nullptr, ASSET_NULL);
+    OH_Data_Asset_GetName(nullptr, nullptr, nullptr);
+    OH_Data_Asset_GetUri(nullptr, nullptr, nullptr);
+    OH_Data_Asset_GetPath(nullptr, nullptr, nullptr);
+    OH_Data_Asset_GetCreateTime(nullptr, nullptr);
+    OH_Data_Asset_GetModifyTime(nullptr, nullptr);
+    OH_Data_Asset_GetSize(nullptr, nullptr);
+    OH_Data_Asset_GetStatus(nullptr, nullptr);
+    DestroyAsset(asset);
+    OH_Data_Asset_DestroyOne(nullptr);
+}
+
+void DataValueScenario(FuzzedDataProvider &provider)
+{
+    for (const ValueKind kind : kValueKinds) {
+        OH_Data_Value *value = CreateValue(provider, kind);
+        ExerciseValueGetters(value);
+        DestroyValue(value);
+    }
+
+    OH_Value_Destroy(nullptr);
+    OH_Value_PutNull(nullptr);
+    OH_Value_PutInt(nullptr, 0);
+    OH_Value_PutReal(nullptr, 0.0);
+    OH_Value_PutText(nullptr, nullptr);
+    OH_Value_PutBlob(nullptr, nullptr, 0);
+    OH_Value_PutAsset(nullptr, nullptr);
+    OH_Value_PutAssets(nullptr, nullptr, 0);
+    OH_Value_PutFloatVector(nullptr, nullptr, 0);
+    OH_Value_PutUnlimitedInt(nullptr, 0, nullptr, 0);
+    OH_Value_GetType(nullptr, nullptr);
+    OH_Value_IsNull(nullptr, nullptr);
+    OH_Value_GetInt(nullptr, nullptr);
+    OH_Value_GetReal(nullptr, nullptr);
+    OH_Value_GetText(nullptr, nullptr);
+    OH_Value_GetBlob(nullptr, nullptr, nullptr);
+    OH_Value_GetAsset(nullptr, nullptr);
+    OH_Value_GetAssetsCount(nullptr, nullptr);
+    OH_Value_GetAssets(nullptr, nullptr, 0, nullptr);
+    OH_Value_GetFloatVectorCount(nullptr, nullptr);
+    OH_Value_GetFloatVector(nullptr, nullptr, 0, nullptr);
+    OH_Value_GetUnlimitedIntBand(nullptr, nullptr);
+    OH_Value_GetUnlimitedInt(nullptr, nullptr, nullptr, 0, nullptr);
+}
+
+void DataValuesScenario(FuzzedDataProvider &provider)
+{
+    OH_Data_Values *values = OH_Values_Create();
+    if (values == nullptr) {
+        return;
+    }
+
+    std::vector<ValueKind> storedKinds;
+    storedKinds.reserve(kValueKinds.size() + 1);
+    const ValueKind copiedKind = ConsumeFromArray(provider, kValueKinds);
+    OH_Data_Value *copiedValue = CreateValue(provider, copiedKind);
+    if (copiedValue != nullptr) {
+        OH_Values_Put(values, copiedValue);
+        storedKinds.push_back(copiedKind);
+        DestroyValue(copiedValue);
+    }
+
+    for (const ValueKind kind : kValueKinds) {
+        AppendValue(provider, values, kind);
+        storedKinds.push_back(kind);
+    }
+
+    size_t count = 0;
+    OH_Values_Count(values, &count);
+    for (size_t i = 0; i < storedKinds.size(); ++i) {
+        ExerciseValuesGetters(values, static_cast<int>(i));
+    }
+    OH_Values_GetType(values, static_cast<int>(count), nullptr);
+
+    OH_Values_Count(nullptr, nullptr);
+    OH_Values_Put(nullptr, nullptr);
+    OH_Values_PutNull(nullptr);
+    OH_Values_PutInt(nullptr, 0);
+    OH_Values_PutReal(nullptr, 0.0);
+    OH_Values_PutText(nullptr, nullptr);
+    OH_Values_PutBlob(nullptr, nullptr, 0);
+    OH_Values_PutAsset(nullptr, nullptr);
+    OH_Values_PutAssets(nullptr, nullptr, 0);
+    OH_Values_PutFloatVector(nullptr, nullptr, 0);
+    OH_Values_PutUnlimitedInt(nullptr, 0, nullptr, 0);
+    OH_Values_GetType(nullptr, 0, nullptr);
+    OH_Values_Get(nullptr, 0, nullptr);
+    OH_Values_IsNull(nullptr, 0, nullptr);
+    OH_Values_GetInt(nullptr, 0, nullptr);
+    OH_Values_GetReal(nullptr, 0, nullptr);
+    OH_Values_GetText(nullptr, 0, nullptr);
+    OH_Values_GetBlob(nullptr, 0, nullptr, nullptr);
+    OH_Values_GetAsset(nullptr, 0, nullptr);
+    OH_Values_GetAssetsCount(nullptr, 0, nullptr);
+    OH_Values_GetAssets(nullptr, 0, nullptr, 0, nullptr);
+    OH_Values_GetFloatVectorCount(nullptr, 0, nullptr);
+    OH_Values_GetFloatVector(nullptr, 0, nullptr, 0, nullptr);
+    OH_Values_GetUnlimitedIntBand(nullptr, 0, nullptr);
+    OH_Values_GetUnlimitedInt(nullptr, 0, nullptr, nullptr, 0, nullptr);
+    DestroyValues(values);
+    OH_Values_Destroy(nullptr);
+}
+
+void BucketScenario(FuzzedDataProvider &provider)
+{
+    OH_VBucket *bucket = OH_Rdb_CreateValuesBucket();
+    if (bucket != nullptr) {
+        const std::string textField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string intField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string realField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string blobField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string nullField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string assetField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string assetsField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string floatField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string bigIntField = ConsumeIdentifier(provider, kMaxIdentifierLength);
+
+        const std::string textValue = ConsumeText(provider, kMaxTextLength);
+        const std::vector<uint8_t> blob = ConsumeBlob(provider);
+        const std::vector<float> floatVector = ConsumeFloatVector(provider);
+        const std::vector<uint64_t> bigInt = ConsumeBigIntLimbs(provider);
+        const int sign = provider.ConsumeBool() ? 1 : 0;
+
+        bucket->putText(bucket, textField.c_str(), textValue.c_str());
+        bucket->putInt64(bucket, intField.c_str(), provider.ConsumeIntegral<int64_t>());
+        bucket->putReal(bucket, realField.c_str(), provider.ConsumeFloatingPoint<double>());
+        bucket->putBlob(bucket, blobField.c_str(), blob.data(), blob.size());
+        bucket->putNull(bucket, nullField.c_str());
+
+        Data_Asset *asset = CreateAsset(provider);
+        OH_VBucket_PutAsset(bucket, assetField.c_str(), asset);
+        DestroyAsset(asset);
+
+        const uint32_t assetCount = provider.ConsumeIntegralInRange<uint32_t>(1, kMaxAssetCount);
+        Data_Asset **assets = CreateAssets(provider, assetCount);
+        OH_VBucket_PutAssets(bucket, assetsField.c_str(), assets, assetCount);
+        DestroyAssets(assets, assetCount);
+
+        OH_VBucket_PutFloatVector(bucket, floatField.c_str(), floatVector.data(), floatVector.size());
+        OH_VBucket_PutUnlimitedInt(bucket, bigIntField.c_str(), sign, bigInt.data(), bigInt.size());
+        bucket->putText(bucket, nullptr, textValue.c_str());
+        bucket->putNull(bucket, nullptr);
+        bucket->clear(bucket);
+    }
+
+    OH_VBucket_PutAsset(nullptr, nullptr, nullptr);
+    OH_VBucket_PutAssets(nullptr, nullptr, nullptr, 0);
+    OH_VBucket_PutFloatVector(nullptr, nullptr, nullptr, 0);
+    OH_VBucket_PutUnlimitedInt(nullptr, nullptr, 0, nullptr, 0);
+    DestroyBucket(bucket);
+}
+
+void VBucketsScenario(FuzzedDataProvider &provider)
+{
+    OH_Data_VBuckets *buckets = OH_VBuckets_Create();
+    OH_Data_VBuckets *otherBuckets = OH_VBuckets_Create();
+    OH_VBucket *row = CreateBucket(provider);
+    OH_VBucket *otherRow = CreateBucket(provider);
+    if (buckets != nullptr && otherBuckets != nullptr) {
+        OH_VBuckets_PutRow(buckets, row);
+        OH_VBuckets_PutRow(otherBuckets, otherRow);
+        OH_VBuckets_PutRows(buckets, otherBuckets);
+        size_t rowCount = 0;
+        OH_VBuckets_RowCount(buckets, &rowCount);
+    }
+
+    OH_VBuckets_PutRow(nullptr, nullptr);
+    OH_VBuckets_PutRows(nullptr, nullptr);
+    OH_VBuckets_RowCount(nullptr, nullptr);
+
+    DestroyBuckets(otherBuckets);
+    DestroyBuckets(buckets);
+    DestroyBucket(otherRow);
+    DestroyBucket(row);
+    OH_VBuckets_Destroy(nullptr);
+}
+
+void PredicateScenario(FuzzedDataProvider &provider)
+{
+    OH_Predicates *predicates = CreatePredicates(provider);
+    if (predicates == nullptr) {
+        return;
+    }
+
+    for (const PredicateKind kind : kPredicateKinds) {
+        const std::string field = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        switch (kind) {
+            case PredicateKind::EqualTo: {
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::TextSingle);
+                predicates->equalTo(predicates, field.c_str(), valueObject);
+                predicates->equalTo(predicates, nullptr, valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::NotEqualTo: {
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::Int64Single);
+                predicates->notEqualTo(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::BeginWrap:
+                predicates->beginWrap(predicates);
+                break;
+            case PredicateKind::EndWrap:
+                predicates->endWrap(predicates);
+                break;
+            case PredicateKind::OrOperate:
+                predicates->orOperate(predicates);
+                break;
+            case PredicateKind::AndOperate:
+                predicates->andOperate(predicates);
+                break;
+            case PredicateKind::IsNull:
+                predicates->isNull(predicates, field.c_str());
+                break;
+            case PredicateKind::IsNotNull:
+                predicates->isNotNull(predicates, field.c_str());
+                break;
+            case PredicateKind::Like: {
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::TextSingle);
+                predicates->like(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::Between: {
+                OH_VObject *invalidObject = CreateValueObject(provider, PredicateObjectKind::Int64Single);
+                predicates->between(predicates, field.c_str(), invalidObject);
+                DestroyValueObject(invalidObject);
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::Int64Pair);
+                predicates->between(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::NotBetween: {
+                OH_VObject *invalidObject = CreateValueObject(provider, PredicateObjectKind::DoubleSingle);
+                predicates->notBetween(predicates, field.c_str(), invalidObject);
+                DestroyValueObject(invalidObject);
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::DoublePair);
+                predicates->notBetween(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::GreaterThan: {
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::Int64Single);
+                predicates->greaterThan(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::LessThan: {
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::DoubleSingle);
+                predicates->lessThan(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::GreaterThanOrEqualTo: {
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::TextSingle);
+                predicates->greaterThanOrEqualTo(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::LessThanOrEqualTo: {
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::Int64Single);
+                predicates->lessThanOrEqualTo(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::OrderBy: {
+                const OrderKind orderKind = ConsumeFromArray(provider, kOrderKinds);
+                predicates->orderBy(predicates, field.c_str(), ToOrderType(orderKind));
+                break;
+            }
+            case PredicateKind::Distinct:
+                predicates->distinct(predicates);
+                break;
+            case PredicateKind::Limit:
+                predicates->limit(predicates, provider.ConsumeIntegral<unsigned int>());
+                break;
+            case PredicateKind::Offset:
+                predicates->offset(predicates, provider.ConsumeIntegral<unsigned int>());
+                break;
+            case PredicateKind::GroupBy: {
+                const std::vector<std::string> fields = ConsumeIdentifiers(provider, kMaxFieldCount);
+                const std::vector<const char *> cFields = ToCStringVector(fields);
+                predicates->groupBy(predicates, cFields.data(), static_cast<int>(cFields.size()));
+                break;
+            }
+            case PredicateKind::In: {
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::TextList);
+                predicates->in(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::NotIn: {
+                OH_VObject *valueObject = CreateValueObject(provider, PredicateObjectKind::TextList);
+                predicates->notIn(predicates, field.c_str(), valueObject);
+                DestroyValueObject(valueObject);
+                break;
+            }
+            case PredicateKind::Clear:
+                predicates->clear(predicates);
+                break;
+            default:
+                break;
+        }
+    }
+
+    const std::vector<std::string> groupFields = ConsumeIdentifiers(provider, kMaxFieldCount);
+    const std::vector<const char *> cGroupFields = ToCStringVector(groupFields);
+    predicates->groupBy(predicates, cGroupFields.data(), static_cast<int>(cGroupFields.size()));
+
+    const std::string condition = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    OH_Data_Values *havingValues = OH_Values_Create();
+    if (havingValues != nullptr) {
+        OH_Values_PutInt(havingValues, provider.ConsumeIntegral<int64_t>());
+        const std::string text = ConsumeText(provider, kMaxTextLength);
+        OH_Values_PutText(havingValues, text.c_str());
+    }
+    OH_Predicates_Having(predicates, condition.c_str(), havingValues);
+    OH_Predicates_Having(predicates, condition.c_str(), nullptr);
+    OH_Predicates_Having(predicates, nullptr, havingValues);
+
+    const std::string pattern = ConsumeText(provider, kMaxTextLength);
+    const std::string field = ConsumeIdentifier(provider, kMaxIdentifierLength);
+    OH_Predicates_NotLike(predicates, field.c_str(), pattern.c_str());
+    OH_Predicates_Glob(predicates, field.c_str(), pattern.c_str());
+    OH_Predicates_NotGlob(predicates, field.c_str(), pattern.c_str());
+
+    OH_Predicates_Having(nullptr, nullptr, nullptr);
+    OH_Predicates_NotLike(nullptr, nullptr, nullptr);
+    OH_Predicates_Glob(nullptr, nullptr, nullptr);
+    OH_Predicates_NotGlob(nullptr, nullptr, nullptr);
+
+    DestroyValues(havingValues);
+    DestroyPredicates(predicates);
+}
+
+void CryptoScenario(FuzzedDataProvider &provider)
+{
+    OH_Rdb_CryptoParam *param = OH_Rdb_CreateCryptoParam();
+    if (param != nullptr) {
+        const std::vector<uint8_t> key = ConsumeBlob(provider);
+        const int64_t validPageSize = ConsumeFromArray(provider, kValidPageSizes);
+        OH_Crypto_SetEncryptionKey(param, key.data(), static_cast<int32_t>(key.size()));
+        OH_Crypto_SetEncryptionKey(param, nullptr, 0);
+        OH_Crypto_SetEncryptionKey(param, key.data(), kInvalidNegativeOne);
+        OH_Crypto_SetIteration(param, provider.ConsumeIntegralInRange<int64_t>(0, kLargeBufferLength));
+        OH_Crypto_SetIteration(param, kInvalidNegativeOne);
+        OH_Crypto_SetEncryptionAlgo(param, static_cast<int32_t>(ConsumeFromArray(provider, kEncryptionAlgos)));
+        OH_Crypto_SetEncryptionAlgo(param, kInvalidEnumValue);
+        OH_Crypto_SetHmacAlgo(param, static_cast<int32_t>(ConsumeFromArray(provider, kHmacAlgos)));
+        OH_Crypto_SetHmacAlgo(param, kInvalidEnumValue);
+        OH_Crypto_SetKdfAlgo(param, static_cast<int32_t>(ConsumeFromArray(provider, kKdfAlgos)));
+        OH_Crypto_SetKdfAlgo(param, kInvalidEnumValue);
+        OH_Crypto_SetCryptoPageSize(param, validPageSize);
+        OH_Crypto_SetCryptoPageSize(param, kInvalidPageSize);
+    }
+
+    OH_Rdb_DestroyCryptoParam(nullptr);
+    OH_Crypto_SetEncryptionKey(nullptr, nullptr, 0);
+    OH_Crypto_SetIteration(nullptr, 0);
+    OH_Crypto_SetEncryptionAlgo(nullptr, 0);
+    OH_Crypto_SetHmacAlgo(nullptr, 0);
+    OH_Crypto_SetKdfAlgo(nullptr, 0);
+    OH_Crypto_SetCryptoPageSize(nullptr, 0);
+    DestroyCryptoParam(param);
+}
+
+void ConfigAndReturningScenario(FuzzedDataProvider &provider)
+{
+    OH_Rdb_ConfigV2 *config = CreateConfig(provider);
+    OH_Rdb_CryptoParam *param = CreateCryptoParam(provider);
+    if (config != nullptr) {
+        const std::string databaseDir = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string storeName = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string bundleName = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string moduleName = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::string customDir = ConsumeIdentifier(provider, kMaxIdentifierLength);
+        const std::vector<std::string> plugins = ConsumeIdentifiers(provider, kMaxPluginCount);
+        std::vector<const char *> pluginPtrs = ToCStringVector(plugins);
+
+        OH_Rdb_SetDatabaseDir(config, databaseDir.c_str());
+        OH_Rdb_SetStoreName(config, storeName.c_str());
+        OH_Rdb_SetBundleName(config, bundleName.c_str());
+        OH_Rdb_SetModuleName(config, moduleName.c_str());
+        OH_Rdb_SetDatabaseDir(config, nullptr);
+        OH_Rdb_SetStoreName(config, nullptr);
+        OH_Rdb_SetBundleName(config, nullptr);
+        OH_Rdb_SetModuleName(config, nullptr);
+
+        OH_Rdb_SetEncrypted(config, provider.ConsumeBool());
+        OH_Rdb_SetSecurityLevel(config, ConsumeFromArray(provider, kSecurityLevels));
+        OH_Rdb_SetSecurityLevel(config, kInvalidZeroValue);
+        OH_Rdb_SetArea(config, ConsumeFromArray(provider, kSecurityAreas));
+        OH_Rdb_SetArea(config, kInvalidZeroValue);
+        OH_Rdb_SetSemanticIndex(config, provider.ConsumeBool());
+        OH_Rdb_SetDbType(config, static_cast<int>(RDB_SQLITE));
+        OH_Rdb_SetDbType(config, static_cast<int>(DBTYPE_BUTT));
+        OH_Rdb_SetDbType(config, ConsumeFromArray(provider, kDbTypes));
+        OH_Rdb_SetCustomDir(config, customDir.c_str());
+        OH_Rdb_SetCustomDir(config, nullptr);
+        OH_Rdb_SetReadOnly(config, provider.ConsumeBool());
+        OH_Rdb_SetPlugins(config, pluginPtrs.data(), static_cast<int32_t>(pluginPtrs.size()));
+        OH_Rdb_SetPlugins(config, pluginPtrs.data(), kOversizedPluginCount);
+        OH_Rdb_SetPlugins(config, nullptr, static_cast<int32_t>(pluginPtrs.size()));
+        OH_Rdb_SetCryptoParam(config, param);
+        OH_Rdb_SetCryptoParam(config, nullptr);
+        bool isSupported = false;
+        OH_Rdb_IsTokenizerSupported(ConsumeFromArray(provider, kTokenizers), &isSupported);
+        OH_Rdb_IsTokenizerSupported(static_cast<Rdb_Tokenizer>(kInvalidZeroValue), &isSupported);
+        OH_Rdb_SetTokenizer(config, ConsumeFromArray(provider, kTokenizers));
+        OH_Rdb_SetTokenizer(config, static_cast<Rdb_Tokenizer>(kInvalidZeroValue));
+        OH_Rdb_SetPersistent(config, provider.ConsumeBool());
+
+        int typeCount = 0;
+        const int *supportedTypes = OH_Rdb_GetSupportedDbType(&typeCount);
+        (void)supportedTypes;
+    }
+
+    OH_Rdb_DestroyConfig(nullptr);
+    OH_Rdb_SetDatabaseDir(nullptr, nullptr);
+    OH_Rdb_SetStoreName(nullptr, nullptr);
+    OH_Rdb_SetBundleName(nullptr, nullptr);
+    OH_Rdb_SetModuleName(nullptr, nullptr);
+    OH_Rdb_SetEncrypted(nullptr, false);
+    OH_Rdb_SetSecurityLevel(nullptr, 0);
+    OH_Rdb_SetArea(nullptr, 0);
+    OH_Rdb_SetSemanticIndex(nullptr, false);
+    OH_Rdb_SetDbType(nullptr, 0);
+    OH_Rdb_SetCustomDir(nullptr, nullptr);
+    OH_Rdb_SetReadOnly(nullptr, false);
+    OH_Rdb_SetPlugins(nullptr, nullptr, 0);
+    OH_Rdb_SetCryptoParam(nullptr, nullptr);
+    OH_Rdb_IsTokenizerSupported(static_cast<Rdb_Tokenizer>(kInvalidZeroValue), nullptr);
+    OH_Rdb_SetTokenizer(nullptr, static_cast<Rdb_Tokenizer>(kInvalidZeroValue));
+    OH_Rdb_SetPersistent(nullptr, false);
+    OH_Rdb_GetSupportedDbType(nullptr);
+
+    OH_RDB_ReturningContext *context = OH_RDB_CreateReturningContext();
+    if (context != nullptr) {
+        const std::vector<std::string> fields = ConsumeIdentifiers(provider, kMaxFieldCount);
+        const std::vector<const char *> fieldPtrs = ToCStringVector(fields);
+        OH_RDB_SetReturningFields(context, fieldPtrs.data(), static_cast<int32_t>(fieldPtrs.size()));
+        OH_RDB_SetReturningFields(context, nullptr, 0);
+        OH_RDB_SetMaxReturningCount(context, provider.ConsumeIntegralInRange<int32_t>(1, kMaxReturningCount));
+        OH_RDB_SetMaxReturningCount(context, kInvalidNegativeOne);
+        OH_RDB_GetReturningValues(context);
+        OH_RDB_GetChangedCount(context);
+    }
+
+    OH_RDB_SetReturningFields(nullptr, nullptr, 0);
+    OH_RDB_SetMaxReturningCount(nullptr, 0);
+    OH_RDB_GetReturningValues(nullptr);
+    OH_RDB_GetChangedCount(nullptr);
+
+    DestroyReturningContext(context);
+    DestroyCryptoParam(param);
+    DestroyConfig(config);
+}
+
+} // namespace
+
+void RunAllStages(FuzzedDataProvider &provider)
+{
+    for (const FuzzStage stage : kFuzzStages) {
+        switch (stage) {
+            case FuzzStage::Asset:
+                AssetScenario(provider);
+                break;
+            case FuzzStage::DataValue:
+                DataValueScenario(provider);
+                break;
+            case FuzzStage::DataValues:
+                DataValuesScenario(provider);
+                break;
+            case FuzzStage::Bucket:
+                BucketScenario(provider);
+                break;
+            case FuzzStage::VBuckets:
+                VBucketsScenario(provider);
+                break;
+            case FuzzStage::Predicate:
+                PredicateScenario(provider);
+                break;
+            case FuzzStage::Crypto:
+                CryptoScenario(provider);
+                break;
+            case FuzzStage::ConfigAndReturning:
+                ConfigAndReturningScenario(provider);
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+} // namespace OHOS
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+{
+    FuzzedDataProvider provider(data, size);
+    OHOS::RunAllStages(provider);
+    return 0;
+}
