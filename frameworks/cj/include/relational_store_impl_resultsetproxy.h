@@ -27,15 +27,12 @@ namespace OHOS {
 namespace Relational {
 
 class ResultSetImpl : public OHOS::FFI::FFIData {
+    DECL_TYPE(ResultSetImpl, OHOS::FFI::FFIData)
 public:
-    OHOS::FFI::RuntimeType *GetRuntimeType() override
-    {
-        return GetClassType();
-    }
-
     explicit ResultSetImpl(std::shared_ptr<NativeRdb::ResultSet> resultSet);
 
     CArrStr GetAllColumnNames();
+    CArrStr GetWholeColumnNames(int32_t *errCode);
 
     int32_t GetColumnCount();
 
@@ -89,14 +86,17 @@ public:
 
     ValuesBucketEx GetRowEx(int32_t *rtnCode);
 
-    ValueTypeEx GetValue(int32_t columnIndex, int32_t* rtnCode);
+    ValueTypeEx GetValue(int32_t columnIndex, int32_t *rtnCode);
+
+    int32_t GetColumnType(int32_t columnIndex, int32_t *rtnCode);
+    RowDataEx GetCurrentRowData(int32_t *rtnCode);
+    RowsDataEx GetRowsData(int32_t maxCount, int32_t position, int32_t *rtnCode);
 
     std::shared_ptr<NativeRdb::ResultSet> resultSetValue;
 
 private:
     friend class OHOS::FFI::RuntimeType;
     friend class OHOS::FFI::TypeBase;
-    static OHOS::FFI::RuntimeType *GetClassType();
 };
 } // namespace Relational
 } // namespace OHOS

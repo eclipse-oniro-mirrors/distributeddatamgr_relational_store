@@ -14,7 +14,9 @@
  */
 
 #include "napi_rdb_context.h"
+
 #include "napi_rdb_error.h"
+#include "napi_rdb_store.h"
 
 using namespace OHOS::RelationalStoreJsKit;
 namespace OHOS {
@@ -30,6 +32,23 @@ std::shared_ptr<NativeRdb::RdbStore> RdbStoreContextBase::StealRdbStore()
     auto rdb = std::move(rdbStore);
     rdbStore = nullptr;
     return rdb;
+}
+
+void RdbStoreContextBase::SetError(std::shared_ptr<Error> err)
+{
+    if (err == nullptr) {
+        return;
+    }
+    int nativeCode = err->GetNativeCode();
+    if (nativeCode == ERR) {
+        error = err;
+        return;
+    }
+    if (errorMsg_.empty()) {
+        error = err;
+        return;
+    }
+    error = std::make_shared<InnerError>(nativeCode, errorMsg_);
 }
 int ParseTransactionOptions(
     const napi_env &env, size_t argc, napi_value *argv, std::shared_ptr<CreateTransactionContext> context)
@@ -156,8 +175,8 @@ int ParseDistributedConfigArg(
 int ParseCloudSyncModeArg(const napi_env env, const napi_value arg, std::shared_ptr<RdbStoreContext> context)
 {
     auto status = JSUtils::Convert2ValueExt(env, arg, context->syncMode);
-    bool checked = (status == napi_ok && context->syncMode >= DistributedRdb::TIME_FIRST &&
-                    context->syncMode <= DistributedRdb::CLOUD_FIRST);
+    bool checked = (status == napi_ok && context->syncMode >= DistributedRdb::SyncMode::TIME_FIRST &&
+                    context->syncMode <= DistributedRdb::SyncMode::CLOUD_FIRST);
     CHECK_RETURN_SET(checked, std::make_shared<ParamError>("mode", "a SyncMode of cloud."));
     return OK;
 }
@@ -178,6 +197,59 @@ int ParseCloudSyncCallback(const napi_env env, const napi_value arg, std::shared
     napi_typeof(env, arg, &valueType);
     CHECK_RETURN_SET(valueType == napi_function, std::make_shared<ParamError>("progress", "a callback type"));
     NAPI_CALL_BASE(env, napi_create_reference(env, arg, 1, &context->asyncHolder), ERR);
+    return OK;
+}
+
+int ParseCloudSyncConfig(const napi_env env, const napi_value arg, std::shared_ptr<RdbStoreContext> context)
+{
+    napi_valuetype type = napi_undefined;
+    napi_typeof(env, arg, &type);
+    CHECK_RETURN_SET(type == napi_object, std::make_shared<ParamError>("config", "a CloudSyncConfig object."));
+
+    // 解析 mode（必填）
+    napi_value modeValue = nullptr;
+    napi_status status = napi_get_named_property(env, arg, "mode", &modeValue);
+    CHECK_RETURN_SET(status == napi_ok, std::make_shared<ParamError>("mode", "a SyncMode."));
+
+    int32_t mode = 0;
+    int32_t ret = JSUtils::Convert2ValueExt(env, modeValue, mode);
+    CHECK_RETURN_SET(ret == JSUtils::OK, std::make_shared<ParamError>("mode", "a SyncMode."));
+    bool checked = (mode >= DistributedRdb::SyncMode::TIME_FIRST && mode <= DistributedRdb::SyncMode::CLOUD_FIRST);
+    CHECK_RETURN_SET(checked, std::make_shared<ParamError>("mode", "a SyncMode of cloud."));
+    context->cloudSyncConfig.mode = mode;
+    context->syncMode = mode;
+    // 解析 downloadOnly（系统接口，需要判断是否为系统应用）
+    napi_value downloadOnlyValue = nullptr;
+    status = napi_get_named_property(env, arg, "downloadOnly", &downloadOnlyValue);
+    if (status == napi_ok && !JSUtils::IsNull(env, downloadOnlyValue)) {
+        RdbStoreProxy *obj = reinterpret_cast<RdbStoreProxy *>(context->boundObj);
+        if (obj != nullptr && obj->IsSystemAppCalled()) {
+            ret = JSUtils::Convert2Value(env, downloadOnlyValue, context->cloudSyncConfig.isDownloadOnly);
+            if (ret != JSUtils::OK) {
+                return ERR;
+            }
+        }
+        // 非系统应用：不解析，使用默认值 false，不抛异常
+    }
+
+    // 解析 enablePredicate（可选）
+    napi_value enablePredicateValue = nullptr;
+    status = napi_get_named_property(env, arg, "enablePredicate", &enablePredicateValue);
+    if (status == napi_ok && !JSUtils::IsNull(env, enablePredicateValue)) {
+        ret = JSUtils::Convert2Value(env, enablePredicateValue, context->cloudSyncConfig.isEnablePredicate);
+        CHECK_RETURN_SET(ret == JSUtils::OK, std::make_shared<ParamError>("enablePredicate", "a boolean."));
+    }
+
+    // 解析 predicates（可选）
+    napi_value predicatesValue = nullptr;
+    status = napi_get_named_property(env, arg, "predicate", &predicatesValue);
+    if (status == napi_ok && !JSUtils::IsNull(env, predicatesValue)) {
+        auto err = ParseRdbPredicatesProxy(env, predicatesValue, context->rdbPredicates);
+        if (err == nullptr && context->rdbPredicates != nullptr) {
+            context->cloudSyncConfig.predicates = context->rdbPredicates;
+        }
+    }
+
     return OK;
 }
 
@@ -261,11 +333,8 @@ int ParseTxId(const napi_env env, const napi_value arg, std::shared_ptr<RdbStore
     return OK;
 }
 
-
-#define CHECK_RETURN_SET_PARAM_ERROR(oriErr, newErr)                                              \
-    CHECK_RETURN_SET(!(oriErr), (oriErr)->GetNativeCode() == NativeRdb::E_INVALID_ARGS_NEW        \
-                               ? (newErr)                                                         \
-                               : (oriErr))                                                        \
+#define CHECK_RETURN_SET_PARAM_ERROR(oriErr, newErr) \
+    CHECK_RETURN_SET(!(oriErr), (oriErr)->GetNativeCode() == NativeRdb::E_INVALID_ARGS_NEW ? (newErr) : (oriErr))
 
 int ParseSendableValuesBucket(const napi_env env, const napi_value map, std::shared_ptr<RdbStoreContext> context)
 {
@@ -300,8 +369,7 @@ int ParseConflictResolution(const napi_env env, const napi_value arg, std::share
     return OK;
 }
 
-std::shared_ptr<Error> ParseRdbPredicatesProxy(
-    napi_env env, napi_value arg, std::shared_ptr<RdbPredicates> &predicates)
+std::shared_ptr<Error> ParseRdbPredicatesProxy(napi_env env, napi_value arg, std::shared_ptr<RdbPredicates> &predicates)
 {
     RdbPredicatesProxy *predicatesProxy = nullptr;
     auto status = napi_unwrap(env, arg, reinterpret_cast<void **>(&predicatesProxy));
@@ -312,8 +380,7 @@ std::shared_ptr<Error> ParseRdbPredicatesProxy(
     return nullptr;
 }
 
-std::shared_ptr<Error> ParseSendableValuesBucket(
-    const napi_env env, const napi_value map, ValuesBucket &valuesBucket)
+std::shared_ptr<Error> ParseSendableValuesBucket(const napi_env env, const napi_value map, ValuesBucket &valuesBucket)
 {
     uint32_t length = 0;
     napi_status status = napi_map_get_size(env, map, &length);
@@ -394,8 +461,7 @@ std::shared_ptr<Error> ParseValuesBucket(napi_env env, napi_value arg, ValuesBuc
     return nullptr;
 }
 
-std::shared_ptr<Error> ParseValuesBuckets(
-    napi_env env, napi_value arg, ValuesBuckets &valuesBuckets)
+std::shared_ptr<Error> ParseValuesBuckets(napi_env env, napi_value arg, ValuesBuckets &valuesBuckets)
 {
     bool isArray = false;
     auto status = napi_is_array(env, arg, &isArray);

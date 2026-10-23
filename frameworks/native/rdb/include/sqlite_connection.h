@@ -21,6 +21,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "concurrent_map.h"
@@ -43,6 +44,8 @@ public:
     static std::pair<int32_t, std::shared_ptr<Connection>> Create(const RdbStoreConfig &config, bool isWrite);
     static int32_t Delete(const RdbStoreConfig &config);
     static int32_t Delete(const std::string &path);
+    static int32_t Rename(const RdbStoreConfig &config, const std::string &tmpPath,
+        const std::string &backupPath);
     static int32_t Repair(const RdbStoreConfig &config);
     static std::map<std::string, Info> Collect(const RdbStoreConfig &config);
     static std::vector<std::string> GetDbFiles(const RdbStoreConfig &config);
@@ -66,8 +69,10 @@ public:
         const std::string &sql, SConn conn, const std::string &returningSql = "") override;
     std::pair<int32_t, Stmt> CreateReplicaStatement(
         const std::string &sql, SConn conn, const std::string &returningSql = "") override;
-    int CheckReplicaForRestore() override;
+    int CheckReplicaForRestore(const bool isForceRestore) override;
     bool IsWriter() const override;
+    bool IsSlaveAvailable() const override;
+    void MigrateReplica(const std::string &staleSlavePath, bool isResetBinlog) override;
     int SubscribeTableChanges(const Notifier &notifier) override;
     int GetMaxVariable() const override;
     int32_t GetDBType() const override;
@@ -77,18 +82,27 @@ public:
     int32_t Backup(const std::string &databasePath, const std::vector<uint8_t> &destEncryptKey, bool isAsync,
         std::shared_ptr<SlaveStatus> slaveStatus, bool verifyDb = true) override;
     int32_t Restore(const std::string &databasePath, const std::vector<uint8_t> &destEncryptKey,
-        std::shared_ptr<SlaveStatus> slaveStatus) override;
+        std::shared_ptr<SlaveStatus> slaveStatus, const bool isForceRestore) override;
     ExchangeStrategy GenerateExchangeStrategy(std::shared_ptr<SlaveStatus> status, bool isRelpay) override;
     int SetKnowledgeSchema(const DistributedRdb::RdbKnowledgeSchema &schema) override;
     int CleanDirtyLog(const std::string &table, uint64_t cursor) override;
+    int ArchiveSyncedData(const std::string &table, uint64_t cursor) override;
+    int DeleteSyncedData(const std::string &table, const std::vector<std::vector<PRIKey>> &keys) override;
     int32_t RegisterReplayCallback(const RdbStoreConfig &config, const ReplayCallBack &replayCallback) override;
     void ReplayBinlog(const RdbStoreConfig &config, bool chkBinlogCount = false) override;
-    static bool IsSupportBinlog(const RdbStoreConfig &config);
+    int SetMatrixFileInfo(const DistributedRdb::MatrixFileInfo &fileInfo) override;
+    int UpdateTrackerMatrix(const DistributedRdb::RdbChangedData &rdbChangedData, bool isFull) override;
+    static int32_t CreateSlaveSymLink(
+        const std::string &dbPath, const std::string &masterDbPath, const std::string &suffix);
+    std::pair<int, PrimaryAndReplicaInfo> GetPrimaryAndReplicaInfo(
+        const std::vector<std::string> &tableNames) override;
+
 protected:
     std::pair<int32_t, ValueObject> ExecuteForValue(
         const std::string &sql, const std::vector<ValueObject> &bindArgs = std::vector<ValueObject>());
     int ExecuteSql(const std::string &sql, const std::vector<ValueObject> &bindArgs = std::vector<ValueObject>());
     int RegisterAlgo(const std::string &clstAlgoName, ClusterAlgoFunc func) override;
+    std::string GetLastErrorMsg() const override;
 
 private:
     struct Suffix {
@@ -102,6 +116,8 @@ private:
     };
 
     int InnerOpen(const RdbStoreConfig &config);
+    void CheckIntegrityOnOpen(const RdbStoreConfig &config);
+    int CheckDbNotExist(const RdbStoreConfig &config, const std::string &dbPath);
     int Configure(const RdbStoreConfig &config, std::string &dbPath);
     int SetPageSize(const RdbStoreConfig &config);
     int SetEncrypt(const RdbStoreConfig &config);
@@ -133,19 +149,38 @@ private:
     RdbStoreConfig GetSlaveRdbStoreConfig(const RdbStoreConfig &rdbConfig);
     std::pair<int32_t, std::shared_ptr<SqliteConnection>> CreateSlaveConnection(
         const RdbStoreConfig &config, SlaveOpenPolicy slaveOpenPolicy);
-    int ExchangeSlaverToMaster(bool isRestore, bool verifyDb, std::shared_ptr<SlaveStatus> curStatus);
-    int ExchangeVerify(bool isRestore);
+    std::pair<int32_t, std::shared_ptr<SqliteConnection>> InnerOpenSlave(const RdbStoreConfig &config);
+    int ExchangeSlaverToMaster(bool isRestore, bool verifyDb, std::shared_ptr<SlaveStatus> curStatus,
+        const bool isForceRestore = false);
+    int ExchangeVerify(bool isRestore, const bool isForceRestore = false);
     int SqliteBackupStep(bool isRestore, sqlite3_backup *pBackup, std::shared_ptr<SlaveStatus> curStatus);
     int SqliteBackupCheckpoint(bool isRestore, std::shared_ptr<SlaveStatus> curStatus);
     int SqliteNativeBackup(bool isRestore, std::shared_ptr<SlaveStatus> curStatus, bool isNeedSetAcl = false);
-    int VerifySlaveIntegrity();
+    int SqliteNativeCorruptedBackup(std::shared_ptr<SlaveStatus> curStatus);
+    void ReleaseTempSlaveConnection();
+    int VerifyOrCreateTempSlaveConnection(const bool isForceRestore = false);
+    int VerifySlaveIntegrity(const bool isForceRestore = false);
+    int ResetBinlog(bool isNeedSetAcl);
     bool IsDbVersionBelowSlave();
     int RegisterStoreObs();
     int RegisterClientObs();
     int RegisterHookIfNecessary();
-    std::pair<int32_t, Stmt> CreateStatementInner(const std::string &sql, SConn conn,
-        sqlite3 *db, bool isFromReplica, const std::string &returningSql = "");
-    ExchangeStrategy CompareWithSlave(int64_t mCount, int64_t mIdxCount);
+    bool IsRowForSearch();
+    std::pair<int, std::string> GetWalName();
+    std::pair<int, RdbFileInfo> StatToFileInfo(const std::string &path);
+    std::pair<int, TableInfo> CountTable(const std::string &table);
+    int64_t QueryUserVersion();
+    int CollectInitialFileInfo(PrimaryAndReplicaInfo &info);
+    int TryReplayBinlog(PrimaryAndReplicaInfo &info);
+    int CheckpointDatabases(PrimaryAndReplicaInfo &info);
+    int RefreshSizesAfterCheckpoint(PrimaryAndReplicaInfo &info);
+    int CollectVersionsAndTables(PrimaryAndReplicaInfo &info, const std::vector<std::string> &tableNames);
+    std::pair<int32_t, Stmt> CreateStatementInner(
+        const std::string &sql, SConn conn, sqlite3 *db, bool isFromReplica, const std::string &returningSql = "");
+    ExchangeStrategy CompareWithSlave(int64_t mCount, int64_t mIdxCount,
+        const std::pair<int, ValueObject> &sCountRes, const std::pair<int, ValueObject> &sIdxCountRes);
+    ExchangeStrategy ExchangeCompareInTrigger(bool isReplayed);
+    ExchangeStrategy ExchangeCompareWithMainEmpty(bool isReplayed, const std::pair<int, ValueObject> &sCountRes);
     void DeleteCorruptSlave(const std::string &path);
     static std::pair<int32_t, std::shared_ptr<SqliteConnection>> InnerCreate(
         const RdbStoreConfig &config, bool isWrite, bool isReusableReplica = false);
@@ -153,19 +188,17 @@ private:
     static void BinlogCloseHandle(sqlite3 *dbHandle);
     static int CheckPathExist(const std::string &dbPath);
     static int BinlogOpenHandle(const std::string &dbPath, sqlite3 *&dbHandle, bool isMemoryRdb);
-    static void BinlogSetConfig(sqlite3 *dbHandle);
+    static void BinlogSetConfig(sqlite3 *dbHandle, Sqlite3BinlogMode binlogMode, const std::string &binlogDirPath);
     static void BinlogOnFullFunc(void *pCtx, unsigned short currentCount, const char *dbPath);
     static int ReplayBinlogSqlite(sqlite3 *dbFrom, sqlite3 *slaveDb, const RdbStoreConfig &config);
-    static void ReplayBinlog(const std::string &dbPath,
-        std::shared_ptr<SqliteConnection> slaveConn, bool isNeedClean);
-    static std::string GetBinlogFolderPath(const std::string &dbPath);
+    static void ReplayBinlog(const std::string &dbPath, std::shared_ptr<SqliteConnection> slaveConn, bool isNeedClean);
     static Connection::ReplayCallBack GetReplayCallback(const std::string &dbPath);
     /**
      * @brief The lifecycle of config must be shorter than that of param..
      */
     static CodecConfig ConvertCryptoParamToCodecConfig(const RdbStoreConfig::CryptoParam &param);
     static CodecConfig CreateCodecConfig();
-    static constexpr const char *BINLOG_FOLDER_SUFFIX = "_binlog";
+    static Sqlite3BinlogMode GetBinlogMode(const RdbStoreConfig &config);
     static constexpr SqliteConnection::Suffix FILE_SUFFIXES[] = { { "", "DB" }, { "-shm", "SHM" }, { "-wal", "WAL" },
         { "-dwr", "DWR" }, { "-journal", "JOURNAL" }, { "-slaveFailure", nullptr }, { "-syncInterrupt", nullptr },
         { ".corruptedflg", nullptr }, { "-compare", nullptr }, { "-walcompress", nullptr },
@@ -173,6 +206,7 @@ private:
     static constexpr int CHECKPOINT_TIME = 500;
     static constexpr int DEFAULT_BUSY_TIMEOUT_MS = 2000;
     static constexpr int BACKUP_PAGES_PRE_STEP = 12800; // 1024 * 4 * 12800 == 50m
+    static constexpr int BACKUP_ALL_STEP = -1;
     static constexpr int BACKUP_PRE_WAIT_TIME = 10;
     static constexpr int RESTORE_PRE_WAIT_TIME = 120;
     static constexpr int DEFAULT_ITER_NUM = 10000;
@@ -186,6 +220,7 @@ private:
     static const int32_t regCreator_;
     static const int32_t regRepairer_;
     static const int32_t regDeleter_;
+    static const int32_t regRenamer_;
     static const int32_t regCollector_;
     static const int32_t regGetDbFileser_;
     static const int32_t regReplicaChecker_;
@@ -220,6 +255,7 @@ private:
     std::shared_ptr<SqliteConnection> slaveConnection_;
     std::map<std::string, ScalarFunctionInfo> customScalarFunctions_;
     const RdbStoreConfig config_;
+    bool isReleaseTempSlaveConn_ = false;
 };
 } // namespace NativeRdb
 } // namespace OHOS

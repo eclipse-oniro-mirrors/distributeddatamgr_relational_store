@@ -1,4 +1,4 @@
-# Copyright (c) 2022 Huawei Device Co., Ltd.
+# Copyright (c) 2022-2026 Huawei Device Co., Ltd.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -12,20 +12,30 @@
 # limitations under the License.
 
 declare_args() {
-    relational_store_rdb_support_icu = true
-    if (!defined(global_parts_info) ||
-    defined(global_parts_info.distributeddatamgr_arkdata_database_core)) {
-        arkdata_db_core_is_exists = true
-    } else {
-        arkdata_db_core_is_exists = false
-    }
-    relational_store_config = true
+  relational_store_rdb_support_icu = true
+  if (!defined(global_parts_info) ||
+      defined(global_parts_info.distributeddatamgr_arkdata_database_core)) {
+    arkdata_db_core_is_exists = true
+  } else {
+    arkdata_db_core_is_exists = false
+  }
+  relational_store_config = true
 
-    if (!defined(global_parts_info) || defined(global_parts_info.distributedhardware_device_manager)) {
-        relational_store_dm_part_is_enabled = true
-    } else {
-        relational_store_dm_part_is_enabled = false
-    }
+  if (!defined(global_parts_info) ||
+      defined(global_parts_info.distributedhardware_device_manager)) {
+    relational_store_dm_part_is_enabled = true
+  } else {
+    relational_store_dm_part_is_enabled = false
+  }
+
+  if (!defined(global_parts_info) ||
+      defined(global_parts_info.developtools_ace_ets2bundle)) {
+      relational_store_support_es2abc = true
+  } else {
+      relational_store_support_es2abc = false
+  }
+
+  relational_store_support_jsapi_test = (target_os == "ohos")
 }
 
 common_tool_path = "//foundation/distributeddatamgr/kv_store/frameworks/common"
@@ -35,9 +45,11 @@ relational_store_base_path = "//foundation/distributeddatamgr/relational_store"
 
 relational_store_mock_path = "${relational_store_base_path}/rdbmock"
 
-relational_store_mock_test_path = "${relational_store_base_path}/test/native/rdb/mock"
+relational_store_mock_test_path =
+    "${relational_store_base_path}/test/native/rdb/mock"
 
-relational_store_js_common_path = "${relational_store_base_path}/frameworks/js/napi/common"
+relational_store_js_common_path =
+    "${relational_store_base_path}/frameworks/js/napi/common"
 
 relational_store_napi_path = "${relational_store_base_path}/frameworks/js/napi"
 
@@ -45,23 +57,35 @@ relational_store_native_path = "${relational_store_base_path}/frameworks/native"
 
 relational_store_frameworks_path = "${relational_store_base_path}/frameworks"
 
-relational_store_innerapi_path = "${relational_store_base_path}/interfaces/inner_api"
+relational_store_innerapi_path =
+    "${relational_store_base_path}/interfaces/inner_api"
 
 relational_store_common_path = "${relational_store_base_path}/frameworks/common"
 
-cloud_data_native_path = "${relational_store_base_path}/frameworks/native/cloud_data"
+cloud_data_native_path =
+    "${relational_store_base_path}/frameworks/native/cloud_data"
 
 cloud_data_napi_path = "${relational_store_napi_path}/cloud_data"
 
-datashare_path = "//foundation/distributeddatamgr/data_share/interfaces/inner_api"
+datashare_path =
+    "//foundation/distributeddatamgr/data_share/interfaces/inner_api"
 
 ipc_path = "//foundation/communication/ipc/interfaces/innerkits"
+
+ipc_core_inner_kit_path = "${relational_store_mock_path}/external_inner_kit/ipc_core/include"
+    
+samgr_inner_kit_path = "${relational_store_mock_path}/external_inner_kit/samgr/include"
+
+huks_inner_kit_path = "${relational_store_mock_path}/external_inner_kit/huks/include"
+
+access_token_inner_kit_path = "${relational_store_mock_path}/external_inner_kit/access_token/include"
 
 kvstore_path = "//foundation/distributeddatamgr/kv_store/frameworks"
 
 kvstore_interface_path = "//foundation/distributeddatamgr/kv_store/interfaces/innerkits/distributeddata/include"
 
-distributedfile_path = "//foundation/filemanagement/file_api/interfaces/kits/js/src"
+distributedfile_path =
+    "//foundation/filemanagement/file_api/interfaces/kits/js/src"
 
 sdk_c_path = "//interface/sdk_c/distributeddatamgr"
 
@@ -73,11 +97,27 @@ datashare_common_native_path = "${datashare_base_path}/frameworks/native/common"
 
 datashare_innerapi_path = "${datashare_base_path}/interfaces/inner_api"
 
+# Keep OpenSSL for minimal OHOS products (such as host mini) without OpenHiTLS.
+relational_store_use_openhitls =
+    is_ohos && (!defined(global_parts_info) ||
+                defined(global_parts_info.thirdparty_openhitls))
+if (relational_store_use_openhitls) {
+  relational_store_hmac_source =
+      "${relational_store_native_path}/rdb_crypt/hmac/rdb_hmac_openhitls.cpp"
+} else {
+  relational_store_hmac_source =
+      "${relational_store_native_path}/rdb_crypt/hmac/rdb_hmac_openssl.cpp"
+}
+
 base_sources = [
   "${relational_store_native_path}/dfx/src/rdb_fault_hiview_reporter.cpp",
   "${relational_store_native_path}/dfx/src/rdb_radar_reporter.cpp",
   "${relational_store_native_path}/dfx/src/rdb_stat_reporter.cpp",
   "${relational_store_native_path}/rdb/src/abs_predicates.cpp",
+  "${relational_store_native_path}/rdb/src/rdb_audit_logger.cpp",
+  "${relational_store_native_path}/rdb/src/rdb_audit_logger_manager.cpp",
+  "${relational_store_native_path}/rdb/src/rdb_db_logger_manager.cpp",
+  "${relational_store_native_path}/rdb/src/rdb_audit_utils.cpp",
   "${relational_store_native_path}/rdb/src/abs_rdb_predicates.cpp",
   "${relational_store_native_path}/rdb/src/abs_result_set.cpp",
   "${relational_store_native_path}/rdb/src/base_transaction.cpp",
@@ -88,10 +128,11 @@ base_sources = [
   "${relational_store_native_path}/rdb/src/connection_pool.cpp",
   "${relational_store_native_path}/rdb/src/corrupted_handle_manager.cpp",
   "${relational_store_native_path}/rdb/src/delay_notify.cpp",
-  "${relational_store_native_path}/rdb/src/restricted_db_manager.cpp",
   "${relational_store_native_path}/rdb/src/global_resource.cpp",
   "${relational_store_native_path}/rdb/src/knowledge_schema_helper.cpp",
   "${relational_store_native_path}/rdb/src/raw_data_parser.cpp",
+  "${relational_store_native_path}/rdb/src/rdb_db_info_manager.cpp",
+  "${relational_store_native_path}/rdb/src/rdb_db_info_record.cpp",
   "${relational_store_native_path}/rdb/src/rdb_helper.cpp",
   "${relational_store_native_path}/rdb/src/rdb_icu_manager.cpp",
   "${relational_store_native_path}/rdb/src/rdb_local_db_observer.cpp",
@@ -108,7 +149,10 @@ base_sources = [
   "${relational_store_native_path}/rdb/src/rdb_store_impl.cpp",
   "${relational_store_native_path}/rdb/src/rdb_store_manager.cpp",
   "${relational_store_native_path}/rdb/src/rdb_time_utils.cpp",
+  "${relational_store_native_path}/rdb/src/restricted_db_manager.cpp",
   "${relational_store_native_path}/rdb/src/security_policy.cpp",
+  "${relational_store_native_path}/rdb/src/silent_proxy.cpp",
+  "${relational_store_native_path}/rdb/src/sql_timeout_guard.cpp",
   "${relational_store_native_path}/rdb/src/sqlite_connection.cpp",
   "${relational_store_native_path}/rdb/src/sqlite_default_function.cpp",
   "${relational_store_native_path}/rdb/src/sqlite_global_config.cpp",
@@ -125,5 +169,6 @@ base_sources = [
   "${relational_store_native_path}/rdb/src/value_object.cpp",
   "${relational_store_native_path}/rdb/src/values_bucket.cpp",
   "${relational_store_native_path}/rdb/src/values_buckets.cpp",
-  "${relational_store_native_path}/rdb/src/silent_proxy.cpp",
+  "${relational_store_native_path}/rdb/src/marshal_utils.cpp",
+  relational_store_hmac_source,
 ]

@@ -27,6 +27,7 @@
 #include "napi/native_common.h"
 #include "napi/native_node_api.h"
 #include "napi_rdb_error.h"
+#include "napi_rdb_histogram_reporter.h"
 
 namespace OHOS {
 namespace RelationalStoreJsKit {
@@ -67,6 +68,7 @@ public:
     bool isAsync_ = true;
     void *boundObj = nullptr;
     std::shared_ptr<Error> error;
+    std::string errorMsg_;
     std::shared_ptr<RecordData> executed_;
     const char *fun = nullptr;
 
@@ -80,6 +82,9 @@ public:
     ExecuteAction exec_ = nullptr;
     napi_value result_ = nullptr;
     std::shared_ptr<ContextBase> keep_;
+    std::unique_ptr<NativeRdb::HistogramReporter> histogram;
+    void FinishHistogram(const char *asyncName, const char *syncName);
+    void FinishHistogram(const char *name);
 };
 
 class EnhancedContext : public ContextBase {

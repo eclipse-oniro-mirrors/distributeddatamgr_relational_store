@@ -31,6 +31,7 @@
 #include "logger.h"
 #include "rdb_errno.h"
 #include "rdb_helper.h"
+#include "rdb_platform.h"
 #include "sqlite_global_config.h"
 #include "sqlite_utils.h"
 #include "rdb_time_utils.h"
@@ -90,7 +91,8 @@ RdbFaultCode RdbFaultHiViewReporter::faultCounters_[] = {
     { E_DFX_VALUELESS_BY_EXCEPTION, 0 },
     { E_DFX_TYPE_INDEX_OUT_OF_RANGE, 0 },
     { E_DFX_SILENT_PROXY_QUERY, 0 },
-    { E_DFX_INTERFACE_USED, 0 }
+    { E_DFX_INTERFACE_USED, 0 },
+    { E_DFX_WAIT_AFTER_OPEN_TIMEOUT, 0 }
 };
 
 RdbFaultEvent::~RdbFaultEvent() = default;
@@ -103,11 +105,49 @@ void RdbFaultHiViewReporter::ReportCorruptedOnce(const RdbCorruptedEvent &eventI
         RdbCorruptedEvent eventInfoAppend = eventInfo;
         eventInfoAppend.appendix += SqliteUtils::FormatDebugInfo(eventInfoAppend.debugInfos, "");
         eventInfoAppend.appendix += SqliteUtils::FormatDfxInfo(eventInfo.dfxInfo);
-        LOG_WARN("Corrupted %{public}s errCode:0x%{public}x [%{public}s]",
+        LOG_WARN("Corrupted %{public}s errCode:0x%{public}x subCase:%{public}s [%{public}s]",
             SqliteUtils::Anonymous(eventInfoAppend.storeName).c_str(), eventInfoAppend.errorCode,
-            eventInfoAppend.appendix.c_str());
+            eventInfoAppend.subCaseDesc.c_str(), eventInfoAppend.appendix.c_str());
         ReportCorrupted(eventInfoAppend);
         CreateCorruptedFlag(eventInfo.path);
+    }
+}
+
+void RdbFaultHiViewReporter::ReportSlaveInconsistent(const RdbStoreConfig &config, const std::string &msg)
+{
+    if (SqliteUtils::IsSlaveInvalid(config.GetPath())) {
+        return;
+    }
+    RdbStoreConfig slaveCfg(SqliteUtils::GetSlavePath(config));
+    auto event = Create(slaveCfg, E_DFX_MASTER_SLAVE_INCONSISTENT, msg, false, true);
+    event.subCaseDesc = RdbSubCase::INCONSISTENT;
+    DfxInfo dfxInfo;
+    CollectDfxInfo(config, dfxInfo);
+    event.appendix += SqliteUtils::FormatDebugInfo(event.debugInfos, "");
+    event.appendix += SqliteUtils::FormatDfxInfo(dfxInfo);
+    ReportCorrupted(event);
+}
+
+void RdbFaultHiViewReporter::CollectDfxInfo(const RdbStoreConfig &config, DfxInfo &dfxInfo)
+{
+    dfxInfo.procUid_ = GetUid();
+    dfxInfo.procGid_ = GetGid();
+    dfxInfo.procUmask_ = SqliteUtils::GetProcUmask();
+    std::string dbPath = config.GetPath();
+    dfxInfo.slaveInterrupted_ = SqliteUtils::IsSlaveInterrupted(dbPath);
+    dfxInfo.slaveInvalidReason_ = SqliteUtils::ReadSlaveInvalidReason(dbPath);
+}
+
+void RdbFaultHiViewReporter::ApplyInodeSubCase(RdbCorruptedEvent &eventInfo)
+{
+    if (!eventInfo.subCaseDesc.empty()) {
+        return;
+    }
+    for (auto &item : eventInfo.debugInfos) {
+        if (item.second.oldInode_ != 0 && item.second.oldInode_ != item.second.inode_) {
+            eventInfo.subCaseDesc = RdbSubCase::INODE_MISMATCH;
+            return;
+        }
     }
 }
 
@@ -129,13 +169,14 @@ void RdbFaultHiViewReporter::ReportCorrupted(const RdbCorruptedEvent &eventInfo)
 {
     std::string bundleName = GetBundleName(eventInfo.bundleName);
     if (bundleName.empty()) {
-        return;
+        bundleName = std::to_string(GetUid());
     }
     std::string moduleName = eventInfo.moduleName;
     std::string storeType = eventInfo.storeType;
     std::string storeName = eventInfo.storeName;
     uint32_t checkType = eventInfo.integrityCheck;
     std::string appendInfo = eventInfo.appendix;
+    std::string subCase = eventInfo.subCaseDesc;
     std::string occurTime = RdbTimeUtils::GetCurSysTimeWithMs();
     HiSysEventParam params[] = {
         { .name = "BUNDLE_NAME", .t = HISYSEVENT_STRING, .v = { .s = bundleName.data() }, .arraySize = 0 },
@@ -148,6 +189,7 @@ void RdbFaultHiViewReporter::ReportCorrupted(const RdbCorruptedEvent &eventInfo)
         { .name = "INTEGRITY_CHECK", .t = HISYSEVENT_UINT32, .v = { .ui32 = checkType }, .arraySize = 0 },
         { .name = "ERROR_CODE", .t = HISYSEVENT_UINT32, .v = { .ui32 = eventInfo.errorCode }, .arraySize = 0 },
         { .name = "ERRNO", .t = HISYSEVENT_INT32, .v = { .i32 = eventInfo.systemErrorNo }, .arraySize = 0 },
+        { .name = "SUB_CASE", .t = HISYSEVENT_STRING, .v = { .s = subCase.data() }, .arraySize = 0 },
         { .name = "APPENDIX", .t = HISYSEVENT_STRING, .v = { .s = appendInfo.data() }, .arraySize = 0 },
         { .name = "ERROR_TIME", .t = HISYSEVENT_STRING, .v = { .s = occurTime.data() }, .arraySize = 0 },
     };
@@ -204,7 +246,9 @@ void RdbFaultHiViewReporter::CreateCorruptedFlag(const std::string &dbPath)
             SqliteUtils::Anonymous(flagFilename).c_str(), errno);
         return;
     }
-    close(fd);
+    uint64_t tag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001650);
+    fdsan_exchange_owner_tag(fd, 0, tag);
+    fdsan_close_with_tag(fd, tag);
 }
 
 void RdbFaultHiViewReporter::DeleteCorruptedFlag(const std::string &dbPath)
@@ -221,7 +265,8 @@ void RdbFaultHiViewReporter::DeleteCorruptedFlag(const std::string &dbPath)
 }
 
 RdbCorruptedEvent RdbFaultHiViewReporter::Create(
-    const RdbStoreConfig &config, int32_t errCode, const std::string &appendix, bool needSyncParaFromSrv)
+    const RdbStoreConfig &config, int32_t errCode, const std::string &appendix, bool needSyncParaFromSrv,
+    bool skipDfxInfo)
 {
     RdbCorruptedEvent eventInfo;
     eventInfo.bundleName = config.GetBundleName();
@@ -243,6 +288,10 @@ RdbCorruptedEvent RdbFaultHiViewReporter::Create(
         if (collector_(config, serviceDebugInfos, eventInfo.dfxInfo) == E_OK) {
             Update(eventInfo.debugInfos, serviceDebugInfos);
         }
+    }
+    ApplyInodeSubCase(eventInfo);
+    if (!skipDfxInfo) {
+        CollectDfxInfo(config, eventInfo.dfxInfo);
     }
     return eventInfo;
 }
@@ -287,7 +336,7 @@ std::string RdbFaultHiViewReporter::GetBundleName(const std::string &bundleName)
     return RdbHelper::GetSelfBundleName();
 }
 
-uint8_t *RdbFaultHiViewReporter::GetFaultCounter(int32_t errCode)
+std::atomic<uint8_t> *RdbFaultHiViewReporter::GetFaultCounter(int32_t errCode)
 {
     auto it = std::lower_bound(faultCounters_, faultCounters_ + sizeof(faultCounters_) / sizeof(RdbFaultCode), errCode,
         [](const RdbFaultCode& faultCode, int32_t code) {
@@ -299,24 +348,28 @@ uint8_t *RdbFaultHiViewReporter::GetFaultCounter(int32_t errCode)
     return nullptr;
 }
 
-bool RdbFaultHiViewReporter::IsReportFault(const std::string &bundleName, int32_t errCode)
+bool RdbFaultHiViewReporter::IsReportFault(int32_t errCode)
 {
-    if (bundleName.empty()) {
-        return false;
+    if ((errCode == E_DFX_RETAIN_DEVICE_DATA) || (errCode == E_DFX_UPDATE_DISTRIBUTED_INFO) ||
+        (errCode == E_DFX_REBUILD) || (errCode == E_DFX_DELETE_RDB_STORE)) {
+        return true;
     }
-    uint8_t *counter = GetFaultCounter(errCode);
+    auto *counter = GetFaultCounter(errCode);
     if (counter == nullptr) {
         return false;
     }
-    if (*counter < UINT8_MAX) {
-        (*counter)++;
+    uint8_t old = counter->load();
+    while (old < UINT8_MAX) {
+        if (counter->compare_exchange_weak(old, old + 1)) {
+            break;
+        }
     }
-    return *counter <= MAX_FAULT_TIMES;
+    return old < MAX_FAULT_TIMES;
 }
 
 void RdbFaultHiViewReporter::ReportFault(const RdbFaultEvent &faultEvent)
 {
-    if (!IsReportFault(faultEvent.GetBundleName(), faultEvent.GetErrCode())) {
+    if (!IsReportFault(faultEvent.GetErrCode())) {
         return;
     }
     faultEvent.Report();
@@ -327,7 +380,11 @@ RdbFaultEvent::RdbFaultEvent(const std::string &faultType, int32_t errorCode, co
 {
     faultType_ = faultType;
     errorCode_ = errorCode;
-    bundleName_ = bundleName;
+    if (bundleName.empty()) {
+        bundleName_ = std::to_string(GetUid());
+    } else {
+        bundleName_ = bundleName;
+    }
     custLog_ = custLog;
 }
 
@@ -337,12 +394,14 @@ void RdbFaultEvent::Report() const
     std::string bundleName = GetBundleName();
     std::string faultType = GetFaultType();
     std::string appendInfo = GetLogInfo();
+    std::string subCase = GetSubCaseDesc();
     HiSysEventParam params[] = {
         { .name = "FAULT_TIME", .t = HISYSEVENT_STRING, .v = { .s = occurTime.data() }, .arraySize = 0 },
         { .name = "FAULT_TYPE", .t = HISYSEVENT_STRING, .v = { .s = faultType.data() }, .arraySize = 0 },
         { .name = "BUNDLE_NAME", .t = HISYSEVENT_STRING, .v = { .s = bundleName.data() }, .arraySize = 0 },
         { .name = "ERROR_CODE", .t = HISYSEVENT_INT32, .v = { .ui32 = static_cast<uint32_t>(errorCode_) },
             .arraySize = 0 },
+        { .name = "SUB_CASE", .t = HISYSEVENT_STRING, .v = { .s = subCase.data() }, .arraySize = 0 },
         { .name = "APPENDIX", .t = HISYSEVENT_STRING, .v = { .s = appendInfo.data() }, .arraySize = 0 },
     };
     auto size = sizeof(params) / sizeof(params[0]);
@@ -364,6 +423,7 @@ void RdbFaultDbFileEvent::Report() const
     std::string storeName = config_.GetName();
     std::string businessType = config_.GetDBType() == DB_SQLITE ? "SQLITE" : "VECTOR";
     std::string appendInfo = BuildLogInfo();
+    std::string subCase = GetSubCaseDesc();
 
     HiSysEventParam params[] = {
         { .name = "FAULT_TIME", .t = HISYSEVENT_STRING, .v = { .s = occurTime.data() }, .arraySize = 0 },
@@ -374,6 +434,7 @@ void RdbFaultDbFileEvent::Report() const
         { .name = "BUSINESS_TYPE", .t = HISYSEVENT_STRING, .v = { .s = businessType.data() }, .arraySize = 0 },
         { .name = "ERROR_CODE", .t = HISYSEVENT_INT32, .v = { .ui32 = static_cast<uint32_t>(GetErrCode())},
             .arraySize = 0 },
+        { .name = "SUB_CASE", .t = HISYSEVENT_STRING, .v = { .s = subCase.data() }, .arraySize = 0 },
         { .name = "APPENDIX", .t = HISYSEVENT_STRING, .v = { .s = appendInfo.data() }, .arraySize = 0 },
     };
     auto size = sizeof(params) / sizeof(params[0]);

@@ -49,7 +49,7 @@ RdbStore::ModifyTime::operator std::map<PRIKey, Date>()
         result_->GoToRow(i);
         int64_t timeStamp = 0;
         result_->GetLong(1, timeStamp);
-        PRIKey index = 0;
+        PRIKey index = int64_t{ 0 };
         if (isFromRowId_) {
             int64_t rowid = 0;
             result_->GetLong(0, rowid);
@@ -106,9 +106,17 @@ static bool ColHasSpecificField(const std::vector<std::string> &columns)
 
 std::pair<int, int64_t> RdbStore::Insert(const std::string &table, const Row &row, Resolution resolution)
 {
+    InsertConfig config;
+    config.resolution = resolution;
+    return Insert(table, row, config);
+}
+
+std::pair<int, int64_t> RdbStore::Insert(
+    const std::string &table, const Row &row, const InsertConfig &config)
+{
     (void)table;
     (void)row;
-    (void)resolution;
+    (void)config;
     return { E_NOT_SUPPORT, -1 };
 }
 
@@ -161,13 +169,25 @@ int RdbStore::BatchInsert(int64_t &outInsertNum, const std::string &table, const
 
 std::pair<int, int64_t> RdbStore::BatchInsert(const std::string &table, const RefRows &rows, Resolution resolution)
 {
-    auto [code, result] = BatchInsert(table, rows, {}, resolution);
+    auto [code, result] = BatchInsert(table, rows, ReturningConfig{}, resolution);
     return { code, result.changed };
 }
 
 std::pair<int, Results> RdbStore::BatchInsert(const std::string &table, const RefRows &rows,
     const ReturningConfig &config, Resolution resolution)
 {
+    BatchInsertConfig cfg;
+    cfg.returning = config;
+    cfg.resolution = resolution;
+    return BatchInsert(table, rows, cfg);
+}
+
+std::pair<int32_t, Results> RdbStore::BatchInsert(const std::string &table, const RefRows &rows,
+    const BatchInsertConfig &config)
+{
+    (void)table;
+    (void)rows;
+    (void)config;
     return { E_NOT_SUPPORT, -1 };
 }
 
@@ -177,7 +197,7 @@ std::pair<int, int> RdbStore::Update(
     AbsRdbPredicates predicates(table);
     predicates.SetWhereClause(where);
     predicates.SetBindArgs(args);
-    auto [code, result] = Update(row, predicates, {}, resolution);
+    auto [code, result] = Update(row, predicates, ReturningConfig{}, resolution);
     return { code, result.changed };
 }
 
@@ -205,6 +225,18 @@ int RdbStore::Update(
 std::pair<int32_t, Results> RdbStore::Update(const Row &row, const AbsRdbPredicates &predicates,
     const ReturningConfig &config, Resolution resolution)
 {
+    UpdateConfig cfg;
+    cfg.returning = config;
+    cfg.resolution = resolution;
+    return Update(row, predicates, cfg);
+}
+
+std::pair<int32_t, Results> RdbStore::Update(const Row &row, const AbsRdbPredicates &predicates,
+    const UpdateConfig &config)
+{
+    (void)row;
+    (void)predicates;
+    (void)config;
     return { E_NOT_SUPPORT, -1 };
 }
 
@@ -252,6 +284,15 @@ int RdbStore::Delete(
 std::pair<int32_t, Results> RdbStore::Delete(
     const AbsRdbPredicates &predicates, const ReturningConfig &config)
 {
+    // old calls new: ReturningConfig overload delegates to the per-op config canonical entry.
+    return Delete(predicates, DeleteConfig{0, config});
+}
+
+std::pair<int32_t, Results> RdbStore::Delete(
+    const AbsRdbPredicates &predicates, const DeleteConfig &config)
+{
+    (void)predicates;
+    (void)config;
     return { E_NOT_SUPPORT, -1 };
 }
 
@@ -286,6 +327,20 @@ std::shared_ptr<AbsSharedResultSet> RdbStore::QuerySql(const std::string &sql, c
     return QuerySql(sql, ToValues(args));
 }
 
+std::shared_ptr<AbsSharedResultSet> RdbStore::QuerySql(const std::string &sql, const Values &args)
+{
+    return QuerySql(sql, args, QueryConfig{});
+}
+
+std::shared_ptr<AbsSharedResultSet> RdbStore::QuerySql(
+    const std::string &sql, const Values &args, const QueryConfig &config)
+{
+    (void)sql;
+    (void)args;
+    (void)config;
+    return nullptr;
+}
+
 std::shared_ptr<ResultSet> RdbStore::QueryByStep(const std::string &sql, const Olds &args)
 {
     return QueryByStep(sql, ToValues(args));
@@ -307,6 +362,16 @@ std::shared_ptr<ResultSet> RdbStore::QueryByStep(const std::string &sql, const V
 std::shared_ptr<ResultSet> RdbStore::QueryByStep(const std::string &sql, const Values &args,
     const QueryOptions &options)
 {
+    return QueryByStep(sql, args, options, QueryConfig{});
+}
+
+std::shared_ptr<ResultSet> RdbStore::QueryByStep(const std::string &sql, const Values &args,
+    const QueryOptions &options, const QueryConfig &config)
+{
+    (void)sql;
+    (void)args;
+    (void)options;
+    (void)config;
     return nullptr;
 }
 
@@ -351,6 +416,16 @@ int RdbStore::ExecuteSql(const std::string &sql, const Values &args)
 
 std::pair<int32_t, ValueObject> RdbStore::Execute(const std::string &sql, const Values &args, int64_t trxId)
 {
+    return Execute(sql, args, trxId, ExecuteConfig{});
+}
+
+std::pair<int32_t, ValueObject> RdbStore::Execute(
+    const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config)
+{
+    (void)sql;
+    (void)args;
+    (void)trxId;
+    (void)config;
     return { E_NOT_SUPPORT, ValueObject() };
 }
 
@@ -405,11 +480,6 @@ int RdbStore::Backup(const std::string &databasePath, const std::vector<uint8_t>
     (void)verifyDb;
     (void)databasePath;
     (void)encryptKey;
-    return E_NOT_SUPPORT;
-}
-
-int RdbStore::Backup()
-{
     return E_NOT_SUPPORT;
 }
 
@@ -503,6 +573,13 @@ int RdbStore::Restore(const std::string &backupPath, const std::vector<uint8_t> 
     return E_NOT_SUPPORT;
 }
 
+int RdbStore::ForceRestore(const std::string &backupPath, const std::vector<uint8_t> &newKey)
+{
+    (void)backupPath;
+    (void)newKey;
+    return E_NOT_SUPPORT;
+}
+
 int RdbStore::SetDistributedTables(
     const std::vector<std::string> &tables, int32_t type, const DistributedRdb::DistributedConfig &distributedConfig)
 {
@@ -530,6 +607,12 @@ int RdbStore::RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam)
     return E_NOT_SUPPORT;
 }
 
+int RdbStore::Release(const ReleaseOption &option)
+{
+    (void)option;
+    return E_NOT_SUPPORT;
+}
+
 std::pair<int32_t, int32_t> RdbStore::UpdateDistributedInfo(
     const DistributedRdb::DistributedInfo &distributedInfo, const AbsRdbPredicates &predicates)
 {
@@ -542,6 +625,14 @@ std::string RdbStore::ObtainDistributedTableName(const std::string &device, cons
 {
     errCode = E_NOT_SUPPORT;
     return table + "_" + device;
+}
+
+int RdbStore::SyncEx(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback)
+{
+    (void)option;
+    (void)predicate;
+    (void)callback;
+    return 0;
 }
 
 int RdbStore::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async)
@@ -565,6 +656,11 @@ int RdbStore::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, 
     (void)option;
     (void)predicate;
     (void)async;
+    return E_NOT_SUPPORT;
+}
+
+int RdbStore::StopCloudSync()
+{
     return E_NOT_SUPPORT;
 }
 
@@ -619,6 +715,11 @@ bool RdbStore::IsSlaveDiffFromMaster() const
     return false;
 }
 
+bool RdbStore::IsSlaveAvailable() const
+{
+    return false;
+}
+
 int32_t RdbStore::GetDbType() const
 {
     return DB_SQLITE;
@@ -660,6 +761,13 @@ int RdbStore::CleanDirtyData(const std::string &table, uint64_t cursor)
     return E_NOT_SUPPORT;
 }
 
+int RdbStore::CleanDeviceDirtyData(const std::string &table, uint64_t cursor)
+{
+    (void)table;
+    (void)cursor;
+    return E_NOT_SUPPORT;
+}
+
 int RdbStore::GetRebuilt(RebuiltType &rebuilt)
 {
     (void)rebuilt;
@@ -695,6 +803,12 @@ int RdbStore::SetSearchable(bool isSearchable)
     return E_NOT_SUPPORT;
 }
 
+int RdbStore::RequestFullDataDonation(const std::vector<std::string> &tables)
+{
+    (void)tables;
+    return E_NOT_SUPPORT;
+}
+
 std::string RdbStore::GetLogTableName(const std::string &tableName)
 {
     return "naturalbase_rdb_aux_" + tableName + "_log";
@@ -726,6 +840,20 @@ int RdbStore::RegisterAlgo(const std::string &clstAlgoName, ClusterAlgoFunc func
 {
     (void)func;
     (void)clstAlgoName;
+    return E_NOT_SUPPORT;
+}
+
+int RdbStore::ArchiveSyncedData(const std::string &table, uint64_t cursor)
+{
+    (void)table;
+    (void)cursor;
+    return E_NOT_SUPPORT;
+}
+
+int RdbStore::DeleteSyncedData(const std::string &table, const std::vector<std::vector<PRIKey>> &keys)
+{
+    (void)table;
+    (void)keys;
     return E_NOT_SUPPORT;
 }
 } // namespace OHOS::NativeRdb

@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -207,6 +208,18 @@ enum ConfigVersion : uint8_t {
     INVALID_CONFIG_CHANGE_NOT_ALLOWED, // The database cannot be opened, if there is an illegal change in config
 };
 
+/**
+ * @brief Indicates the silent accessible status of the database.
+ */
+enum SilentAccessibleStatus : int32_t {
+    /** Silent accessible status is unknown. */
+    UNKNOWN = 0,
+    /** Silent accessible is supported. */
+    SUPPORT,
+    /** Silent accessible is not supported. */
+    NOSUPPORT
+};
+
 struct RegisterInfo {
 public:
     RegisterInfo()
@@ -331,6 +344,7 @@ public:
         int32_t kdfAlgo = KdfAlgo::KDF_SHA256;
         uint32_t cryptoPageSize = RdbStoreConfig::DB_DEFAULT_CRYPTO_PAGE_SIZE;
         mutable std::vector<uint8_t> encryptKey_{};
+
         API_EXPORT CryptoParam();
         API_EXPORT ~CryptoParam();
         API_EXPORT bool IsValid() const;
@@ -677,6 +691,16 @@ public:
     bool GetAutoClean() const;
 
     /**
+     * @brief Sets the autoCleanDeviceDirtyData for the object.
+     */
+    void SetAutoCleanDevice(bool isAutoCleanDevice);
+
+    /**
+     * @brief Obtains the autoCleanDeviceDirtyData in this {@code StoreConfig} object.
+     */
+    bool GetAutoCleanDevice() const;
+
+    /**
      * @brief Obtains the cryptoParam field in this {@code StoreConfig} object.
      */
     bool IsCustomEncryptParam() const;
@@ -712,6 +736,26 @@ public:
     API_EXPORT std::string GetVisitorDir() const;
 
     /**
+     * @brief Sets the db path for sa.
+     */
+    API_EXPORT void SetServerPath(const std::string &serverPath);
+
+    /**
+     * @brief Sets the db path for sa.
+     */
+    API_EXPORT std::string GetServerPath() const;
+
+    /**
+     * @brief Sets the custom replica db path. Empty means derive from master path by the legacy _slave.db rule.
+     */
+    API_EXPORT void SetReplicaPath(const std::string &replicaPath);
+
+    /**
+     * @brief Obtains the custom replica db path. Empty means the legacy _slave.db derivation is used.
+     */
+    API_EXPORT std::string GetReplicaPath() const;
+
+    /**
      * @brief Overload the line number operator.
      */
     bool operator==(const RdbStoreConfig &config) const
@@ -730,7 +774,8 @@ public:
         if (storageMode_ != config.storageMode_ || journalMode_ != config.journalMode_ ||
             syncMode_ != config.syncMode_ || databaseFileType != config.databaseFileType ||
             journalSize_ != config.journalSize_ || pageSize_ != config.pageSize_ || dbType_ != config.dbType_ ||
-            customDir_ != config.customDir_ || pluginLibs_ != config.pluginLibs_ || haMode_ != config.haMode_) {
+            customDir_ != config.customDir_ || pluginLibs_ != config.pluginLibs_ || haMode_ != config.haMode_ ||
+            serverPath_ != config.serverPath_ || replicaPath_ != config.replicaPath_) {
             return false;
         }
 
@@ -749,6 +794,19 @@ public:
      * @brief Sets whether the database Searchable necessary.
      */
     void SetSearchable(bool searchable);
+
+    /**
+     * @brief Gets the silent accessible status.
+     * @return Returns SilentAccessibleStatus::UNKNOWN if not configured,
+     *         SilentAccessibleStatus::SUPPORT if configured to true,
+     *         SilentAccessibleStatus::NOSUPPORT if configured to false.
+     */
+    SilentAccessibleStatus GetSilentAccessibleStatus() const;
+    /**
+     * @brief Sets whether the database is silent accessible.
+     * @param silentAccessible true to support silent access, false to not support.
+     */
+    void SetSilentAccessible(bool silentAccessible);
 
     /**
      * @brief Gets the timeout to get write connection for the object.
@@ -859,6 +917,15 @@ public:
     void SetVersion(ConfigVersion version);
 
     ConfigVersion GetVersion() const;
+
+    bool IsLocalOnly() const;
+
+    void SetLocalOnly(bool isLocalOnly);
+
+    bool IsAuditEnabled() const;
+
+    void SetAuditEnabled(bool isAuditEnabled);
+
 private:
     void ClearEncryptKey();
     int32_t GenerateEncryptedKey() const;
@@ -867,8 +934,10 @@ private:
     mutable bool isEncrypt_ = false;
     bool isCreateNecessary_;
     bool isSearchable_ = false;
+    std::optional<bool> isSilentAccessible_;
     bool autoCheck_;
     bool isAutoClean_ = true;
+    bool isAutoCleanDevice_ = true;
     bool isVector_ = false;
     bool autoRekey_ = false;
     mutable bool customEncryptParam_ = false;
@@ -913,9 +982,14 @@ private:
     static constexpr int MAX_TIMEOUT = 300; // seconds
     static constexpr int MIN_TIMEOUT = 1;   // seconds
     bool allowRebuilt_ = false;
+    bool isLocalOnly_ = false;
+    bool isAuditEnabled_ = false;
     int32_t subUser_ = 0;
     mutable RegisterInfo registerInfo_;
     ConfigVersion version_ = ConfigVersion::DEFAULT_VERSION;
+
+    std::string serverPath_ = "";
+    std::string replicaPath_ = "";
 };
 } // namespace OHOS::NativeRdb
 #endif

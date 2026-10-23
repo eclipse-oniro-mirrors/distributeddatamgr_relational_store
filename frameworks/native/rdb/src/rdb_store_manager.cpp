@@ -81,7 +81,9 @@ std::shared_ptr<RdbStoreImpl> RdbStoreManager::GetStoreFromCache(
         Reportor::ReportFault(RdbFaultDbFileEvent(RdbFaultType::FT_OPEN, E_CONFIG_INVALID_CHANGE, config, log));
         if (rdbStore->GetConfig().IsMemoryRdb() || config.IsMemoryRdb() ||
             config.GetVersion() >= ConfigVersion::INVALID_CONFIG_CHANGE_NOT_ALLOWED ||
-            rdbStore->GetConfig().GetVersion() >= ConfigVersion::INVALID_CONFIG_CHANGE_NOT_ALLOWED) {
+            rdbStore->GetConfig().GetVersion() >= ConfigVersion::INVALID_CONFIG_CHANGE_NOT_ALLOWED ||
+            (rdbStore->GetConfig().GetReplicaPath() != config.GetReplicaPath() &&
+            config.GetHaMode() != HAMode::SINGLE)) {
             errCode = E_CONFIG_INVALID_CHANGE;
             rdbStore = nullptr;
             return rdbStore;
@@ -115,10 +117,18 @@ std::shared_ptr<RdbStore> RdbStoreManager::GetRdbStore(
     if (rdbStore == nullptr) {
         return rdbStore;
     }
-    bool isNeedAcl = config.GetRoleType() == OWNER &&
-                    (config.IsSearchable() ||
-                    silentProxyManager_.IsSupportSilent(config.GetBundleName(), config.GetName()).second);
-    errCode = rdbStore->Init(version, openCallback, isNeedAcl);
+    // Determine if ACL is needed based on searchable and silent accessible status
+    // If silent accessible status is UNKNOWN, use proxy manager's result
+    // If configured to SUPPORT, always need ACL
+    // If configured to NOSUPPORT, never need ACL
+    // If it is a distributeddata request, never need ACL
+    // If it is a local-only database, never need ACL
+    bool isSilentAccessible = (config.GetSilentAccessibleStatus() == SilentAccessibleStatus::SUPPORT) ||
+        (config.GetSilentAccessibleStatus() == SilentAccessibleStatus::UNKNOWN &&
+            silentProxyManager_.IsSupportSilent(config.GetBundleName(), config.GetName()).second);
+    bool isNeedAcl = (RdbMgr::GetInstance().IsProxy()) && (config.GetRoleType() == OWNER) &&
+                    (!config.IsLocalOnly()) && (config.IsSearchable() || isSilentAccessible);
+    errCode = rdbStore->Init(version, openCallback, isNeedAcl, isSilentAccessible);
     if (errCode != E_OK) {
         if (modifyConfig.IsEncrypt() != config.IsEncrypt()) {
             rdbStore = nullptr;
@@ -126,7 +136,7 @@ std::shared_ptr<RdbStore> RdbStoreManager::GetRdbStore(
             if (rdbStore == nullptr) {
                 return rdbStore;
             }
-            errCode = rdbStore->Init(version, openCallback, isNeedAcl);
+            errCode = rdbStore->Init(version, openCallback, isNeedAcl, isSilentAccessible);
         }
         if (errCode != E_OK || rdbStore == nullptr) {
             rdbStore = nullptr;
@@ -239,6 +249,7 @@ DistributedRdb::RdbSyncerParam RdbStoreManager::GetSyncParam(const RdbStoreConfi
     syncerParam.level_ = static_cast<int32_t>(config.GetSecurityLevel());
     syncerParam.isEncrypt_ = config.IsEncrypt();
     syncerParam.isAutoClean_ = config.GetAutoClean();
+    syncerParam.isAutoCleanDevice_ = config.GetAutoCleanDevice();
     syncerParam.isSearchable_ = config.IsSearchable();
     syncerParam.roleType_ = config.GetRoleType();
     syncerParam.haMode_ = config.GetHaMode();
@@ -247,6 +258,8 @@ DistributedRdb::RdbSyncerParam RdbStoreManager::GetSyncParam(const RdbStoreConfi
     syncerParam.user_ = config.GetPromiseInfo().user_;
     syncerParam.permissionNames_ = config.GetPromiseInfo().permissionNames_;
     syncerParam.subUser_ = config.GetSubUser();
+    syncerParam.isLocalOnly_ = config.IsLocalOnly();
+    syncerParam.replicaPath_ = config.GetReplicaPath();
     return syncerParam;
 }
 
@@ -322,25 +335,33 @@ bool RdbStoreManager::Destroy()
 
 bool RdbStoreManager::Remove(const std::string &path, bool shouldClose)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    configCache_.Delete(path);
-    auto it = storeCache_.find(path);
-    if (it != storeCache_.end()) {
-        auto rdbStore = it->second.lock();
-        LOG_INFO("store in use by %{public}ld holders", rdbStore.use_count());
-        if (rdbStore && shouldClose) {
-            rdbStore->Close();
+    std::shared_ptr<RdbStoreImpl> rdbStore;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        configCache_.Delete(path);
+        auto it = storeCache_.find(path);
+        if (it == storeCache_.end()) {
+            return false;
         }
+        rdbStore = it->second.lock();
+        LOG_INFO("store in use by %{public}ld holders", rdbStore.use_count());
         storeCache_.erase(it); // clean invalid store ptr
-        return true;
+        if (rdbStore == nullptr) {
+            return true;
+        }
     }
-
-    return false;
+    // Outside the lock: WaitAfterOpen/Close may block.
+    rdbStore->WaitAfterOpen();
+    if (shouldClose) {
+        rdbStore->Close();
+    }
+    return true;
 }
 
 bool RdbStoreManager::Delete(const RdbStoreConfig &config, bool shouldClose)
 {
     auto path = config.GetPath();
+    bool removed = Remove(path, shouldClose);
     auto tokens = StringUtils::Split(path, "/");
     if (!tokens.empty()) {
         DistributedRdb::RdbSyncerParam param;
@@ -350,19 +371,19 @@ bool RdbStoreManager::Delete(const RdbStoreConfig &config, bool shouldClose)
         param.area_ = config.GetArea();
         param.hapName_ = config.GetModuleName();
         param.customDir_ = config.GetCustomDir();
+        param.isLocalOnly_ = config.IsLocalOnly();
         auto [err, service] = RdbMgr::GetInstance().GetRdbService(param);
         if (err != E_OK || service == nullptr) {
             LOG_DEBUG("GetRdbService failed, err is %{public}d.", err);
-            return Remove(path, shouldClose);
+            return removed;
         }
         err = service->Delete(param);
         if (err != E_OK) {
             LOG_ERROR("service delete store, storeName:%{public}s, err = %{public}d",
                 SqliteUtils::Anonymous(param.storeName_).c_str(), err);
-            return Remove(path, shouldClose);
         }
     }
-    return Remove(path, shouldClose);
+    return removed;
 }
 
 std::string RdbStoreManager::GetSelfBundleName()

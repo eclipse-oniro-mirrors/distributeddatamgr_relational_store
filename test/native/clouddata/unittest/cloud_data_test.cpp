@@ -38,6 +38,43 @@ uint64_t g_selfTokenID = 0;
 static constexpr const char *TEST_BUNDLE_NAME = "bundleName";
 static constexpr const char *TEST_ACCOUNT_ID = "testId";
 static constexpr const char *TEST_STORE_ID = "storeId";
+
+class MockSyncInfoObserver : public ISyncInfoObserver {
+public:
+    void OnSyncInfoChanged(const std::map<std::string, QueryLastResults> &data) override
+    {
+        called_ = true;
+        data_ = data;
+    }
+    void OnSyncInfoChanged(const int32_t triggerMode) override
+    {
+        called_ = true;
+        triggerMode_ = triggerMode;
+    }
+    bool IsCalled() const
+    {
+        return called_;
+    }
+    const std::map<std::string, QueryLastResults> &GetData() const
+    {
+        return data_;
+    }
+    const int32_t &GetTriggerMode() const
+    {
+        return triggerMode_;
+    }
+    void Reset()
+    {
+        called_ = false;
+        data_.clear();
+    }
+
+private:
+    bool called_ = false;
+    std::map<std::string, QueryLastResults> data_;
+    int32_t triggerMode_;
+};
+
 void AllocSystemHapToken(const HapPolicyParams &policy)
 {
     HapInfoParams info = {
@@ -308,6 +345,8 @@ HWTEST_F(CloudDataTest, ChangeAppSwitch001, TestSize.Level0)
     ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
     SwitchConfig config;
     auto status = proxy->ChangeAppSwitch(TEST_ACCOUNT_ID, TEST_BUNDLE_NAME, 0, config);
+    EXPECT_NE(status, CloudService::SUCCESS);
+    status = proxy->ChangeAppSwitch(TEST_ACCOUNT_ID, TEST_BUNDLE_NAME, 1, config);
     EXPECT_NE(status, CloudService::SUCCESS);
 }
 
@@ -784,7 +823,7 @@ HWTEST_F(CloudDataTest, InitNotifier002, TestSize.Level1)
 {
     auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
     ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
-    sptr<CloudNotifierStub> notifier = new (std::nothrow) CloudNotifierStub(nullptr);
+    sptr<CloudNotifierStub> notifier = new (std::nothrow) CloudNotifierStub(nullptr, nullptr);
     auto status = proxy->InitNotifier(notifier);
     EXPECT_EQ(status, CloudService::SUCCESS);
     LOG_INFO("InitNotifier002 test end.");
@@ -813,4 +852,924 @@ HWTEST_F(CloudDataTest, MarshallingOptionTest, TestSize.Level1)
     EXPECT_EQ(output.seqNum, input.seqNum);
     LOG_INFO("MarshallingOptionTest test end.");
 }
-} // namespace OHOS::CloudData
+
+/**
+ * @tc.name: Subscribe_EmptyBundleInfos
+ * @tc.desc: Test Subscribe with empty bundleInfos
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Subscribe_EmptyBundleInfos, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos;
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    auto status = proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::INVALID_ARGUMENT_V20);
+}
+
+/**
+ * @tc.name: Subscribe_NullObserver
+ * @tc.desc: Test Subscribe with null observer
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Subscribe_NullObserver, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto status = proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, nullptr);
+    EXPECT_EQ(status, CloudService::INVALID_ARGUMENT_V20);
+}
+
+/**
+ * @tc.name: Subscribe_SystemPermission
+ * @tc.desc: Test Subscribe with system permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Subscribe_SystemPermission, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    auto status = proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::SUCCESS);
+    status = proxy->Unsubscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::SUCCESS);
+}
+
+/**
+ * @tc.name: Subscribe_NormalHapPermission
+ * @tc.desc: Test Subscribe with normal hap permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Subscribe_NormalHapPermission, TestSize.Level1)
+{
+    AllocNormalHapToken(g_normalPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    auto status = proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: Subscribe_NoConfigPermission
+ * @tc.desc: Test Subscribe without config permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Subscribe_NoConfigPermission, TestSize.Level1)
+{
+    AllocSystemHapToken(g_notPermissonPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    auto status = proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::CLOUD_CONFIG_PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: Unsubscribe_NullObserver
+ * @tc.desc: Test Unsubscribe with null observer
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Unsubscribe_NullObserver, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto status = proxy->Unsubscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, nullptr);
+    EXPECT_EQ(status, CloudService::SUCCESS);
+}
+
+/**
+ * @tc.name: Unsubscribe_RemoveObserver
+ * @tc.desc: Test Unsubscribe with observer to remove
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Unsubscribe_RemoveObserver, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    auto status = proxy->Unsubscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::SUCCESS);
+}
+
+/**
+ * @tc.name: Unsubscribe_SystemPermission
+ * @tc.desc: Test Unsubscribe with system permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Unsubscribe_SystemPermission, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    auto status = proxy->Unsubscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::SUCCESS);
+}
+
+/**
+ * @tc.name: Unsubscribe_NormalHapPermission
+ * @tc.desc: Test Unsubscribe with normal hap permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Unsubscribe_NormalHapPermission, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    AllocNormalHapToken(g_normalPolicy);
+    auto status = proxy->Unsubscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::PERMISSION_DENIED);
+}
+
+/**
+ * @tc.name: QueryLastSyncInfoBatch_NormalHapPermission
+ * @tc.desc: Test QueryLastSyncInfoBatch with normal hap permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, QueryLastSyncInfoBatch_NormalHapPermission, TestSize.Level0)
+{
+    AllocNormalHapToken(g_normalPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto [status, results] = proxy->QueryLastSyncInfoBatch(TEST_ACCOUNT_ID, bundleInfos);
+    EXPECT_EQ(status, CloudService::PERMISSION_DENIED);
+    EXPECT_TRUE(results.empty());
+}
+
+/**
+ * @tc.name: QueryLastSyncInfoBatch_NoConfigPermission
+ * @tc.desc: Test QueryLastSyncInfoBatch without config permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, QueryLastSyncInfoBatch_NoConfigPermission, TestSize.Level1)
+{
+    AllocSystemHapToken(g_notPermissonPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto [status, results] = proxy->QueryLastSyncInfoBatch(TEST_ACCOUNT_ID, bundleInfos);
+    EXPECT_EQ(status, CloudService::CLOUD_CONFIG_PERMISSION_DENIED);
+    EXPECT_TRUE(results.empty());
+}
+
+/**
+ * @tc.name: QueryLastSyncInfoBatch_SystemPermission
+ * @tc.desc: Test QueryLastSyncInfoBatch with system permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, QueryLastSyncInfoBatch_SystemPermission, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    auto [status, results] = proxy->QueryLastSyncInfoBatch(TEST_ACCOUNT_ID, bundleInfos);
+    EXPECT_EQ(status, CloudService::ERROR);
+    EXPECT_TRUE(results.empty());
+}
+
+/**
+ * @tc.name: ImportSubObservers_WithObservers
+ * @tc.desc: Test ImportSubObservers with observers
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, ImportSubObservers_WithObservers, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+    CloudServiceProxy::SubObservers observers;
+    std::map<std::string, std::list<CloudServiceProxy::SubObserverParam>> storeMap;
+    storeMap[TEST_STORE_ID].push_back({std::make_shared<MockSyncInfoObserver>()});
+    observers.Insert(TEST_BUNDLE_NAME, storeMap);
+    cloudServiceProxy->ImportSubObservers(observers);
+    auto exportedObservers = cloudServiceProxy->ExportSubObservers();
+    EXPECT_FALSE(exportedObservers.Empty());
+}
+
+/**
+ * @tc.name: OnSyncInfoNotify_EmptyData
+ * @tc.desc: Test OnSyncInfoNotify with empty data
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotify_EmptyData, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    BatchQueryLastResults emptyData;
+    cloudServiceProxy->OnSyncInfoNotify(emptyData);
+    EXPECT_FALSE(observer->IsCalled());
+}
+
+/**
+ * @tc.name: OnSyncInfoNotify_NoMatchingBundle
+ * @tc.desc: Test OnSyncInfoNotify when bundle not found in subObservers
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotify_NoMatchingBundle, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    BatchQueryLastResults data;
+    QueryLastResults storeResults;
+    CloudSyncInfo syncInfo;
+    syncInfo.code = 0;
+    syncInfo.syncStatus = SyncStatus::FINISHED;
+    storeResults[TEST_STORE_ID] = syncInfo;
+    data["non_existent_bundle"] = storeResults;
+
+    cloudServiceProxy->OnSyncInfoNotify(data);
+    EXPECT_FALSE(observer->IsCalled());
+}
+
+/**
+ * @tc.name: OnSyncInfoNotify_WithMatchingBundle
+ * @tc.desc: Test OnSyncInfoNotify when bundle found in subObservers
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotify_WithMatchingBundle, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    BatchQueryLastResults data;
+    QueryLastResults storeResults;
+    CloudSyncInfo syncInfo;
+    syncInfo.code = 0;
+    syncInfo.syncStatus = SyncStatus::FINISHED;
+    storeResults[TEST_STORE_ID] = syncInfo;
+    data[TEST_BUNDLE_NAME] = storeResults;
+
+    cloudServiceProxy->OnSyncInfoNotify(data);
+    EXPECT_TRUE(observer->IsCalled());
+}
+
+/**
+ * @tc.name: OnSyncInfoNotify_MultipleObservers
+ * @tc.desc: Test OnSyncInfoNotify with multiple observers
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotify_MultipleObservers, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer1 = std::make_shared<MockSyncInfoObserver>();
+    auto observer2 = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer1);
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer2);
+
+    BatchQueryLastResults data;
+    QueryLastResults storeResults;
+    CloudSyncInfo syncInfo;
+    syncInfo.code = 0;
+    syncInfo.syncStatus = SyncStatus::FINISHED;
+    storeResults[TEST_STORE_ID] = syncInfo;
+    data[TEST_BUNDLE_NAME] = storeResults;
+
+    cloudServiceProxy->OnSyncInfoNotify(data);
+    EXPECT_TRUE(observer1->IsCalled());
+    EXPECT_TRUE(observer2->IsCalled());
+}
+
+/**
+ * @tc.name: CollectObserverData_StoreIdNotFound
+ * @tc.desc: Test CollectObserverData when storeId not found in storeMap
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CollectObserverData_StoreIdNotFound, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, "store_001"}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    std::map<std::string, CloudSyncInfo> storeResults;
+    CloudSyncInfo syncInfo;
+    syncInfo.code = 0;
+    storeResults["different_store"] = syncInfo;
+
+    auto subObservers = cloudServiceProxy->ExportSubObservers();
+    std::map<std::string, std::list<CloudServiceProxy::SubObserverParam>> storeMap;
+    subObservers.ComputeIfPresent(TEST_BUNDLE_NAME, [&storeMap](const auto &, auto &map) {
+        storeMap = map;
+        return true;
+    });
+
+    std::map<std::shared_ptr<ISyncInfoObserver>, BatchQueryLastResults> observerData;
+    cloudServiceProxy->CollectObserverData(TEST_BUNDLE_NAME, storeResults, storeMap, observerData);
+    EXPECT_TRUE(observerData.empty());
+}
+
+/**
+ * @tc.name: CollectObserverData_StoreIdFound
+ * @tc.desc: Test CollectObserverData when storeId found in storeMap
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CollectObserverData_StoreIdFound, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    std::map<std::string, CloudSyncInfo> storeResults;
+    CloudSyncInfo syncInfo;
+    syncInfo.code = 0;
+    syncInfo.syncStatus = SyncStatus::FINISHED;
+    storeResults[TEST_STORE_ID] = syncInfo;
+
+    auto subObservers = cloudServiceProxy->ExportSubObservers();
+    std::map<std::string, std::list<CloudServiceProxy::SubObserverParam>> storeMap;
+    subObservers.ComputeIfPresent(TEST_BUNDLE_NAME, [&storeMap](const auto &, auto &map) {
+        storeMap = map;
+        return true;
+    });
+
+    std::map<std::shared_ptr<ISyncInfoObserver>, BatchQueryLastResults> observerData;
+    cloudServiceProxy->CollectObserverData(TEST_BUNDLE_NAME, storeResults, storeMap, observerData);
+    EXPECT_FALSE(observerData.empty());
+}
+
+/**
+ * @tc.name: CollectObserverData_WildcardStoreId
+ * @tc.desc: Test CollectObserverData with wildcard storeId (empty string)
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CollectObserverData_WildcardStoreId, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, ""}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    std::map<std::string, CloudSyncInfo> storeResults;
+    CloudSyncInfo syncInfo1;
+    syncInfo1.code = 0;
+    CloudSyncInfo syncInfo2;
+    syncInfo2.code = 1;
+    storeResults["store_001"] = syncInfo1;
+    storeResults["store_002"] = syncInfo2;
+
+    auto subObservers = cloudServiceProxy->ExportSubObservers();
+    std::map<std::string, std::list<CloudServiceProxy::SubObserverParam>> storeMap;
+    subObservers.ComputeIfPresent(TEST_BUNDLE_NAME, [&storeMap](const auto &, auto &map) {
+        storeMap = map;
+        return true;
+    });
+
+    std::map<std::shared_ptr<ISyncInfoObserver>, BatchQueryLastResults> observerData;
+    cloudServiceProxy->CollectObserverData(TEST_BUNDLE_NAME, storeResults, storeMap, observerData);
+    EXPECT_FALSE(observerData.empty());
+}
+
+/**
+ * @tc.name: CollectObserverData_MultipleStores
+ * @tc.desc: Test CollectObserverData with multiple stores matching
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CollectObserverData_MultipleStores, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {
+        {TEST_BUNDLE_NAME, "store_001"},
+        {TEST_BUNDLE_NAME, "store_002"}
+    };
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    std::map<std::string, CloudSyncInfo> storeResults;
+    CloudSyncInfo syncInfo1;
+    syncInfo1.code = 0;
+    CloudSyncInfo syncInfo2;
+    syncInfo2.code = 1;
+    storeResults["store_001"] = syncInfo1;
+    storeResults["store_002"] = syncInfo2;
+    storeResults["store_003"] = CloudSyncInfo{};
+
+    auto subObservers = cloudServiceProxy->ExportSubObservers();
+    std::map<std::string, std::list<CloudServiceProxy::SubObserverParam>> storeMap;
+    subObservers.ComputeIfPresent(TEST_BUNDLE_NAME, [&storeMap](const auto &, auto &map) {
+        storeMap = map;
+        return true;
+    });
+
+    std::map<std::shared_ptr<ISyncInfoObserver>, BatchQueryLastResults> observerData;
+    cloudServiceProxy->CollectObserverData(TEST_BUNDLE_NAME, storeResults, storeMap, observerData);
+    EXPECT_FALSE(observerData.empty());
+}
+
+/**
+ * @tc.name: OnSyncInfoNotifyInner_Success
+ * @tc.desc: Test OnSyncInfoNotifyInner with valid data
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotifyInner_Success, TestSize.Level1)
+{
+    bool handlerCalled = false;
+    BatchQueryLastResults receivedData;
+    sptr<CloudNotifierStub> notifier = new CloudNotifierStub(
+        [](uint32_t, Details &&) {},
+        [&handlerCalled, &receivedData](const BatchQueryLastResults &data) {
+            handlerCalled = true;
+            receivedData = data;
+        });
+
+    MessageParcel data;
+    MessageParcel reply;
+
+    BatchQueryLastResults testData;
+    QueryLastResults storeResults;
+    CloudSyncInfo syncInfo;
+    syncInfo.code = 0;
+    syncInfo.syncStatus = SyncStatus::FINISHED;
+    storeResults[TEST_STORE_ID] = syncInfo;
+    testData[TEST_BUNDLE_NAME] = storeResults;
+
+    ASSERT_TRUE(ITypesUtil::Marshal(data, testData));
+
+    auto result = notifier->OnSyncInfoNotifyInner(data, reply);
+    EXPECT_EQ(result, CloudService::SUCCESS);
+    EXPECT_TRUE(handlerCalled);
+}
+
+/**
+ * @tc.name: OnSyncInfoNotifyInner_UnmarshalFailed
+ * @tc.desc: Test OnSyncInfoNotifyInner with invalid MessageParcel
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotifyInner_UnmarshalFailed, TestSize.Level1)
+{
+    sptr<CloudNotifierStub> notifier = new CloudNotifierStub(
+        [](uint32_t, Details &&) {},
+        [](const BatchQueryLastResults &) {});
+
+    MessageParcel data;
+    MessageParcel reply;
+
+    auto result = notifier->OnSyncInfoNotifyInner(data, reply);
+    EXPECT_EQ(result, CloudService::IPC_PARCEL_ERROR);
+}
+
+/**
+ * @tc.name: OnSyncInfoNotifyInner_EmptyData
+ * @tc.desc: Test OnSyncInfoNotifyInner with empty data
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotifyInner_EmptyData, TestSize.Level1)
+{
+    bool handlerCalled = false;
+    sptr<CloudNotifierStub> notifier = new CloudNotifierStub(
+        [](uint32_t, Details &&) {},
+        [&handlerCalled](const BatchQueryLastResults &data) {
+            handlerCalled = true;
+            EXPECT_TRUE(data.empty());
+        });
+
+    MessageParcel data;
+    MessageParcel reply;
+
+    BatchQueryLastResults emptyData;
+    ASSERT_TRUE(ITypesUtil::Marshal(data, emptyData));
+
+    auto result = notifier->OnSyncInfoNotifyInner(data, reply);
+    EXPECT_EQ(result, CloudService::SUCCESS);
+    EXPECT_TRUE(handlerCalled);
+}
+
+/**
+ * @tc.name: OnSyncInfoNotifyInner_NullHandler
+ * @tc.desc: Test OnSyncInfoNotifyInner with null handler
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotifyInner_NullHandler, TestSize.Level1)
+{
+    sptr<CloudNotifierStub> notifier = new CloudNotifierStub(nullptr, nullptr);
+
+    MessageParcel data;
+    MessageParcel reply;
+
+    BatchQueryLastResults testData;
+    QueryLastResults storeResults;
+    storeResults[TEST_STORE_ID] = CloudSyncInfo{};
+    testData[TEST_BUNDLE_NAME] = storeResults;
+
+    ASSERT_TRUE(ITypesUtil::Marshal(data, testData));
+
+    auto result = notifier->OnSyncInfoNotifyInner(data, reply);
+    EXPECT_EQ(result, CloudService::SUCCESS);
+}
+
+/**
+ * @tc.name: OnRemoteDied_NullCloudService
+ * @tc.desc: Test OnRemoteDied when cloudService_ is nullptr
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnRemoteDied_NullCloudService, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto &manager = CloudManager::GetInstance();
+    auto [state, proxy] = manager.GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    auto exportedObservers = cloudServiceProxy->ExportSubObservers();
+    EXPECT_FALSE(exportedObservers.Empty());
+}
+
+/**
+ * @tc.name: OnRemoteDied_ExportAndImportObservers
+ * @tc.desc: Test observer export and import during OnRemoteDied
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnRemoteDied_ExportAndImportObservers, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    auto exportedObservers = cloudServiceProxy->ExportSubObservers();
+    EXPECT_FALSE(exportedObservers.Empty());
+
+    auto newProxy = std::static_pointer_cast<CloudServiceProxy>(
+        CloudManager::GetInstance().GetCloudService().second);
+    ASSERT_NE(newProxy, nullptr);
+    newProxy->ImportSubObservers(exportedObservers);
+
+    auto reExportedObservers = newProxy->ExportSubObservers();
+    EXPECT_FALSE(reExportedObservers.Empty());
+}
+
+/**
+ * @tc.name: OnSyncInfoNotify_ObserverDataVerification
+ * @tc.desc: Test OnSyncInfoNotify verifies correct data passed to observer
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotify_ObserverDataVerification, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, TEST_STORE_ID}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    BatchQueryLastResults data;
+    QueryLastResults storeResults;
+    CloudSyncInfo syncInfo;
+    syncInfo.code = 100;
+    syncInfo.syncStatus = SyncStatus::FINISHED;
+    syncInfo.startTime = 1000;
+    syncInfo.finishTime = 2000;
+    storeResults[TEST_STORE_ID] = syncInfo;
+    data[TEST_BUNDLE_NAME] = storeResults;
+
+    cloudServiceProxy->OnSyncInfoNotify(data);
+    EXPECT_TRUE(observer->IsCalled());
+
+    const auto &receivedData = observer->GetData();
+    EXPECT_EQ(receivedData.size(), 1u);
+    EXPECT_EQ(receivedData.count(TEST_BUNDLE_NAME), 1u);
+    EXPECT_EQ(receivedData.at(TEST_BUNDLE_NAME).at(TEST_STORE_ID).code, 100);
+    EXPECT_EQ(receivedData.at(TEST_BUNDLE_NAME).at(TEST_STORE_ID).syncStatus, SyncStatus::FINISHED);
+}
+
+/**
+ * @tc.name: OnSyncInfoNotify_ObserverDataVerification
+ * @tc.desc: Test OnSyncInfoNotify verifies correct data passed to observer
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotify_ObserverDataVerification001, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+ 
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    proxy->SubscribeCloudSyncTrigger(observer);
+ 
+    BatchQueryLastResults data;
+    QueryLastResults storeResults;
+    int32_t triggerMode = 1;
+ 
+    cloudServiceProxy->OnCloudSyncTrigger(triggerMode);
+    EXPECT_TRUE(observer->IsCalled());
+    EXPECT_EQ(observer->GetTriggerMode(), triggerMode);
+    proxy->UnSubscribeCloudSyncTrigger(observer);
+}
+
+/**
+ * @tc.name: CloudSync010
+ * @tc.desc: Test CloudSync with empty storeId and system permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CloudSync010, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto progress = [](DistributedRdb::Details &&) {};
+    int32_t syncMode = 4;
+    uint32_t seqNum = 23;
+    BundleInfo bundleInfo = { TEST_BUNDLE_NAME, "" };
+    auto status = proxy->CloudSync(bundleInfo, { syncMode, seqNum }, progress);
+    EXPECT_NE(status, CloudService::INVALID_ARGUMENT_V20);
+    LOG_INFO("CloudSync010 test end.");
+}
+
+/**
+ * @tc.name: CloudSync011
+ * @tc.desc: Test CloudSync with empty storeId and no config permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CloudSync011, TestSize.Level1)
+{
+    AllocSystemHapToken(g_notPermissonPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto progress = [](DistributedRdb::Details &&) {};
+    int32_t syncMode = 4;
+    uint32_t seqNum = 24;
+    BundleInfo bundleInfo = { TEST_BUNDLE_NAME, "" };
+    auto status = proxy->CloudSync(bundleInfo, { syncMode, seqNum }, progress);
+    EXPECT_EQ(status, CloudService::CLOUD_CONFIG_PERMISSION_DENIED);
+    LOG_INFO("CloudSync011 test end.");
+}
+
+/**
+ * @tc.name: Subscribe_EmptyStoreId
+ * @tc.desc: Test Subscribe with empty storeId in BundleInfo
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Subscribe_EmptyStoreId, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, ""}};
+    auto status = proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::SUCCESS);
+    status = proxy->Unsubscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::SUCCESS);
+}
+
+/**
+ * @tc.name: Unsubscribe_EmptyStoreId
+ * @tc.desc: Test Unsubscribe with empty storeId in BundleInfo
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, Unsubscribe_EmptyStoreId, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, ""}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    auto status = proxy->Unsubscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    EXPECT_EQ(status, CloudService::SUCCESS);
+}
+
+/**
+ * @tc.name: OnSyncInfoNotify_EmptyStoreIdObserver
+ * @tc.desc: Test OnSyncInfoNotify with observer subscribed with empty storeId
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, OnSyncInfoNotify_EmptyStoreIdObserver, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto cloudServiceProxy = std::static_pointer_cast<CloudServiceProxy>(proxy);
+    ASSERT_NE(cloudServiceProxy, nullptr);
+
+    auto observer = std::make_shared<MockSyncInfoObserver>();
+    std::vector<BundleInfo> bundleInfos = {{TEST_BUNDLE_NAME, ""}};
+    proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+
+    BatchQueryLastResults data;
+    QueryLastResults storeResults;
+    CloudSyncInfo syncInfo;
+    syncInfo.code = 0;
+    syncInfo.syncStatus = SyncStatus::FINISHED;
+    storeResults[TEST_STORE_ID] = syncInfo;
+    data[TEST_BUNDLE_NAME] = storeResults;
+
+    cloudServiceProxy->OnSyncInfoNotify(data);
+    EXPECT_TRUE(observer->IsCalled());
+
+    const auto &receivedData = observer->GetData();
+    EXPECT_EQ(receivedData.size(), 1u);
+    EXPECT_EQ(receivedData.count(TEST_BUNDLE_NAME), 1u);
+}
+
+/**
+ * @tc.name: CloudSync_BundleInfo_001
+ * @tc.desc: Test CloudSync with BundleInfo and null async callback
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CloudSync_BundleInfo_001, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    BundleInfo bundleInfo = { TEST_BUNDLE_NAME, TEST_STORE_ID };
+    auto ret = proxy->CloudSync(bundleInfo, { 4, 200 }, nullptr);
+    EXPECT_EQ(ret, CloudService::INVALID_ARGUMENT_V20);
+    LOG_INFO("CloudSync_BundleInfo_001 test end.");
+}
+
+/**
+ * @tc.name: CloudSync_BundleInfo_002
+ * @tc.desc: Test CloudSync with BundleInfo and empty bundleName
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CloudSync_BundleInfo_002, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto progress = [](DistributedRdb::Details &&) {};
+    BundleInfo bundleInfo = { "", TEST_STORE_ID };
+    auto ret = proxy->CloudSync(bundleInfo, { 4, 201 }, progress);
+    EXPECT_EQ(ret, CloudService::INVALID_ARGUMENT_V20);
+    LOG_INFO("CloudSync_BundleInfo_002 test end.");
+}
+
+/**
+ * @tc.name: CloudSync_BundleInfo_003
+ * @tc.desc: Test CloudSync with BundleInfo and invalid syncMode
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CloudSync_BundleInfo_003, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto progress = [](DistributedRdb::Details &&) {};
+    BundleInfo bundleInfo = { TEST_BUNDLE_NAME, TEST_STORE_ID };
+    auto ret = proxy->CloudSync(bundleInfo, { 10, 202 }, progress);
+    EXPECT_EQ(ret, CloudService::INVALID_ARGUMENT_V20);
+    LOG_INFO("CloudSync_BundleInfo_003 test end.");
+}
+
+/**
+ * @tc.name: CloudSync_BundleInfo_005
+ * @tc.desc: Test CloudSync with BundleInfo and non-empty storeId
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CloudSync_BundleInfo_005, TestSize.Level1)
+{
+    AllocSystemHapToken(g_systemPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto progress = [](DistributedRdb::Details &&) {};
+    BundleInfo bundleInfo = { TEST_BUNDLE_NAME, TEST_STORE_ID };
+    auto status = proxy->CloudSync(bundleInfo, { 4, 204 }, progress);
+    EXPECT_EQ(status, CloudService::SUCCESS);
+    LOG_INFO("CloudSync_BundleInfo_005 test end.");
+}
+
+/**
+ * @tc.name: CloudSync_BundleInfo_006
+ * @tc.desc: Test CloudSync with BundleInfo and normal hap permission
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CloudSync_BundleInfo_006, TestSize.Level1)
+{
+    AllocNormalHapToken(g_normalPolicy);
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    ASSERT_EQ(state == CloudService::SUCCESS && proxy != nullptr, true);
+    auto progress = [](DistributedRdb::Details &&) {};
+    BundleInfo bundleInfo = { TEST_BUNDLE_NAME, TEST_STORE_ID };
+    auto status = proxy->CloudSync(bundleInfo, { 4, 205 }, progress);
+    EXPECT_EQ(status, CloudService::PERMISSION_DENIED);
+    LOG_INFO("CloudSync_BundleInfo_006 test end.");
+}
+}

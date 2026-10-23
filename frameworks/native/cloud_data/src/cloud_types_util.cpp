@@ -95,12 +95,12 @@ bool Unmarshalling(SharingCode &output, MessageParcel &data)
 template<>
 bool Marshalling(const Asset &input, MessageParcel &data)
 {
-    return Marshal(data, input.version, input.name, input.size, input.modifyTime, input.uri);
+    return Marshal(data, input.version, input.name, input.size, input.modifyTime, input.uri, input.extension);
 }
 template<>
 bool Unmarshalling(Asset &output, MessageParcel &data)
 {
-    return Unmarshal(data, output.version, output.name, output.size, output.modifyTime, output.uri);
+    return Unmarshal(data, output.version, output.name, output.size, output.modifyTime, output.uri, output.extension);
 }
 template<>
 bool Marshalling(const ValueObject &input, MessageParcel &data)
@@ -139,7 +139,7 @@ template<>
 bool Marshalling(const CommonAsset &input, MessageParcel &data)
 {
     return ITypesUtil::Marshal(data, input.name, input.uri, input.path, input.createTime, input.modifyTime, input.size,
-        input.status, input.hash);
+        input.status, input.hash, input.extension);
 }
 
 template<>
@@ -156,12 +156,12 @@ bool Unmarshalling(CloudSyncInfo &output, MessageParcel &data)
 template<>
 bool Marshalling(const Option &input, MessageParcel &data)
 {
-    return Marshal(data, input.syncMode, input.seqNum);
+    return Marshal(data, input.syncMode, input.isDownloadOnly, input.seqNum);
 }
 template<>
 bool Unmarshalling(Option &output, MessageParcel &data)
 {
-    return Unmarshal(data, output.syncMode, output.seqNum);
+    return Unmarshal(data, output.syncMode, output.isDownloadOnly, output.seqNum);
 }
 
 template<>
@@ -186,5 +186,74 @@ template<>
 bool Marshalling(const DBActionInfo &input, MessageParcel &data)
 {
     return Marshal(data, input.action, input.tableInfo);
+}
+
+template<>
+bool Marshalling(const BundleInfo &input, MessageParcel &data)
+{
+    return Marshal(data, input.bundleName, input.storeId);
+}
+
+template<>
+bool Marshalling(const CloudSubscribeType &type, MessageParcel &data)
+{
+    return Marshal(data, static_cast<uint32_t>(type));
+}
+
+template<>
+bool Unmarshalling(ProgressDetail &output, MessageParcel &data)
+{
+    return Unmarshal(data, output.progress, output.code, output.details, output.message);
+}
+
+template<>
+bool Unmarshalling(TableDetail &output, MessageParcel &data)
+{
+    return Unmarshal(data, output.upload, output.download);
+}
+
+template<>
+bool Unmarshalling(Statistic &output, MessageParcel &data)
+{
+    return Unmarshal(data, output.total, output.success, output.failed, output.untreated);
+}
+
+template<>
+bool Marshalling(const RdbOperation &input, MessageParcel &data)
+{
+    return Marshal(data, static_cast<int32_t>(input.operator_), input.field_, input.values_);
+}
+
+template<>
+bool Unmarshalling(RdbOperation &output, MessageParcel &data)
+{
+    int32_t option;
+    auto ret = Unmarshal(data, option, output.field_, output.values_);
+    output.operator_ = static_cast<decltype(output.operator_)>(option);
+    return ret;
+}
+
+template<>
+bool Marshalling(const RdbPredicates &input, MessageParcel &data)
+{
+    return Marshal(data, input.tables_, input.devices_, input.operations_);
+}
+
+template<>
+bool Marshalling(const BigInt &input, MessageParcel &data)
+{
+    return Marshal(data, input.Sign(), input.Value());
+}
+
+template<>
+bool Unmarshalling(BigInt &output, MessageParcel &data)
+{
+    int32_t sign = 0;
+    std::vector<uint64_t> value;
+    if (!Unmarshal(data, sign, value)) {
+        return false;
+    }
+    output = BigInt(sign, std::move(value));
+    return true;
 }
 } // namespace OHOS::ITypesUtil

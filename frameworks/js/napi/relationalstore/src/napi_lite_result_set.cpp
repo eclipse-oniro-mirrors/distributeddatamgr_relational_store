@@ -20,7 +20,6 @@
 #include <memory>
 #include <string>
 
-#include "js_df_manager.h"
 #include "js_native_api.h"
 #include "js_native_api_types.h"
 #include "js_utils.h"
@@ -80,16 +79,6 @@ napi_value LiteResultSetProxy::Initialize(napi_env env, napi_callback_info info)
             LOG_ERROR("data is nullptr.");
             return;
         }
-        auto tid = JSDFManager::GetInstance().GetFreedTid(data);
-        if (tid != 0) {
-            LOG_ERROR("(T:%{public}d) freed! data:0x%016" PRIXPTR, tid, uintptr_t(data) & LOWER_24_BITS_MASK);
-        }
-        if (data != hint) {
-            LOG_ERROR("RdbStoreProxy memory corrupted! data:0x%016" PRIXPTR "hint:0x%016" PRIXPTR,
-                uintptr_t(data) & LOWER_24_BITS_MASK,
-                uintptr_t(hint) & LOWER_24_BITS_MASK);
-            return;
-        }
         LiteResultSetProxy *proxy = reinterpret_cast<LiteResultSetProxy *>(data);
         proxy->SetInstance(nullptr);
         delete proxy;
@@ -100,7 +89,6 @@ napi_value LiteResultSetProxy::Initialize(napi_env env, napi_callback_info info)
         finalize(env, proxy, proxy);
         return nullptr;
     }
-    JSDFManager::GetInstance().AddNewInfo(proxy);
     return self;
 }
 
@@ -133,8 +121,8 @@ static LiteResultSetProxy *GetLiteResultSetProxy(napi_env env, napi_callback_inf
 
     LiteResultSetProxy *proxy = nullptr;
     napi_status status = napi_unwrap(env, self, reinterpret_cast<void **>(&proxy));
-    RDB_NAPI_ASSERT_INT(env, status == napi_ok && proxy != nullptr,
-        std::make_shared<InnerErrorExt>("napi_unwrap failed."));
+    RDB_NAPI_ASSERT_INT(
+        env, status == napi_ok && proxy != nullptr, std::make_shared<InnerErrorExt>("napi_unwrap failed."));
     return proxy;
 }
 
@@ -149,7 +137,7 @@ static std::shared_ptr<ResultSet> ParseInt32FieldByName(
 {
     napi_value self = nullptr;
     size_t argc = 1;
-    napi_value args[1] = {0};
+    napi_value args[1] = { 0 };
     napi_get_cb_info(env, info, &argc, args, &self, nullptr);
     RDB_NAPI_ASSERT_INT(env, argc == 1, std::make_shared<ParamNumError>("1"));
 
@@ -158,8 +146,8 @@ static std::shared_ptr<ResultSet> ParseInt32FieldByName(
 
     LiteResultSetProxy *proxy = nullptr;
     status = napi_unwrap(env, self, reinterpret_cast<void **>(&proxy));
-    RDB_NAPI_ASSERT_INT(env, status == napi_ok && proxy != nullptr,
-        std::make_shared<InnerErrorExt>("napi_unwrap failed."));
+    RDB_NAPI_ASSERT_INT(
+        env, status == napi_ok && proxy != nullptr, std::make_shared<InnerErrorExt>("napi_unwrap failed."));
     return proxy->GetInstance();
 }
 
@@ -167,7 +155,7 @@ static std::shared_ptr<ResultSet> ParseFieldByName(napi_env env, napi_callback_i
 {
     napi_value self = nullptr;
     size_t argc = 1;
-    napi_value args[1] = {0};
+    napi_value args[1] = { 0 };
     napi_get_cb_info(env, info, &argc, args, &self, nullptr);
     RDB_NAPI_ASSERT_INT(env, argc == 1, std::make_shared<ParamNumError>("1"));
     RDB_NAPI_ASSERT_INT(env, JSUtils::Convert2Value(env, args[0], field) == napi_ok,
@@ -176,8 +164,8 @@ static std::shared_ptr<ResultSet> ParseFieldByName(napi_env env, napi_callback_i
         std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS_NEW, "columnName cannot be empty"));
     LiteResultSetProxy *proxy = nullptr;
     napi_status status = napi_unwrap(env, self, reinterpret_cast<void **>(&proxy));
-    RDB_NAPI_ASSERT_INT(env, status == napi_ok && proxy != nullptr,
-        std::make_shared<InnerErrorExt>("napi_unwrap failed."));
+    RDB_NAPI_ASSERT_INT(
+        env, status == napi_ok && proxy != nullptr, std::make_shared<InnerErrorExt>("napi_unwrap failed."));
     return proxy->GetInstance();
 }
 
@@ -253,12 +241,11 @@ napi_value LiteResultSetProxy::GoToNextRow(napi_env env, napi_callback_info info
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto resultSet = GetInnerResultSet(env, info);
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GoToNextRow();
-    }
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
+    int errCode = resultSet->GoToNextRow();
     // If the line exceeds the threshold, no exception is thrown and false is returned.
-    RDB_NAPI_ASSERT_INT(env, errCode == E_ROW_OUT_RANGE || errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
+    RDB_NAPI_ASSERT_INT(env, errCode == E_ROW_OUT_RANGE || errCode == E_OK,
+        std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, (errCode == E_OK));
 }
 
@@ -267,13 +254,10 @@ napi_value LiteResultSetProxy::GetLong(napi_env env, napi_callback_info info)
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     int64_t result;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetLong(columnIndex, result);
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
-
+    int errCode = resultSet->GetLong(columnIndex, result);
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, result);
 }
 
@@ -282,13 +266,10 @@ napi_value LiteResultSetProxy::GetBlob(napi_env env, napi_callback_info info)
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     std::vector<uint8_t> result;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetBlob(columnIndex, result);
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
-
+    int errCode = resultSet->GetBlob(columnIndex, result);
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, result);
 }
 
@@ -297,17 +278,14 @@ napi_value LiteResultSetProxy::GetAsset(napi_env env, napi_callback_info info)
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     Asset result;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetAsset(columnIndex, result);
-    }
+    int errCode = resultSet->GetAsset(columnIndex, result);
     if (errCode == E_NULL_OBJECT) {
         LOG_DEBUG("GetAsset col %{public}d is null.", columnIndex);
         return JSUtils::Convert2JSValue(env, std::monostate());
     }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
-
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, result);
 }
 
@@ -316,16 +294,14 @@ napi_value LiteResultSetProxy::GetAssets(napi_env env, napi_callback_info info)
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     Assets result;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetAssets(columnIndex, result);
-    }
+    int errCode = resultSet->GetAssets(columnIndex, result);
     if (errCode == E_NULL_OBJECT) {
         LOG_DEBUG("GetAssets col %{public}d is null.", columnIndex);
         return JSUtils::Convert2JSValue(env, std::monostate());
     }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
 
     return JSUtils::Convert2JSValue(env, result);
 }
@@ -335,16 +311,14 @@ napi_value LiteResultSetProxy::GetFloat32Array(napi_env env, napi_callback_info 
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     FloatVector result = {};
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetFloat32Array(columnIndex, result);
-    }
+    int errCode = resultSet->GetFloat32Array(columnIndex, result);
     if (errCode == E_NULL_OBJECT) {
         LOG_DEBUG("GetFloat32Array col %{public}d is null.", columnIndex);
         return JSUtils::Convert2JSValue(env, std::monostate());
     }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, result);
 }
 
@@ -353,13 +327,10 @@ napi_value LiteResultSetProxy::GetString(napi_env env, napi_callback_info info)
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     std::string result;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetString(columnIndex, result);
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
-
+    int errCode = resultSet->GetString(columnIndex, result);
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, result);
 }
 
@@ -368,12 +339,10 @@ napi_value LiteResultSetProxy::GetDouble(napi_env env, napi_callback_info info)
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     double result = 0.0;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetDouble(columnIndex, result);
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
+    int errCode = resultSet->GetDouble(columnIndex, result);
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
 
     return JSUtils::Convert2JSValue(env, result);
 }
@@ -383,12 +352,10 @@ napi_value LiteResultSetProxy::GetColumnIndex(napi_env env, napi_callback_info i
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     std::string input;
     auto resultSet = ParseFieldByName(env, info, input);
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     int32_t result = -1;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetColumnIndex(input, result);
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
+    int errCode = resultSet->GetColumnIndex(input, result);
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, result);
 }
 
@@ -397,12 +364,10 @@ napi_value LiteResultSetProxy::GetColumnName(napi_env env, napi_callback_info in
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     std::string result;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetColumnName(columnIndex, result);
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
+    int errCode = resultSet->GetColumnName(columnIndex, result);
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, result);
 }
 
@@ -410,12 +375,9 @@ napi_value LiteResultSetProxy::GetWholeColumnNames(napi_env env, napi_callback_i
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto resultSet = GetInnerResultSet(env, info);
-    int errCode = E_ALREADY_CLOSED;
-    std::vector<std::string> colNames;
-    if (resultSet != nullptr) {
-        std::tie(errCode, colNames) = resultSet->GetWholeColumnNames();
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
+    auto [errCode, colNames] = resultSet->GetWholeColumnNames();
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, std::move(colNames));
 }
 
@@ -424,13 +386,10 @@ napi_value LiteResultSetProxy::IsColumnNull(napi_env env, napi_callback_info inf
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     bool result = false;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->IsColumnNull(columnIndex, result);
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
-
+    int errCode = resultSet->IsColumnNull(columnIndex, result);
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, result);
 }
 
@@ -438,13 +397,10 @@ napi_value LiteResultSetProxy::GetRow(napi_env env, napi_callback_info info)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto resultSet = GetInnerResultSet(env, info);
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     RowEntity rowEntity;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->GetRow(rowEntity);
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
-
+    int errCode = resultSet->GetRow(rowEntity);
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, rowEntity);
 }
 
@@ -452,13 +408,9 @@ napi_value LiteResultSetProxy::GetRowData(napi_env env, napi_callback_info info)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto resultSet = GetInnerResultSet(env, info);
-    std::vector<ValueObject> rowData;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        std::tie(errCode, rowData) = resultSet->GetRowData();
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
-
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
+    auto [errCode, rowData] = resultSet->GetRowData();
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, std::move(rowData));
 }
 
@@ -473,13 +425,13 @@ std::pair<int, std::vector<RowEntity>> LiteResultSetProxy::GetRows(
     } else if (rowPos == INIT_POSITION) {
         errCode = resultSet.GoToFirstRow();
         if (errCode == E_ROW_OUT_RANGE) {
-            return {E_OK, std::vector<RowEntity>()};
+            return { E_OK, std::vector<RowEntity>() };
         }
     }
 
     if (errCode != E_OK) {
         LOG_ERROR("Failed code:%{public}d. [%{public}d, %{public}d]", errCode, maxCount, position);
-        return {errCode, std::vector<RowEntity>()};
+        return { errCode, std::vector<RowEntity>() };
     }
 
     std::vector<RowEntity> rowEntities;
@@ -490,7 +442,7 @@ std::pair<int, std::vector<RowEntity>> LiteResultSetProxy::GetRows(
             break;
         }
         if (errCode != E_OK) {
-            return {errCode, std::vector<RowEntity>()};
+            return { errCode, std::vector<RowEntity>() };
         }
         rowEntities.push_back(std::move(rowEntity));
         errCode = resultSet.GoToNextRow();
@@ -498,10 +450,10 @@ std::pair<int, std::vector<RowEntity>> LiteResultSetProxy::GetRows(
             break;
         }
         if (errCode != E_OK) {
-            return {errCode, std::vector<RowEntity>()};
+            return { errCode, std::vector<RowEntity>() };
         }
     }
-    return {E_OK, rowEntities};
+    return { E_OK, rowEntities };
 }
 
 struct RowsContextBase : public EnhancedContext {
@@ -593,12 +545,10 @@ napi_value LiteResultSetProxy::GetValue(napi_env env, napi_callback_info info)
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     int32_t columnIndex;
     auto resultSet = ParseInt32FieldByName(env, info, columnIndex, "columnIndex");
+    RDB_NAPI_ASSERT_INT(env, resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ALREADY_CLOSED));
     ValueObject object;
-    int errCode = E_ALREADY_CLOSED;
-    if (resultSet != nullptr) {
-        errCode = resultSet->Get(columnIndex, object);
-    }
-    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode));
+    int errCode = resultSet->Get(columnIndex, object);
+    RDB_NAPI_ASSERT_INT(env, errCode == E_OK, std::make_shared<InnerErrorExt>(errCode, resultSet->GetLastErrorMsg()));
     return JSUtils::Convert2JSValue(env, object);
 }
 
@@ -635,5 +585,5 @@ void LiteResultSetProxy::Init(napi_env env, napi_value exports)
 
     LOG_DEBUG("LiteResultSetProxy::Init end.");
 }
-}  // namespace RelationalStoreJsKit
-}  // namespace OHOS
+} // namespace RelationalStoreJsKit
+} // namespace OHOS

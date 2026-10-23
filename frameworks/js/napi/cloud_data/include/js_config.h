@@ -19,7 +19,10 @@
 #include "cloud_manager.h"
 #include "js_const_properties.h"
 #include "js_uv_queue.h"
+#include "napi_cloud_sync_info_observer.h"
 #include "napi_queue.h"
+#include <map>
+#include <mutex>
 
 namespace OHOS::CloudData {
 using namespace OHOS::AppDataMgrJsKit;
@@ -61,21 +64,51 @@ public:
     static napi_value SetGlobalCloudStrategy(napi_env env, napi_callback_info info);
     static napi_value QueryLastSyncInfo(napi_env env, napi_callback_info info);
     static napi_value CloudSync(napi_env env, napi_callback_info info);
+    static napi_value OnSyncInfoChanged(napi_env env, napi_callback_info info);
+    static napi_value OffSyncInfoChanged(napi_env env, napi_callback_info info);
+    static napi_value StopCloudSync(napi_env env, napi_callback_info info);
 
 private:
+    struct QueryLastSyncInfoContext : public ContextBase {
+        std::string accountId;
+        std::string bundleName;
+        std::string storeId;
+        std::vector<CloudData::BundleInfo> bundleInfos;
+        bool isBatch = false;
+        QueryLastResults results;
+        BatchQueryLastResults batchResults;
+    };
+    static void ParseQueryParams(napi_env env, napi_callback_info info, std::shared_ptr<QueryLastSyncInfoContext> ctxt);
     struct CloudSyncContext : public ContextBase {
         std::string bundleName;
         std::string storeId;
         int32_t syncMode;
+        bool downloadOnly = false;
+        bool isStoreIdEmpty = false;
         napi_ref asyncHolder = nullptr;
         std::shared_ptr<UvQueue> queue;
     };
-    static void HandleCloudSyncArgs(napi_env env, napi_callback_info info, std::shared_ptr<CloudSyncContext> ctxt);
+    static void HandleCloudSyncArgs(napi_env env, napi_callback_info info,
+        std::shared_ptr<CloudSyncContext> ctxt);
+    static void ParseCloudSyncArgs(napi_env env, size_t argc, napi_value *argv,
+        std::shared_ptr<CloudSyncContext> ctxt);
+    static void ParseCloudSyncArgsWithConfig(napi_env env, size_t argc, napi_value *argv,
+        std::shared_ptr<CloudSyncContext> ctxt);
     static uint32_t GetSeqNum();
     static bool ValidClearConfig(const std::map<std::string, CloudData::ClearConfig> &configs);
     static bool IsDbInfoValid(const std::map<std::string, CloudData::DBActionInfo> &dbInfos);
     static bool IsTablesValid(const std::map<std::string, int32_t> &tableInfo);
     static std::atomic<uint32_t> seqNum_;
+    using UnsubscribeInfo = std::map<std::shared_ptr<NapiCloudSyncInfoObserver>, std::vector<CloudData::BundleInfo>>;
+
+    static std::vector<CloudData::BundleInfo> CollectSubscribeInfos(
+        const std::vector<CloudData::BundleInfo> &toSubscribe, napi_value callback);
+    static UnsubscribeInfo CollectUnsubscribeInfos(
+        const std::vector<CloudData::BundleInfo> &toUnsubscribe, napi_value callback, bool hasCallback);
+
+    static std::mutex syncInfoObserversMutex_;
+    static std::map<std::string, std::map<std::string, std::vector<std::shared_ptr<NapiCloudSyncInfoObserver>>>>
+        syncInfoObservers_;
 };
 
 } // namespace OHOS::CloudData

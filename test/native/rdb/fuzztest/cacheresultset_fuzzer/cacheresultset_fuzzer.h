@@ -13,9 +13,9 @@
  * limitations under the License.
  */
 
-#ifndef CACHE_RESULT_SET_TEST_UT2FUZZ_H
-#define CACHE_RESULT_SET_TEST_UT2FUZZ_H
+#ifndef CACHERESULTSET_FUZZER_H
+#define CACHERESULTSET_FUZZER_H
 
-#define FUZZ_PROJECT_NAME "cache_result_set_test_ut2fuzz"
+#define FUZZ_PROJECT_NAME "cacheresultset_fuzzer"
 
-#endif // CACHE_RESULT_SET_TEST_UT2FUZZ_H
+#endif // CACHERESULTSET_FUZZER_H

@@ -122,6 +122,41 @@ static constexpr int E_DFX_SILENT_PROXY_QUERY = (E_DFX_BASE + 0x13);
  * @brief Only use for dfx, interface is used.
  */
 static constexpr int E_DFX_INTERFACE_USED = (E_DFX_BASE + 0x14);
+
+/**
+ * @brief Only use for dfx, the interface of retainning device data is used.
+ */
+static constexpr int E_DFX_RETAIN_DEVICE_DATA = (E_DFX_BASE + 0x15);
+
+/**
+ * @brief Only use for dfx, the interface of updating distributed info is used.
+ */
+static constexpr int E_DFX_UPDATE_DISTRIBUTED_INFO = (E_DFX_BASE + 0x16);
+
+/**
+ * @brief Only use for dfx, database is rebuilt due to corruption.
+ */
+static constexpr int E_DFX_REBUILD = (E_DFX_BASE + 0x17);
+
+/**
+ * @brief Only use for dfx, delete rdb store.
+ */
+static constexpr int E_DFX_DELETE_RDB_STORE = (E_DFX_BASE + 0x18);
+
+/**
+ * @brief Only use for dfx, waiting for async AfterOpen timed out.
+ */
+static constexpr int E_DFX_WAIT_AFTER_OPEN_TIMEOUT = (E_DFX_BASE + 0x19);
+
+/**
+ * @brief Only use for dfx, master and slave both corrupt (open/restore distinguished by appendix).
+ */
+static constexpr int E_DFX_MASTER_SLAVE_BOTH_ABNORMAL = (E_DFX_BASE + 0x1A);
+
+/**
+ * @brief Only use for dfx, master and slave table or index count inconsistent.
+ */
+static constexpr int E_DFX_MASTER_SLAVE_INCONSISTENT = (E_DFX_BASE + 0x1B);
 } // namespace NativeRdb
 } // namespace OHOS
 

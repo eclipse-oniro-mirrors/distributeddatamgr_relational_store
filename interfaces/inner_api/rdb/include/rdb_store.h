@@ -48,6 +48,7 @@ public:
      */
     using Briefs = DistributedRdb::Briefs;
     using AsyncBrief = DistributedRdb::AsyncBrief;
+    using AsyncBriefEx = DistributedRdb::AsyncBriefEx;
 
     /**
      * @brief Use AsyncBrief replace DistributedRdb::AsyncBrief namespace.
@@ -166,6 +167,19 @@ public:
     virtual std::pair<int, int64_t> Insert(const std::string &table, const Row &row, Resolution resolution = NO_ACTION);
 
     /**
+     * @brief Inserts a row of data into the target table with per-op config.
+     *
+     * @param config Indicates the {@link InsertConfig} for SQL execution timeout and conflict resolution.
+     * @return Returns {errCode, rowId}. If interrupted, errCode is E_SQLITE_INTERRUPT.
+     * @note If config.timeoutMs is set and less than 1000(ms), it is treated as 1000(ms).
+     * @note Single-row INSERT executes as a single atomic OP_Insert opcode in the SQLite VDBE.
+     *       sqlite3_interrupt only takes effect at safe points between opcodes, so the interrupt
+     *       flag is not checked during OP_Insert.
+     */
+    virtual std::pair<int, int64_t> Insert(
+        const std::string &table, const Row &row, const InsertConfig &config);
+
+    /**
      * @brief Inserts a row of data into the target table.
      *
      * @param table Indicates the target table.
@@ -234,6 +248,16 @@ public:
         const ReturningConfig &config, Resolution resolution = NO_ACTION);
 
     /**
+     * @brief Inserts a batch of data into the target table with per-op config.
+     *
+     * @param config Indicates the {@link BatchInsertConfig} for SQL execute timeout, returning and conflict resolution.
+     * @return Returns {errCode, result}. If interrupted, errCode is E_SQLITE_INTERRUPT.
+     * @note If config.timeoutMs is set and less than 1000(ms), it is treated as 1000(ms).
+     */
+    virtual std::pair<int32_t, Results> BatchInsert(const std::string &table, const RefRows &rows,
+        const BatchInsertConfig &config);
+
+    /**
      * @brief Updates data in the database based on specified conditions.
      *
      * @param table Indicates the target table.
@@ -281,7 +305,17 @@ public:
      * only the first 1024 returningFields will be returned
      */
     virtual std::pair<int32_t, Results> Update(const Row &row, const AbsRdbPredicates &predicates,
-        const ReturningConfig &config, Resolution resolution = NO_ACTION);
+        const ReturningConfig &config, Resolution resolution);
+
+    /**
+     * @brief Updates data in the database based on a specified instance object of AbsRdbPredicates with per-op config.
+     *
+     * @param config Indicates the {@link UpdateConfig} for SQL execution timeout, returning and conflict resolution.
+     * @return Returns {errCode, result}. If interrupted, errCode is E_SQLITE_INTERRUPT.
+     * @note If config.timeoutMs is set and less than 1000(ms), it is treated as 1000(ms).
+     */
+    virtual std::pair<int32_t, Results> Update(const Row &row, const AbsRdbPredicates &predicates,
+        const UpdateConfig &config);
 
     /**
      * @brief Updates data in the database based on specified conditions.
@@ -362,6 +396,17 @@ public:
      */
     virtual std::pair<int32_t, Results> Delete(
         const AbsRdbPredicates &predicates, const ReturningConfig &config = {});
+
+    /**
+     * @brief Delete data from the database based on a specified instance object of AbsRdbPredicates with per-op config.
+     * delete * from table can not be interrupted
+     * @param predicates Indicates the specified update condition by the instance object of {@link AbsRdbPredicates}.
+     * @param config Indicates the {@link DeleteConfig} for SQL execution timeout and returning.
+     * @return Returns {errCode, result}. If interrupted, errCode is E_SQLITE_INTERRUPT.
+     * @note If config.timeoutMs is set and less than 1000(ms), it is treated as 1000(ms).
+     */
+    virtual std::pair<int32_t, Results> Delete(
+        const AbsRdbPredicates &predicates, const DeleteConfig &config);
     /**
      * @brief Queries data in the database based on specified conditions.
      *
@@ -404,7 +449,16 @@ public:
      * @param sql Indicates the SQL statement to execute.
      * @param args Indicates the selection arguments.
      */
-    virtual std::shared_ptr<AbsSharedResultSet> QuerySql(const std::string &sql, const Values &args = {}) = 0;
+    virtual std::shared_ptr<AbsSharedResultSet> QuerySql(const std::string &sql, const Values &args = {});
+
+    /**
+     * @brief Queries data in the database based on SQL statement with per-op config.
+     *
+     * @param config Indicates the {@link QueryConfig} for SQL execution timeout.
+     * @note If config.timeoutMs is set and less than 1000(ms), it is treated as 1000(ms).
+     */
+    virtual std::shared_ptr<AbsSharedResultSet> QuerySql(
+        const std::string &sql, const Values &args, const QueryConfig &config);
 
     /**
      * @brief Queries data in the database based on SQL statement.
@@ -456,6 +510,15 @@ public:
         const QueryOptions &options);
 
     /**
+     * @brief Queries data in the database based on SQL statement with per-op config.
+     *
+     * @param config Indicates the {@link QueryConfig} for SQL execution timeout.
+     * @note If config.timeoutMs is set and less than 1000(ms), it is treated as 1000(ms).
+     */
+    virtual std::shared_ptr<ResultSet> QueryByStep(const std::string &sql, const Values &args,
+        const QueryOptions &options, const QueryConfig &config);
+
+    /**
      * @brief Queries remote data in the database based on specified conditions before Synchronizing Data.
      *
      * @param device Indicates specified remote device.
@@ -491,6 +554,20 @@ public:
      * @param args Indicates the {@link ValueObject} values of the parameters in the SQL statement.
      */
     virtual std::pair<int32_t, ValueObject> Execute(const std::string &sql, const Values &args = {}, int64_t trxId = 0);
+
+    /**
+     * @brief Executes an SQL statement that contains specified parameters and
+     *        get two values of type int and ValueObject with timeout.
+     *
+     * @param sql Indicates the SQL statement to execute.
+     * @param args Indicates the {@link ValueObject} values of the parameters in the SQL statement.
+     * @param trxId Indicates the transaction id.
+     * @param config Indicates the {@link ExecuteConfig} for SQL execution timeout.
+     * @return Returns {errCode, value}. If interrupted, errCode is E_SQLITE_INTERRUPT.
+     * @note If config.timeoutMs is set and less than 1000(ms), it is treated as 1000(ms).
+     */
+    virtual std::pair<int32_t, ValueObject> Execute(
+        const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config);
 
     /**
      * @brief Executes an SQL statement that contains specified parameters and
@@ -553,12 +630,6 @@ public:
      * @param verifyDb Indicates whether to check the integrity of the database.
      */
     virtual int Backup(const std::string &databasePath, const std::vector<uint8_t> &encryptKey, bool verifyDb);
-
-
-    /**
-     * @brief Restores a database from a specified encrypted or unencrypted database file.
-     */
-    virtual int Backup();
 
     /**
      * @brief Attaches a database.
@@ -653,6 +724,23 @@ public:
     virtual int32_t RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam);
 
     /**
+     * @brief Options for Release().
+     */
+    struct ReleaseOption {
+        int32_t waitTime = 2000; // milliseconds
+        bool clearMetadata = false; // if true, delete server-side distributed metadata after release succeeds
+        bool interrupt = false;
+    };
+
+    /**
+     * @brief Hard close: drain all connections (wait up to option.waitTime milliseconds for borrowed
+     *        ones to be returned), then close them. On timeout the pool is restored and
+     *        E_DATABASE_BUSY is returned.
+     * @param option Release options, see {@link ReleaseOption}.
+     */
+    virtual int Release(const ReleaseOption &option = { 2000, false, false });
+
+    /**
      * @brief Check the current database is memory database.
      */
     virtual bool IsMemoryRdb() const;
@@ -664,6 +752,14 @@ public:
      * @param newKey Indicates the database new key.
      */
     virtual int Restore(const std::string &backupPath, const std::vector<uint8_t> &newKey = {});
+
+    /**
+     * @brief ForceRestores a database from a specified database file.
+     *
+     * @param backupPath  Indicates the name that saves the database file path.
+     * @param newKey Indicates the database new key.
+     */
+    virtual int ForceRestore(const std::string &backupPath, const std::vector<uint8_t> &newKey = {});
 
     /**
      * @brief Set table to be distributed table.
@@ -702,6 +798,14 @@ public:
     virtual std::string ObtainDistributedTableName(const std::string &device, const std::string &table, int &errCode);
 
     /**
+     * @brief SyncEx data between devices.
+     *
+     * @param device Indicates the remote device.
+     * @param predicate Indicates the AbsRdbPredicates {@link AbsRdbPredicates} object.
+     */
+    virtual int SyncEx(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback);
+
+    /**
      * @brief Sync data between devices or cloud.
      *
      * @param device Indicates the remote device.
@@ -725,6 +829,11 @@ public:
      */
     virtual int Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async);
 
+    /**
+     * @brief Stop syncing data to the cloud.
+     */
+    virtual int StopCloudSync();
+    
     /**
      * @brief Subscribe to event changes.
      */
@@ -765,6 +874,12 @@ public:
      */
     virtual bool IsSlaveDiffFromMaster() const;
 
+    /**
+     * @brief Check whether the slave database is currently available
+     * (successfully opened and not invalidated).
+     */
+    virtual bool IsSlaveAvailable() const;
+
     virtual int32_t GetDbType() const;
 
     virtual std::pair<int32_t, uint32_t> LockCloudContainer();
@@ -795,6 +910,16 @@ public:
      * @param table Indicates the specified table.
      */
     virtual int CleanDirtyData(const std::string &table, uint64_t cursor = UINT64_MAX);
+
+    /**
+     * @brief Cleans dirty data of device deleted in the cloud.
+     *
+     * If a cursor is specified, data with a cursor smaller than the specified cursor will be cleaned up.
+     * otherwise clean all.
+     *
+     * @param table Indicates the specified table.
+     */
+    virtual int CleanDeviceDirtyData(const std::string &table, uint64_t cursor = UINT64_MAX);
 
     /**
      * @brief Gets the rebuilt_ status of the database.
@@ -833,6 +958,8 @@ public:
      */
     virtual int SetSearchable(bool isSearchable);
 
+    virtual int RequestFullDataDonation(const std::vector<std::string> &tables);
+
     virtual int CleanDirtyLog(const std::string &table, uint64_t cursor = 0);
 
     virtual int InitKnowledgeSchema(const RdbKnowledgeSchema &schema);
@@ -860,8 +987,47 @@ public:
      */
     virtual int RegisterAlgo(const std::string &clstAlgoName, ClusterAlgoFunc func);
 
+    /**
+     * @brief Archives synced data. Removes data that is consistent between the device and cloud from the table
+     * while keeping the corresponding log records, and cleans log records with cursor <= the specified cursor.
+     *
+     * @param table Indicates the specified table.
+     * @param cursor Indicates the cursor threshold, log records with cursor <= this value will be cleaned.
+     */
+    virtual int ArchiveSyncedData(const std::string &table, uint64_t cursor);
+
+    /**
+     * @brief Deletes archived data based on the conflict resolution columns.
+     * The deleted data will be synced to the cloud.
+     *
+     * @param table Indicates the specified table.
+     * @param keys Indicates the keys of the archived data to be deleted.
+     */
+    virtual int DeleteSyncedData(const std::string &table, const std::vector<std::vector<PRIKey>> &keys);
+
+    virtual std::string GetLastErrorMsg() const { return ""; }
+
 protected:
     virtual std::string GetLogTableName(const std::string &tableName);
+
+public:
+    /**
+     * @brief Wait for the in-flight async AfterOpen so its service-side meta cannot race with a later operation.
+     */
+    virtual int WaitAfterOpen() { return E_OK; }
+
+    /**
+     * @brief Query primary-replica diagnostic info including file metadata, user version,
+     * binlog info, and optional table row counts for primary and replica databases.
+     *
+     * @param tableNames Table names for row count query; empty skips count.
+     * @return Returns {E_OK, info} on success; {E_NOT_SUPPORT, {}} for SINGLE mode, read-only,
+     *         memory, or vector DB; {E_ALREADY_CLOSED, {}} when store is closed.
+     */
+    virtual std::pair<int, PrimaryAndReplicaInfo> GetPrimaryReplicaInfo(const std::vector<std::string> &tableNames)
+    {
+        return { E_NOT_SUPPORT, {} };
+    }
 };
 } // namespace OHOS::NativeRdb
 #endif

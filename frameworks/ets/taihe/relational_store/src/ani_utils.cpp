@@ -722,18 +722,22 @@ ani_status CreateAniObj(ani_env *env, const std::string &className, const std::s
         return ANI_ERROR;
     }
     ani_class cls;
-    if (env->FindClass(className.c_str(), &cls) != ANI_OK) {
+    ani_status status = env->FindClass(className.c_str(), &cls);
+    if (status != ANI_OK) {
         va_end(args);
-        LOG_ERROR("[ANI] FindClass failed. className:%{public}s, methodName:%{public}s, signature:%{public}s",
-            className.c_str(), methodName.c_str(), signature.c_str());
-        return ANI_ERROR;
+        LOG_ERROR("[ANI] FindClass failed. className:%{public}s, methodName:%{public}s, "
+                  "signature:%{public}s,ani_status:%{public}d",
+            className.c_str(), methodName.c_str(), signature.c_str(), status);
+        return status;
     }
     ani_method method;
-    if (env->Class_FindMethod(cls, methodName.c_str(), signature.c_str(), &method) != ANI_OK) {
+    status = env->Class_FindMethod(cls, methodName.c_str(), signature.c_str(), &method);
+    if (status != ANI_OK) {
         va_end(args);
-        LOG_ERROR("[ANI] Class_FindMethod failed. className:%{public}s, methodName:%{public}s, signature:%{public}s",
-            className.c_str(), methodName.c_str(), signature.c_str());
-        return ANI_ERROR;
+        LOG_ERROR("[ANI] Class_FindMethod failed. className:%{public}s, methodName:%{public}s, "
+                  "signature:%{public}s,ani_status:%{public}d",
+            className.c_str(), methodName.c_str(), signature.c_str(), status);
+        return status;
     }
 
     if (env->Object_New_V(cls, method, obj, args) != ANI_OK) {
@@ -781,15 +785,17 @@ ani_status Convert2AniValue(ani_env *env, const std::map<std::string, int> &valu
     ANI_CHECK_RETURN(env->Array_New(mapSize, element, &res));
     int i = 0;
     for (const auto &[key, val] : value) {
-        ani_array arr = {};
-        ANI_CHECK_RETURN(env->Array_New(SYNC_RESULT_ELEMENT_NUM, element, &arr));
         ani_string aniKey = {};
         ANI_CHECK_RETURN(env->String_NewUTF8(key.c_str(), key.size(), &aniKey));
-        ANI_CHECK_RETURN(env->Array_Set(arr, 0, aniKey));
         ani_object aniVal = {};
         ANI_CHECK_RETURN(CreateAniObj(env, "std.core.Int", "<ctor>", "i:", &aniVal, static_cast<ani_int>(val)));
-        ANI_CHECK_RETURN(env->Array_Set(arr, 1, aniVal));
-        ANI_CHECK_RETURN(env->Array_Set(res, i++, arr));
+        ani_class tupleCls = {};
+        ani_method tupleCtorMethod = {};
+        ani_object tupleObj = {};
+        ANI_CHECK_RETURN(env->FindClass("std.core.Tuple2", &tupleCls));
+        ANI_CHECK_RETURN(env->Class_FindMethod(tupleCls, "<ctor>", nullptr, &tupleCtorMethod));
+        ANI_CHECK_RETURN(env->Object_New(tupleCls, tupleCtorMethod, &tupleObj, aniKey, aniVal));
+        ANI_CHECK_RETURN(env->Array_Set(res, i++, static_cast<ani_tuple_value>(tupleObj)));
     }
     result = res;
     return ANI_OK;

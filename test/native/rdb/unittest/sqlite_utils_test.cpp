@@ -14,6 +14,7 @@
  */
 
 #include "sqlite_utils.h"
+#include "rdb_sql_utils.h"
 
 #include <gtest/gtest.h>
 
@@ -24,6 +25,7 @@
 #include <string>
 #include <iostream>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "acl.h"
 #include "rdb_platform.h"
 #include "rdb_errno.h"
@@ -226,8 +228,7 @@ HWTEST_F(SqliteUtilsTest, SqliteUtils_Test_0027, TestSize.Level1)
 {
     std::string filePath = "/data/test/SqliteUtils_Test_0027";
     std::string subPath = filePath + "/bin001";
-    std::error_code ec;
-    std::filesystem::create_directories(filePath, ec);
+    RdbSqlUtils::CreateDirectory(filePath);
     std::ofstream src(subPath.c_str(), std::ios::binary);
     ASSERT_TRUE(src.is_open());
     src.close();
@@ -832,4 +833,97 @@ HWTEST_F(SqliteUtilsTest, ConvertRdbStatusNative, TestSize.Level1)
     EXPECT_EQ(ret, E_ERROR);
     ret = SqliteUtils::ConvertRdbStatusNative(RdbStatus::RDB_NO_META);
     EXPECT_EQ(ret, E_ERROR);
+}
+
+/**
+ * @tc.name: DiagnoseAccessFailure_001
+ * @tc.desc: All directories traversable but file doesn't exist, report file as blocked with mode=0
+ * @tc.type: FUNC
+ */
+HWTEST_F(SqliteUtilsTest, DiagnoseAccessFailure_001, TestSize.Level1)
+{
+    std::string databaseDir = "/data/test/diag001";
+    auto ret = MkDir(databaseDir, S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH);
+    EXPECT_EQ(ret, 0) << "mkdir failed: " << std::strerror(errno);
+    std::string fileDir = "/data/test/diag001/rdb";
+    ret = MkDir(fileDir, S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH);
+    EXPECT_EQ(ret, 0) << "mkdir failed: " << std::strerror(errno);
+    std::string dbPath = "/data/test/diag001/rdb/test.db";
+    // All parent dirs are traversable, but the file doesn't exist
+    auto [blocked, diag] = SqliteUtils::DiagnoseAccessFailure(dbPath);
+    EXPECT_EQ(blocked, dbPath);
+    EXPECT_TRUE(diag.find("mode=0") != std::string::npos);
+    std::remove(fileDir.c_str());
+    std::remove(databaseDir.c_str());
+}
+
+/**
+ * @tc.name: DiagnoseAccessFailure_002
+ * @tc.desc: Non-existent path segment, access fails and stat fails
+ * @tc.type: FUNC
+ */
+HWTEST_F(SqliteUtilsTest, DiagnoseAccessFailure_002, TestSize.Level1)
+{
+    // Use a path under a non-existent directory
+    std::string dbPath = "/nonexistent_dir_for_diag002/test.db";
+    auto [blocked, diag] = SqliteUtils::DiagnoseAccessFailure(dbPath);
+    // nonexistent_dir_for_diag002 does not exist, reported as blocked with mode=0
+    EXPECT_EQ(blocked, "/nonexistent_dir_for_diag002");
+    EXPECT_TRUE(diag.find("mode=0") != std::string::npos);
+}
+
+/**
+ * @tc.name: AllocateFileSpace001
+ * @tc.desc: length <= 0 returns false
+ * @tc.type: FUNC
+ */
+HWTEST_F(SqliteUtilsTest, AllocateFileSpace001, TestSize.Level1)
+{
+    std::string filePath = "/data/test/alloc_invalid_len.db";
+    EXPECT_EQ(SqliteUtils::AllocateFileSpace(filePath, 0), false);
+    EXPECT_EQ(SqliteUtils::AllocateFileSpace(filePath, -1), false);
+    std::remove(filePath.c_str());
+}
+
+/**
+ * @tc.name: AllocateFileSpace002
+ * @tc.desc: open failed (non-existent parent dir) returns false
+ * @tc.type: FUNC
+ */
+HWTEST_F(SqliteUtilsTest, AllocateFileSpace002, TestSize.Level1)
+{
+    std::string filePath = "/nonexistent_dir_for_alloc_002/test.db";
+    EXPECT_EQ(SqliteUtils::AllocateFileSpace(filePath, 1024), false);
+}
+
+/**
+ * @tc.name: AllocateFileSpace003
+ * @tc.desc: fallocate success returns true, file size matches
+ * @tc.type: FUNC
+ */
+HWTEST_F(SqliteUtilsTest, AllocateFileSpace003, TestSize.Level1)
+{
+    std::string filePath = "/data/test/alloc_success.db";
+    EXPECT_EQ(SqliteUtils::AllocateFileSpace(filePath, 4096), true);
+    struct stat st = {};
+    EXPECT_EQ(stat(filePath.c_str(), &st), 0);
+    EXPECT_EQ(st.st_size, 4096);
+    std::remove(filePath.c_str());
+}
+
+/**
+ * @tc.name: AllocateFileSpace004
+ * @tc.desc: fallocate failed (oversized length triggers ENOSPC) returns false
+ * @tc.type: FUNC
+ */
+HWTEST_F(SqliteUtilsTest, AllocateFileSpace004, TestSize.Level1)
+{
+    std::string filePath = "/data/test/alloc_enospc.db";
+    // 1 TB, far beyond test environment disk space
+    int64_t oversized = 1099511627776LL;
+    EXPECT_EQ(SqliteUtils::AllocateFileSpace(filePath, oversized), false);
+    std::ifstream f(filePath);
+    EXPECT_FALSE(f.good());
+    f.close();
+    std::remove(filePath.c_str());
 }

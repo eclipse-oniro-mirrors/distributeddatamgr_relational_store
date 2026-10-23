@@ -480,7 +480,10 @@ HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_007, TestSize.Leve
     EXPECT_EQ(ret, E_OK);
 
     ret = store->Backup(BACKUP_DATABASE_NAME);
-    EXPECT_EQ(ret, E_DB_NOT_EXIST);
+    // DeleteRdbStore closes the store (releases the connection pool), so Backup bails in
+    // CreateWritableConn with E_ALREADY_CLOSED (pool expired) instead of reaching Connection::Create's
+    // file-existence probe that used to return E_DB_NOT_EXIST.
+    EXPECT_EQ(ret, E_ALREADY_CLOSED);
 }
 
 /* *
@@ -868,7 +871,7 @@ HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_018, TestSize.Leve
     store = InitStore(HAMode::MANUAL_TRIGGER);
     ASSERT_NE(store, nullptr);
 
-    int code = store->Backup();
+    int code = store->Backup("", {});
     EXPECT_EQ(code, E_OK);
 
     auto resultSet = store->QuerySql("SELECT * FROM test");
@@ -953,38 +956,25 @@ HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_019, TestSize.Leve
     int backupCode = E_INVALID_ARGS;
     std::thread thread([store, blockData, &backupCode]() {
         blockData->SetValue(true);
-        backupCode = store->Backup();
+        backupCode = store->Backup("", {});
         blockData->SetValue(true);
     });
     ASSERT_TRUE(blockData->GetValue());
-    blockData->Clear(false);
-    ASSERT_FALSE(blockData->GetValue()); // Wait for 50ms for integrity verification to begin
+    // Wait until backup is actually in progress (BACKING_UP) before interrupting.
+    // Preparation steps (GetConn, FromPool, CreateSlaveConnection) run before BACKING_UP is set;
+    // InterruptBackup returns E_CANCEL during that phase.
+    auto impl = std::static_pointer_cast<RdbStoreImpl>(store);
+    int retry = 0;
+    while (impl->GetBackupStatus() != SlaveStatus::BACKING_UP && retry < 100) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        retry++;
+    }
+    EXPECT_EQ(impl->GetBackupStatus(), SlaveStatus::BACKING_UP);
     code = store->InterruptBackup();
     EXPECT_EQ(code, E_OK); // Without interrupting the backup process, return to E-CANCEL
     ASSERT_TRUE(blockData->GetValue());  // return promptly after interruption
     thread.join();
-    EXPECT_EQ(backupCode, E_SQLITE_INTERRUPT);
-    store = nullptr;
-    char databaseName[] = "/data/test/new_backup_test.db";
-    RdbHelper::DeleteRdbStore(databaseName);
-}
-
-/* *
- * @tc.name: Rdb_BackupRestoreTest_020
- * @tc.desc: Abnormal backup test cases, SINGLE and readOnly is not support
- * @tc.type: FUNC
- */
-HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_020, TestSize.Level0)
-{
-    auto store = InitStoreV2();
-    ASSERT_NE(store, nullptr);
-    int code = store->Backup();
-    EXPECT_EQ(code, E_NOT_SUPPORT); // SINGLE is not support
-
-    store = nullptr;
-    store = InitStoreV2(true);
-    code = store->Backup();
-    EXPECT_EQ(code, E_NOT_SUPPORT); // readOnly is not support
+    EXPECT_EQ(backupCode, E_CANCEL);
     store = nullptr;
     char databaseName[] = "/data/test/new_backup_test.db";
     RdbHelper::DeleteRdbStore(databaseName);
@@ -999,45 +989,8 @@ HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_021, TestSize.Leve
 {
     auto store = InitStoreV2(false, StorageMode::MODE_MEMORY);
     ASSERT_NE(store, nullptr);
-    int code = store->Backup();
+    int code = store->Backup("", {});
     EXPECT_EQ(code, E_NOT_SUPPORT); // MODE_MEMORY is not support
-    store = nullptr;
-    char databaseName[] = "/data/test/new_backup_test.db";
-    RdbHelper::DeleteRdbStore(databaseName);
-}
-
-/* *
- * @tc.name: Rdb_BackupRestoreTest_022
- * @tc.desc: Abnormal backup test cases, DB_VECTOR is not support
- * @tc.type: FUNC
- */
-HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_022, TestSize.Level0)
-{
-    if (!IsUsingArkData()) {
-        GTEST_SKIP() << "Current testcase is not compatible from current rdb";
-    }
-    auto store = InitStoreV2(false, StorageMode::MODE_DISK, HAMode::SINGLE, DB_VECTOR);
-    ASSERT_NE(store, nullptr);
-    int code = store->Backup();
-    EXPECT_EQ(code, E_NOT_SUPPORT);
-    char databaseName[] = "/data/test/new_backup_test.db";
-    store = nullptr;
-    RdbHelper::DeleteRdbStore(databaseName);
-}
-
-/* *
- * @tc.name: Rdb_BackupRestoreTest_023
- * @tc.desc: Abnormal backup test cases, Backup is not supported when the standby database does not exist
- * @tc.type: FUNC
- */
-HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_023, TestSize.Level0)
-{
-    auto store = InitStore(HAMode::MANUAL_TRIGGER);
-    ASSERT_NE(store, nullptr);
-
-    int code = store->Backup();
-    EXPECT_EQ(code, E_NOT_SUPPORT);
-
     store = nullptr;
     char databaseName[] = "/data/test/new_backup_test.db";
     RdbHelper::DeleteRdbStore(databaseName);
@@ -1072,7 +1025,7 @@ HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_024, TestSize.Leve
     ASSERT_NE(salveStore, nullptr);
     EXPECT_EQ(code, E_OK) << "GetRdbStore failed, code:" << code;
 
-    code = store->Backup();
+    code = store->Backup("", {});
     EXPECT_EQ(code, E_ALREADY_CLOSED);
     salveStore = nullptr;
     RdbHelper::DeleteRdbStore(databaseSalveName);
@@ -1115,7 +1068,7 @@ HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_025, TestSize.Leve
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(5)); // Sleep 5 milliseconds
     ASSERT_TRUE(blockData->GetValue());
-    int code = store->Backup();
+    int code = store->Backup("", {});
     EXPECT_EQ(code, E_DATABASE_BUSY);
     thread.join();
     store = nullptr;
@@ -1172,8 +1125,210 @@ HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_026, TestSize.Leve
     store = InitStore(HAMode::MANUAL_TRIGGER, false);
     ASSERT_NE(store, nullptr);
 
-    int errCode = store->Backup();
+    int errCode = store->Backup("", {});
     EXPECT_EQ(errCode, E_SQLITE_CORRUPT);
 
     RdbHelper::DeleteRdbStore(databaseName);
+}
+
+/**
+ * @tc.name: Rdb_BackupRestoreTest_027
+ * @tc.desc: SINGLE restore success leaves no temp file and data is recovered
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_027, TestSize.Level2)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(DATABASE_NAME);
+    config.SetEncryptStatus(true);
+    RdbInterfaceBackupRestoreTestOpenCallback helper;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+
+    int64_t id;
+    ValuesBucket values;
+    values.PutInt("id", 1);
+    values.PutString("name", std::string("zhangsan"));
+    EXPECT_EQ(store->Insert(id, "test", values), E_OK);
+
+    EXPECT_EQ(store->Backup(BACKUP_DATABASE_NAME), E_OK);
+    int deleted = 0;
+    EXPECT_EQ(store->Delete(deleted, "test", "id = 1"), E_OK);
+
+    EXPECT_EQ(store->Restore(BACKUP_DATABASE_NAME), E_OK);
+
+    auto rs = store->QuerySql("SELECT * FROM test WHERE name = ?", std::vector<std::string>{ "zhangsan" });
+    EXPECT_EQ(rs->GoToFirstRow(), E_OK);
+    rs->Close();
+
+    std::string tmpPath = std::string(DATABASE_NAME) + ".arkData_restore.tmp";
+    std::ifstream tmpFile(tmpPath);
+    EXPECT_FALSE(tmpFile.good());
+    tmpFile.close();
+}
+
+/**
+ * @tc.name: Rdb_BackupRestoreTest_028
+ * @tc.desc: SINGLE restore failed (corrupt backup) keeps current db and no temp leftover
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_028, TestSize.Level2)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(DATABASE_NAME);
+    config.SetEncryptStatus(true);
+    RdbInterfaceBackupRestoreTestOpenCallback helper;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+
+    int64_t id;
+    ValuesBucket values;
+    values.PutInt("id", 1);
+    values.PutString("name", std::string("zhangsan"));
+    EXPECT_EQ(store->Insert(id, "test", values), E_OK);
+    EXPECT_EQ(store->Backup(BACKUP_DATABASE_NAME), E_OK);
+    store = nullptr;
+
+    std::ofstream fs(BACKUP_DATABASE_NAME, std::ios::binary | std::ios::out);
+    ASSERT_TRUE(fs.is_open());
+    fs.seekp(64);
+    fs.write("corrupt", 7);
+    fs.close();
+
+    store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+
+    EXPECT_EQ(store->Restore(BACKUP_DATABASE_NAME), E_SQLITE_CORRUPT);
+
+    auto rs = store->QuerySql("SELECT * FROM test WHERE name = ?", std::vector<std::string>{ "zhangsan" });
+    EXPECT_EQ(rs->GoToFirstRow(), E_OK);
+    rs->Close();
+
+    std::string tmpPath = std::string(DATABASE_NAME) + ".arkData_restore.tmp";
+    std::ifstream tmpFile(tmpPath);
+    EXPECT_FALSE(tmpFile.good());
+    tmpFile.close();
+}
+
+/**
+ * @tc.name: Rdb_BackupRestoreTest_029
+ * @tc.desc: SINGLE restore success then connection pool works for CRUD
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_029, TestSize.Level2)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(DATABASE_NAME);
+    config.SetEncryptStatus(true);
+    RdbInterfaceBackupRestoreTestOpenCallback helper;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+
+    int64_t id;
+    ValuesBucket values;
+    values.PutInt("id", 1);
+    values.PutString("name", std::string("zhangsan"));
+    EXPECT_EQ(store->Insert(id, "test", values), E_OK);
+    EXPECT_EQ(store->Backup(BACKUP_DATABASE_NAME), E_OK);
+    EXPECT_EQ(store->Restore(BACKUP_DATABASE_NAME), E_OK);
+
+    ValuesBucket newValues;
+    newValues.PutInt("id", 2);
+    newValues.PutString("name", std::string("lisi"));
+    int64_t newId = 0;
+    EXPECT_EQ(store->Insert(newId, "test", newValues), E_OK);
+    EXPECT_EQ(newId, 2);
+
+    auto rs = store->QuerySql("SELECT * FROM test WHERE name = ?", std::vector<std::string>{ "lisi" });
+    EXPECT_EQ(rs->GoToFirstRow(), E_OK);
+    rs->Close();
+}
+
+/**
+ * @tc.name: Rdb_BackupRestoreTest_030
+ * @tc.desc: leftover restore tmp is cleaned when opening db
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_030, TestSize.Level2)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(DATABASE_NAME);
+    config.SetEncryptStatus(true);
+    RdbInterfaceBackupRestoreTestOpenCallback helper;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+    store = nullptr;
+    RdbHelper::ClearCache();
+
+    std::string tmpPath = std::string(DATABASE_NAME) + ".arkData_restore.tmp";
+    std::ofstream tmpOut(tmpPath, std::ios::binary);
+    ASSERT_TRUE(tmpOut.is_open());
+    tmpOut << "leftover";
+    tmpOut.close();
+
+    std::ifstream checkTmp(tmpPath);
+    EXPECT_TRUE(checkTmp.good());
+    checkTmp.close();
+
+    store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+
+    std::ifstream tmpFile(tmpPath);
+    EXPECT_FALSE(tmpFile.good());
+    tmpFile.close();
+}
+
+/**
+ * @tc.name: Rdb_BackupRestoreTest_031
+ * @tc.desc: copy interrupted leaves leftover tmp, current db intact and next restore recovers
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbInterfaceBackupRestoreTest, Rdb_BackupRestoreTest_031, TestSize.Level2)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(DATABASE_NAME);
+    config.SetEncryptStatus(true);
+    RdbInterfaceBackupRestoreTestOpenCallback helper;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+
+    int64_t id;
+    ValuesBucket values;
+    values.PutInt("id", 1);
+    values.PutString("name", std::string("zhangsan"));
+    EXPECT_EQ(store->Insert(id, "test", values), E_OK);
+    EXPECT_EQ(store->Backup(BACKUP_DATABASE_NAME), E_OK);
+    store = nullptr;
+    RdbHelper::ClearCache();
+
+    std::string tmpPath = std::string(DATABASE_NAME) + ".arkData_restore.tmp";
+    std::ofstream tmpOut(tmpPath, std::ios::binary);
+    ASSERT_TRUE(tmpOut.is_open());
+    tmpOut << "partial copy interrupted";
+    tmpOut.close();
+
+    store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+
+    std::ifstream tmpFile(tmpPath);
+    EXPECT_FALSE(tmpFile.good());
+    tmpFile.close();
+
+    auto rs = store->QuerySql("SELECT * FROM test WHERE name = ?", std::vector<std::string>{ "zhangsan" });
+    EXPECT_EQ(rs->GoToFirstRow(), E_OK);
+    rs->Close();
+
+    EXPECT_EQ(store->Restore(BACKUP_DATABASE_NAME), E_OK);
+
+    rs = store->QuerySql("SELECT * FROM test WHERE name = ?", std::vector<std::string>{ "zhangsan" });
+    EXPECT_EQ(rs->GoToFirstRow(), E_OK);
+    rs->Close();
 }

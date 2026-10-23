@@ -16,6 +16,8 @@
 #ifndef DISTRIBUTED_RDB_RDB_TYPES_H
 #define DISTRIBUTED_RDB_RDB_TYPES_H
 
+#include <algorithm>
+#include <chrono>
 #include <cinttypes>
 #include <cstdint>
 #include <functional>
@@ -24,10 +26,16 @@
 #include <string>
 #include <variant>
 #include <vector>
+#include <optional>
 
+#include "rdb_common.h"
+#include "rdb_errno.h"
 #include "values_buckets.h"
 
 namespace OHOS {
+namespace NativeRdb {
+class RdbPredicates;
+}
 namespace DistributedRdb {
 enum RdbStatus {
     RDB_OK,
@@ -41,6 +49,7 @@ enum RdbStatus {
     RDB_SQLITE_ERROR,
     RDB_NOT_SUPPORT,
     RDB_NON_SYSTEM_APP,
+    RDB_NO_SYNC_PERMISSION,
 };
 
 enum RdbDistributedType {
@@ -73,6 +82,8 @@ struct RdbDebugInfo {
 struct DistributedField {
     static constexpr const char *ORIGIN = "#_origin";
     static constexpr const char *ORIGIN_ORIDEVICE = "#_ori_device";
+    static constexpr const char *CURSOR_FIELD = "#_cursor";
+    static constexpr const char *DELETED_FLAG_FIELD = "#_deleted_flag";
 };
 
 enum DistributedOrigin {
@@ -90,11 +101,23 @@ struct DistributedInfo {
 struct RdbDfxInfo {
     std::string lastOpenTime_;
     int curUserId_;
+    uint32_t procUid_ = 0;
+    uint32_t procGid_ = 0;
+    uint32_t procUmask_ = 0;
+    bool slaveInterrupted_ = false;
+    std::string slaveInvalidReason_;
+    std::string masterSlaveDiff_;
 };
 
 struct QueryOptions {
     bool preCount = true;
     bool isGotoNextRowReturnLastError = false;
+};
+
+enum AssetConflictPolicy {
+    CONFLICT_POLICY_DEFAULT = 0,
+    CONFLICT_POLICY_TIME_FIRST = 1,
+    CONFLICT_POLICY_TEMP_PATH = 2
 };
 
 struct RdbSyncerParam {
@@ -109,6 +132,7 @@ struct RdbSyncerParam {
     uint32_t roleType_ = 0;
     bool isEncrypt_ = false;
     bool isAutoClean_ = true;
+    bool isAutoCleanDevice_ = true;
     bool isSearchable_ = false;
     std::vector<uint8_t> password_;
     std::map<std::string, RdbDebugInfo> infos_;
@@ -121,6 +145,14 @@ struct RdbSyncerParam {
     int32_t subUser_ = 0;
     RdbDfxInfo dfxInfo_;
     int32_t distributedTableMode_ = DEVICE_COLLABORATION;
+    bool customSwitch_ = false;
+    bool autoSyncSwitch_ = true;
+    int32_t assetConflictPolicy_ = CONFLICT_POLICY_DEFAULT;
+    std::string assetTempPath_ = {};
+    bool assetDownloadOnDemand_ = false;
+    std::string dbPath_ = "";
+    bool isLocalOnly_ = false;
+    std::string replicaPath_ = "";
     ~RdbSyncerParam()
     {
         password_.assign(password_.size(), 0);
@@ -139,11 +171,24 @@ enum SyncMode {
     TIME_FIRST = 4,
     NATIVE_FIRST,
     CLOUD_FIRST,
+    CLOUD_CUSTOM_PUSH, //only upload
+    CLOUD_CUSTOM_PULL, //only download
 };
 
 struct SyncOption {
     SyncMode mode;
     bool isBlock;
+    bool enableErrorDetail;
+    bool isDownloadOnly = false;
+    bool isEnablePredicate = false;
+    bool isFullSync = false;
+};
+
+struct CloudSyncConfig {
+    int32_t mode = 0;
+    bool isDownloadOnly = false;
+    bool isEnablePredicate = false;
+    std::shared_ptr<NativeRdb::RdbPredicates> predicates = nullptr;
 };
 
 enum DistributedTableType {
@@ -196,6 +241,11 @@ struct DistributedConfig {
     bool asyncDownloadAsset = false;
     bool enableCloud = true;
     int32_t tableType = DEVICE_COLLABORATION;
+    bool customSwitch = false;
+    bool autoSyncSwitch = true;
+    int32_t assetConflictPolicy = CONFLICT_POLICY_DEFAULT;
+    std::string assetTempPath = {};
+    bool assetDownloadOnDemand = false;
 };
 
 enum Progress {
@@ -213,6 +263,7 @@ enum ProgressCode {
     RECORD_LIMIT_EXCEEDED,
     NO_SPACE_FOR_ASSET,
     BLOCKED_BY_NETWORK_STRATEGY,
+    STOP_CLOUD_SYNC,
 };
 
 struct Statistic {
@@ -233,6 +284,28 @@ struct ProgressDetail {
     int32_t progress;
     int32_t code;
     TableDetails details;
+    std::string message;
+};
+
+enum class SyncResultCode {
+    SUCCESS = 0,
+    FAIL,
+    OFFLINE,
+    INVALID_ARGS,
+    DISTRIBUTED_TABLE_NOT_SET,
+    TABLE_FIELD_MISMATCH,
+    DISTRIBUTED_SCHEMA_MISMATCH,
+    BUSY,
+    CORRUPTED,
+    TIMEOUT,
+    SCHEMA_CHANGED,
+    CONSTRAINT_VIOLATION,
+};
+
+struct SyncResultInfo {
+    std::string device;
+    uint32_t code = static_cast<uint32_t>(SyncResultCode::SUCCESS);
+    std::string message;
 };
 
 using Briefs = std::map<std::string, int>;
@@ -242,6 +315,12 @@ using AsyncDetail = std::function<void(Details &&)>;
 
 using SyncResult = Briefs;
 using SyncCallback = AsyncBrief;
+
+using BriefsEx = std::vector<SyncResultInfo>;
+using AsyncBriefEx = std::function<void(const BriefsEx &)>;
+
+using SyncResultEx = BriefsEx;
+using SyncCallbackEx = AsyncBriefEx;
 
 enum RdbPredicateOperator {
     EQUAL_TO,
@@ -275,11 +354,11 @@ enum RdbPredicateOperator {
     NOT_GLOB,
     OPERATOR_MAX
 };
-
+using DataValue = std::variant<int64_t, std::string>;
 struct RdbPredicateOperation {
     RdbPredicateOperator operator_;
     std::string field_;
-    std::vector<std::string> values_;
+    std::vector<DataValue> values_;
 };
 
 struct PredicatesMemo {
@@ -287,10 +366,26 @@ struct PredicatesMemo {
     {
         operations_.push_back({ op, field, { value } });
     }
+    inline void AddOperation(const RdbPredicateOperator op, const std::string &field, const int64_t &value)
+    {
+        operations_.push_back({ op, field, { value } });
+    }
     inline void AddOperation(
         const RdbPredicateOperator op, const std::string &field, const std::vector<std::string> &values)
     {
-        operations_.push_back({ op, field, values });
+        std::vector<DataValue> values_;
+        values_.reserve(values.size());
+        std::copy(values.begin(), values.end(), std::back_inserter(values_));
+        operations_.push_back({ op, field, values_ });
+    }
+
+    inline void AddOperation(
+        const RdbPredicateOperator op, const std::string &field, const std::vector<int64_t> &values)
+    {
+        std::vector<DataValue> values_;
+        values_.reserve(values.size());
+        std::copy(values.begin(), values.end(), std::back_inserter(values_));
+        operations_.push_back({ op, field, values_ });
     }
 
     std::vector<std::string> tables_;
@@ -420,6 +515,12 @@ struct RdbChangedData {
     std::map<std::string, RdbChangeProperties> tableData;
 };
 
+struct MatrixFileInfo {
+    std::string matrixFilePath;
+    std::map<std::string, uint64_t> matrixTables;
+    uint64_t fullSyncOffset = 0u;
+};
+
 class SqlObserver {
 public:
     struct SqlExecutionInfo {
@@ -464,8 +565,7 @@ struct ReturningConfig {
     static constexpr int32_t DEFAULT_ROW_INDEX = -1;
     static constexpr int32_t FIRST_ROW_INDEX = 0;
     ReturningConfig(const std::initializer_list<std::string> &value, int32_t rowIndex = FIRST_ROW_INDEX,
-        int32_t count = DEFAULT_RETURNING_COUNT)
-        : columns(value), maxReturningCount(count), defaultRowIndex(rowIndex)
+        int32_t count = DEFAULT_RETURNING_COUNT) : columns(value), maxReturningCount(count), defaultRowIndex(rowIndex)
     {
     }
     ReturningConfig(const std::vector<std::string> &value, int32_t count = DEFAULT_RETURNING_COUNT)
@@ -480,6 +580,45 @@ struct ReturningConfig {
     int32_t defaultRowIndex = FIRST_ROW_INDEX;
 };
 
+struct ExecuteConfig {
+    int64_t timeoutMs = 0;
+};
+
+struct InsertConfig {
+    int64_t timeoutMs = 0;
+    ConflictResolution resolution = ConflictResolution::ON_CONFLICT_NONE;
+};
+
+struct BatchInsertConfig {
+    int64_t timeoutMs = 0;
+    ReturningConfig returning{};
+    ConflictResolution resolution = ConflictResolution::ON_CONFLICT_NONE;
+};
+
+struct UpdateConfig {
+    UpdateConfig() = default;
+    UpdateConfig(const ReturningConfig &value, ConflictResolution res = ConflictResolution::ON_CONFLICT_NONE)
+        : returning(value), resolution(res) {}
+    UpdateConfig(const std::initializer_list<std::string> &value,
+        int32_t rowIndex = ReturningConfig::FIRST_ROW_INDEX,
+        int32_t count = ReturningConfig::DEFAULT_RETURNING_COUNT)
+        : returning(value, rowIndex, count) {}
+    UpdateConfig(const std::vector<std::string> &value, int32_t count = ReturningConfig::DEFAULT_RETURNING_COUNT)
+        : returning(value, count) {}
+    int64_t timeoutMs = 0;
+    ReturningConfig returning{};
+    ConflictResolution resolution = ConflictResolution::ON_CONFLICT_NONE;
+};
+
+struct DeleteConfig {
+    int64_t timeoutMs = 0;
+    ReturningConfig returning{};
+};
+
+struct QueryConfig {
+    int64_t timeoutMs = 0;
+};
+
 class RdbStoreConfig;
 class CorruptHandler {
 public:
@@ -492,6 +631,58 @@ enum Tokenizer : int32_t {
     ICU_TOKENIZER,
     CUSTOM_TOKENIZER,
     TOKENIZER_END
+};
+
+// Row count for a single table; -1 = not a regular table (view/index/missing).
+struct TableInfo {
+    int64_t count = 0;
+};
+
+// File stat info for a database or WAL file. All times are in milliseconds.
+struct RdbFileInfo {
+    int64_t size = 0;  // File size in bytes
+    int64_t ctime = 0; // Creation time (ms)
+    int64_t atime = 0; // Access time (ms)
+    int64_t mtime = 0; // Modification time (ms)
+};
+
+// Diagnostic info for one side (primary or replica) of a database.
+struct DbInfo {
+    RdbFileInfo dbInfo;  // Main database file stat
+    RdbFileInfo walInfo; // WAL file stat
+    int64_t userVersion = 0; // PRAGMA user_version
+    std::map<std::string, TableInfo> tables; // Row counts per requested table
+};
+
+// Binlog info used for replica synchronization.
+struct RdbBinlogInfo {
+    bool exist = false; // Whether the binlog writeIndex file exists
+    int64_t lastModifyTime = 0; // Binlog last modification time (ms)
+};
+
+// Diagnostic comparison info between primary and replica databases.
+// Any step failure (stat, replay, checkpoint) causes GetPrimaryAndReplicaInfo
+// to return an error; on success all fields are valid.
+struct PrimaryAndReplicaInfo {
+    DbInfo primaryInfo;  // Primary database info
+    DbInfo replicaInfo;  // Replica database info
+    RdbBinlogInfo binlogInfo; // Binlog synchronization info
+
+    // Returns max(primary dbInfo.mtime, walInfo.mtime) in milliseconds.
+    int64_t GetPrimaryLastModifyTime() const
+    {
+        return std::max(primaryInfo.dbInfo.mtime, primaryInfo.walInfo.mtime);
+    }
+
+    // Returns binlog lastModifyTime if binlog exists, otherwise
+    // max(replica dbInfo.mtime, walInfo.mtime) in milliseconds.
+    int64_t GetReplicaLastModifyTime() const
+    {
+        if (binlogInfo.exist) {
+            return binlogInfo.lastModifyTime;
+        }
+        return std::max(replicaInfo.dbInfo.mtime, replicaInfo.walInfo.mtime);
+    }
 };
 } // namespace NativeRdb
 } // namespace OHOS

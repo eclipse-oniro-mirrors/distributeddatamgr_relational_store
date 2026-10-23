@@ -15,6 +15,7 @@
 #define LOG_TAG "SqliteUtils"
 #include "sqlite_utils.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <sqlite3sym.h>
 #include <sys/file.h>
@@ -24,10 +25,12 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <climits>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
 #if !defined(CROSS_PLATFORM)
 #include <sqlite3.h>
 #include "relational/relational_store_sqlite_ext.h"
@@ -76,6 +79,18 @@ constexpr SqliteUtils::SqlType SqliteUtils::SQL_TYPE_MAP[];
 constexpr const char *SqliteUtils::ON_CONFLICT_CLAUSE[];
 constexpr char const *DATABASE = "database";
 
+static constexpr char UMASK_KEY[] = "Umask:";
+static constexpr size_t UMASK_KEY_LEN = sizeof(UMASK_KEY) - 1;
+static constexpr int OCTAL_BASE = 8;
+
+const std::unordered_map<int32_t, int> SqliteUtils::STATUS_MAP = {
+    { DBStatus::OK, E_OK },
+    { DBStatus::BUSY, E_SQLITE_BUSY },
+    { DBStatus::INVALID_ARGS, E_INVALID_ARGS },
+    { DBStatus::INVALID_PASSWD_OR_CORRUPTED_DB, E_SQLITE_CORRUPT },
+    { DBStatus::DB_ERROR, E_SQLITE_ERROR },
+    { DBStatus::NOT_SUPPORT, E_NOT_SUPPORT_NEW }
+};
 
 int SqliteUtils::ConvertRdbStatusNative(int32_t status)
 {
@@ -98,6 +113,15 @@ int SqliteUtils::ConvertRdbStatusNative(int32_t status)
             return E_NON_SYSTEM_APP;
         default:
             break;
+    }
+    return E_ERROR;
+}
+
+int SqliteUtils::ConvertDBStatusNative(int32_t status)
+{
+    auto it = STATUS_MAP.find(status);
+    if (it != STATUS_MAP.end()) {
+        return it->second;
     }
     return E_ERROR;
 }
@@ -179,7 +203,9 @@ bool SqliteUtils::SetDbFileGid(const std::string &path, const std::vector<std::s
     uint16_t mode = Acl::R_RIGHT | Acl::W_RIGHT | Acl::E_RIGHT;
     std::string dbDir = StringUtils::ExtractFilePath(path);
     for (const auto &file : files) {
-        std::string dbPath = dbDir + file;
+        // Replica files may live in a custom replicaPath dir; such entries come in as
+        // absolute paths and must not be re-joined onto the master dir.
+        std::string dbPath = (!file.empty() && file.front() == '/') ? file : dbDir + file;
         struct stat fileStat;
         if (stat((dbPath).c_str(), &fileStat) != 0) {
             LOG_WARN("SetDbFileGid file is not exist. dir:%{public}s.", Anonymous(dbPath).c_str());
@@ -196,8 +222,9 @@ bool SqliteUtils::SetDbFileGid(const std::string &path, const std::vector<std::s
     return ret;
 }
 
-bool SqliteUtils::SetDbDirGid(const std::string &path, int32_t gid, bool isDefault)
+bool SqliteUtils::SetDbDirGid(const std::string &path, int32_t gid, bool isDefault, const std::string &bundleName)
 {
+    std::string index = bundleName.empty() ? DATABASE : bundleName;
     if (path.empty()) {
         return false;
     }
@@ -210,7 +237,7 @@ bool SqliteUtils::SetDbDirGid(const std::string &path, int32_t gid, bool isDefau
         return SetDefaultGid(realPath, gid);
     }
     bool ret = true;
-    uint16_t mode = Acl::R_RIGHT | Acl::W_RIGHT | Acl::E_RIGHT;
+    uint16_t mode = bundleName.empty() ? Acl::R_RIGHT | Acl::W_RIGHT | Acl::E_RIGHT : Acl::R_RIGHT | Acl::E_RIGHT;
     std::string filePath = StringUtils::ExtractFilePath(realPath);
     std::string dbDir = "/";
     bool isSetAcl = false;
@@ -222,7 +249,7 @@ bool SqliteUtils::SetDbDirGid(const std::string &path, int32_t gid, bool isDefau
         if (directory.empty()) {
             continue;
         }
-        if (directory == DATABASE) {
+        if (directory == index) {
             isSetAcl = true;
         }
         dbDir = dbDir + directory + "/";
@@ -432,6 +459,31 @@ bool SqliteUtils::CopyFile(const std::string &srcFile, const std::string &destFi
     return true;
 }
 
+bool SqliteUtils::AllocateFileSpace(const std::string &filePath, int64_t length, mode_t mode)
+{
+    if (length <= 0) {
+        LOG_WARN("invalid length %{public}" PRId64 "%{public}s", length, Anonymous(filePath).c_str());
+        return false;
+    }
+    int fd = open(filePath.c_str(), O_RDWR | O_CREAT, mode);
+    if (fd < 0) {
+        LOG_WARN("open for fallocate failed errno %{public}d %{public}s", errno, Anonymous(filePath).c_str());
+        return false;
+    }
+    uint64_t tag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001650);
+    fdsan_exchange_owner_tag(fd, 0, tag);
+    int ret = fallocate(fd, 0, 0, static_cast<off_t>(length));
+    fdsan_close_with_tag(fd, tag);
+    fd = -1;
+    if (ret != 0) {
+        LOG_WARN("fallocate failed ret %{public}d errno %{public}d %{public}s", ret, errno,
+            Anonymous(filePath).c_str());
+        SqliteUtils::DeleteFile(filePath);
+        return false;
+    }
+    return true;
+}
+
 std::string SqliteUtils::RemoveSuffix(const std::string &name)
 {
     std::string suffix(".db");
@@ -620,8 +672,99 @@ bool SqliteUtils::IsSlaveDbName(const std::string &fileName)
 
 std::string SqliteUtils::GetSlavePath(const std::string &name)
 {
+    auto pos = name.rfind(DB_SUFFIX);
+    if (pos == std::string::npos || pos < name.length() - std::string(DB_SUFFIX).length()) {
+        return name + SLAVE_SUFFIX;
+    }
+    return name.substr(0, pos) + SLAVE_SUFFIX;
+}
+
+std::string SqliteUtils::GetSlavePath(const RdbStoreConfig &config)
+{
+    const auto &custom = config.GetReplicaPath();
+    if (custom.empty()) {
+        return GetSlavePath(config.GetPath());
+    }
+    std::string dir = custom;
+    while (dir.length() > 1 && dir.back() == '/') {
+        dir.pop_back();
+    }
+    return dir + '/' + GetSlavePath(config.GetName());
+}
+
+std::string SqliteUtils::GetBinlogFolderPath(const std::string &dbPath)
+{
+    return dbPath + BINLOG_FOLDER_SUFFIX;
+}
+
+std::string SqliteUtils::GetBinlogFolderPath(const RdbStoreConfig &config)
+{
+    const auto &custom = config.GetReplicaPath();
+    if (custom.empty()) {
+        return GetBinlogFolderPath(config.GetPath());
+    }
+    std::string dir = custom;
+    while (dir.length() > 1 && dir.back() == '/') {
+        dir.pop_back();
+    }
+    return dir + '/' + StringUtils::ExtractFileName(config.GetPath()) + BINLOG_FOLDER_SUFFIX;
+}
+
+bool SqliteUtils::IsValidReplicaPath(const std::string &replicaPath)
+{
+    if (replicaPath.empty()) {
+        return true;
+    }
+    if (replicaPath.front() != '/') {
+        LOG_WARN("replicaPath is not absolute:%{public}s", Anonymous(replicaPath).c_str());
+        return false;
+    }
+    struct stat dirStat;
+    if (stat(replicaPath.c_str(), &dirStat) != 0) {
+        LOG_WARN("replicaPath dir not exist:%{public}s, errno:%{public}d", Anonymous(replicaPath).c_str(), errno);
+        return false;
+    }
+    if (!S_ISDIR(dirStat.st_mode)) {
+        LOG_WARN("replicaPath is not a directory:%{public}s", Anonymous(replicaPath).c_str());
+        return false;
+    }
+    return true;
+}
+
+bool SqliteUtils::MigrateBinlogFolder(const RdbStoreConfig &config)
+{
+    if (!IsSupportBinlog(config) || config.GetHaMode() == HAMode::SINGLE ||
+        config.GetReplicaPath().empty()) {
+        return true;
+    }
+    std::string src = GetBinlogFolderPath(config.GetPath());
+    std::string dst = GetBinlogFolderPath(config);
+    if (src == dst || access(src.c_str(), F_OK) != 0) {
+        return true;
+    }
+    if (access(dst.c_str(), F_OK) == 0) {
+        size_t num = DeleteFolder(dst);
+        LOG_WARN("migrate binlog, dst residue removed:%{public}zu", num);
+    }
+    if (rename(src.c_str(), dst.c_str()) == 0) {
+        LOG_INFO("migrate binlog by rename, %{public}s", Anonymous(dst).c_str());
+        return true;
+    }
+    int renameErr = errno;
+    if (renameErr != EXDEV) {
+        LOG_ERROR("migrate binlog rename failed, errno:%{public}d", renameErr);
+        DeleteFolder(src);
+        return false;
+    }
+    size_t num = DeleteFolder(src);
+    LOG_INFO("migrate binlog cross-fs, copied and removed:%{public}zu", num);
+    return true;
+}
+
+std::string SqliteUtils::GetMasterBackupPath(const std::string &name)
+{
     std::string suffix(".db");
-    std::string slaveSuffix("_slave.db");
+    std::string slaveSuffix("_master_corrupted.db");
     auto pos = name.rfind(suffix);
     if (pos == std::string::npos || pos < name.length() - suffix.length()) {
         return name + slaveSuffix;
@@ -671,17 +814,30 @@ const char *SqliteUtils::EncryptAlgoDescription(int32_t encryptAlgo)
     }
 }
 
-int SqliteUtils::SetSlaveInvalid(const std::string &dbPath)
+int SqliteUtils::SetSlaveInvalid(const std::string &dbPath, SlaveInvalidReason reason)
 {
     if (IsSlaveInvalid(dbPath)) {
         return E_OK;
     }
-    std::ofstream src((dbPath + SLAVE_FAILURE).c_str(), std::ios::binary);
-    if (src.is_open()) {
-        src.close();
-        return E_OK;
+    std::string filePath = dbPath + SLAVE_FAILURE;
+    std::ofstream src(filePath.c_str(), std::ios::binary | std::ios::trunc);
+    if (!src.is_open()) {
+        return E_ERROR;
     }
-    return E_ERROR;
+    int32_t idx = static_cast<int32_t>(reason);
+    const char *reasonStr = (idx >= 0 && idx < static_cast<int32_t>(sizeof(SLAVE_INVALID_REASON_STR)
+        / sizeof(SLAVE_INVALID_REASON_STR[0]))) ? SLAVE_INVALID_REASON_STR[idx] : "unknown";
+    auto timeStr = RdbTimeUtils::GetCurSysTimeWithMs();
+    src << timeStr << "\n" << reasonStr;
+    src.close();
+    LOG_WARN("set slave invalid:%{public}s, reason:%{public}s, time:%{public}s", Anonymous(dbPath).c_str(),
+        reasonStr, timeStr.c_str());
+    return E_OK;
+}
+
+int SqliteUtils::SetSlaveInvalid(const std::string &dbPath)
+{
+    return SetSlaveInvalid(dbPath, SlaveInvalidReason::OPEN_FAILED);
 }
 
 int SqliteUtils::SetSlaveInterrupted(const std::string &dbPath)
@@ -699,12 +855,59 @@ int SqliteUtils::SetSlaveInterrupted(const std::string &dbPath)
 
 bool SqliteUtils::IsSlaveInvalid(const std::string &dbPath)
 {
-    return access((dbPath + SLAVE_FAILURE).c_str(), F_OK) == 0;
+    std::string filePath = dbPath + SLAVE_FAILURE;
+    if (access(filePath.c_str(), F_OK) != 0) {
+        return false;
+    }
+    std::string reasonStr = ReadSlaveInvalidReason(dbPath);
+    LOG_WARN("slave is invalid:%{public}s, reason:%{public}s", Anonymous(dbPath).c_str(), reasonStr.c_str());
+    return true;
 }
 
 bool SqliteUtils::IsSlaveInterrupted(const std::string &dbPath)
 {
     return access((dbPath + SLAVE_INTERRUPT).c_str(), F_OK) == 0;
+}
+
+std::string SqliteUtils::ReadSlaveInvalidReason(const std::string &dbPath)
+{
+    std::string filePath = dbPath + SLAVE_FAILURE;
+    if (access(filePath.c_str(), F_OK) != 0) {
+        return "";
+    }
+    std::string timeStr;
+    std::string reasonStr;
+    std::ifstream file(filePath, std::ios::binary);
+    if (file.is_open()) {
+        std::getline(file, timeStr);
+        std::getline(file, reasonStr);
+    }
+    return reasonStr;
+}
+
+uint32_t SqliteUtils::GetProcUmask()
+{
+    std::ifstream file("/proc/self/status", std::ios::binary);
+    if (!file.is_open()) {
+        return 0;
+    }
+    std::string line;
+    while (std::getline(file, line)) {
+        if (line.compare(0, UMASK_KEY_LEN, UMASK_KEY) == 0) {
+            const char *start = line.c_str() + UMASK_KEY_LEN;
+            const char *end = line.c_str() + line.size();
+            while (start < end && (*start == '\t' || *start == ' ')) {
+                start++;
+            }
+            unsigned int val = 0;
+            auto [ptr, ec] = std::from_chars(start, end, val, OCTAL_BASE);
+            if (ec == std::errc()) {
+                return static_cast<uint32_t>(val);
+            }
+            break;
+        }
+    }
+    return 0;
 }
 
 bool SqliteUtils::IsFileEmpty(const std::string &filePath)
@@ -779,6 +982,21 @@ bool SqliteUtils::IsSlaveLarge(const std::string &dbPath)
     return false;
 }
 
+bool SqliteUtils::IsSupportBinlog(const RdbStoreConfig &config)
+{
+#if !defined(CROSS_PLATFORM)
+    if (sqlite3_is_support_binlog == nullptr) {
+        return false;
+    }
+    if (sqlite3_is_support_binlog(config.GetName().c_str()) != SQLITE_OK) {
+        return false;
+    }
+    return !config.IsEncrypt() && !config.IsMemoryRdb();
+#else
+    return false;
+#endif
+}
+
 int SqliteUtils::SetSlaveRestoring(const std::string &dbPath, bool isRestore)
 {
     if (IsSlaveRestoring(dbPath)) {
@@ -839,6 +1057,20 @@ std::pair<int32_t, DistributedRdb::RdbDebugInfo> SqliteUtils::Stat(const std::st
     return std::pair{ E_OK, info };
 }
 
+RdbBinlogInfo SqliteUtils::CaptureBinlogInfo(const RdbStoreConfig &config)
+{
+    RdbBinlogInfo info{};
+    std::string dir = GetBinlogFolderPath(config);
+    std::string indexPath = dir + "/binlog_default.writeIndex";
+    auto [statErr, st] = Stat(indexPath);
+    if (statErr != E_OK) {
+        return info;
+    }
+    info.exist = true;
+    info.lastModifyTime = st.mtime_.sec_ * MSEC_PER_SEC + st.mtime_.nsec_ / NSEC_PER_MSEC;
+    return info;
+}
+
 std::string SqliteUtils::ReadFileHeader(const std::string &filePath)
 {
     constexpr int MAX_SIZE = 98;
@@ -887,18 +1119,20 @@ void SqliteUtils::WriteSqlToFile(const std::string &comparePath, const std::stri
     int fd = open(comparePath.c_str(), O_RDWR | O_CREAT, 0660);
     if (fd == -1) {
         LOG_ERROR("open file failed errno %{public}d %{public}s", errno, Anonymous(comparePath).c_str());
-        return ;
+        return;
     }
+    uint64_t tag = fdsan_create_owner_tag(FDSAN_OWNER_TYPE_FILE, 0xD001650);
+    fdsan_exchange_owner_tag(fd, 0, tag);
     if (flock(fd, LOCK_EX) == -1) {
         LOG_ERROR("Failed to lock file errno %{public}d %{public}s", errno, Anonymous(comparePath).c_str());
-        close(fd);
-        return ;
+        fdsan_close_with_tag(fd, tag);
+        return;
     }
     std::ofstream outFile(comparePath, std::ios::app);
     if (!outFile) {
         flock(fd, LOCK_UN);
-        close(fd);
-        return ;
+        fdsan_close_with_tag(fd, tag);
+        return;
     }
 
     outFile << sql << "\n";
@@ -906,7 +1140,7 @@ void SqliteUtils::WriteSqlToFile(const std::string &comparePath, const std::stri
     if (flock(fd, LOCK_UN) == -1) {
         LOG_ERROR("Failed to unlock file errno %{public}d %{public}s", errno, Anonymous(comparePath).c_str());
     }
-    close(fd);
+    fdsan_close_with_tag(fd, tag);
 }
 
 std::string SqliteUtils::GetErrInfoFromMsg(const std::string &message, const std::string &errStr)
@@ -1012,14 +1246,21 @@ std::string SqliteUtils::FormatDebugInfoBrief(const std::map<std::string, DebugI
     oss << header << ":";
     for (auto &[name, debugInfo] : debugs) {
         oss << "<" << name << ",0x" << std::hex << debugInfo.inode_ << "," << std::dec << debugInfo.size_ << ","
-            << std::oct << debugInfo.mode_ << ">";
+            << debugInfo.gid_ << "," << debugInfo.uid_ << "," << std::oct << debugInfo.mode_ << ","
+            << std::dec << debugInfo.atime_.sec_ << "," << debugInfo.mtime_.sec_ << "," << debugInfo.ctime_.sec_
+            << ">";
     }
     return oss.str();
 }
 std::string SqliteUtils::FormatDfxInfo(const DfxInfo &dfxInfo)
 {
     std::stringstream oss;
-    oss << "LastOpen:" << dfxInfo.lastOpenTime_ << "," << "CUR_USER:" << dfxInfo.curUserId_;
+    oss << "LastOpen:" << dfxInfo.lastOpenTime_ << "," << "CUR_USER:" << dfxInfo.curUserId_
+        << ",UID:" << dfxInfo.procUid_ << ",GID:" << dfxInfo.procGid_
+        << ",UMASK:" << std::oct << dfxInfo.procUmask_ << std::dec
+        << ",SLV_INTR:" << dfxInfo.slaveInterrupted_
+        << ",SLV_REASON:" << dfxInfo.slaveInvalidReason_
+        << ",MS_DIFF:" << dfxInfo.masterSlaveDiff_;
     return oss.str();
 }
 
@@ -1062,6 +1303,32 @@ std::string SqliteUtils::GetParentModes(const std::string &path, int pathDepth)
                   it->second;
     }
     return result.empty() ? "no_parent" : result;
+}
+
+std::pair<std::string, std::string> SqliteUtils::DiagnoseAccessFailure(const std::string &path)
+{
+    // Walk from root to leaf, find the first segment where current process can't access
+    size_t pos = 0;
+    while (pos != std::string::npos) {
+        size_t nextPos = path.find('/', pos + 1);
+        std::string segment = (nextPos != std::string::npos) ? path.substr(0, nextPos) : path;
+        pos = nextPos;
+        if (segment.empty()) {
+            continue;
+        }
+        struct stat st {};
+        if (stat(segment.c_str(), &st) != 0) {
+            return { segment, "mode=0, acl_gid_exec=0" };
+        }
+        // Directory: check traverse permission (X_OK); File: check read/write permission (R_OK | W_OK)
+        int checkMode = S_ISDIR(st.st_mode) ? X_OK : (R_OK | W_OK);
+        if (access(segment.c_str(), checkMode) == 0) {
+            continue; // can access, no problem
+        }
+        bool hasAcl = HasAccessAcl(segment, static_cast<int32_t>(GetGid()));
+        return { segment, SqliteUtils::GetModeInfo(st.st_mode) + ", acl_gid_exec=" + std::to_string(hasAcl) };
+    }
+    return {};
 }
 
 bool SqliteUtils::IsUseAsyncRestore(const RdbStoreConfig &config, const std::string &newPath,

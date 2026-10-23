@@ -17,7 +17,6 @@
 
 #include <functional>
 
-#include "js_df_manager.h"
 #include "js_utils.h"
 #include "logger.h"
 #include "napi_rdb_error.h"
@@ -26,7 +25,6 @@
 
 #if !defined(WINDOWS_PLATFORM) && !defined(MAC_PLATFORM)
 #include "abs_shared_result_set.h"
-#include "rdb_result_set_bridge.h"
 #include "shared_block.h"
 #include "string_ex.h"
 #endif
@@ -34,6 +32,9 @@
 using namespace OHOS::Rdb;
 using namespace OHOS::NativeRdb;
 using namespace OHOS::AppDataMgrJsKit;
+namespace OHOS::DataShare {
+class ResultSetBridge;
+}
 
 namespace OHOS {
 namespace RdbJsKit {
@@ -100,6 +101,7 @@ std::shared_ptr<NativeRdb::AbsSharedResultSet> ResultSetProxy::GetNativeObject(n
     }
     return proxy->sharedResultSet_;
 }
+#endif
 
 std::shared_ptr<DataShare::ResultSetBridge> ResultSetProxy::Create()
 {
@@ -109,9 +111,14 @@ std::shared_ptr<DataShare::ResultSetBridge> ResultSetProxy::Create()
         return nullptr;
     }
     SetInstance(nullptr);
-    return std::make_shared<RdbDataShareAdapter::RdbResultSetBridge>(instance);
+    return CreateBridge(instance);
 }
-#endif
+
+__attribute__((weak)) std::shared_ptr<DataShare::ResultSetBridge> ResultSetProxy::CreateBridge(
+    std::shared_ptr<NativeRdb::ResultSet> instance)
+{
+    return nullptr;
+}
 
 napi_value ResultSetProxy::GetConstructor(napi_env env, int version)
 {
@@ -181,10 +188,6 @@ napi_value ResultSetProxy::InnerInitialize(napi_env env, napi_callback_info info
         if (data == nullptr) {
             return;
         }
-        auto tid = JSDFManager::GetInstance().GetFreedTid(data);
-        if (tid != 0) {
-            LOG_ERROR("(T:%{public}d) freed! data:0x%016" PRIXPTR, tid, uintptr_t(data) & LOWER_24_BITS_MASK);
-        }
         ResultSetProxy *proxy = reinterpret_cast<ResultSetProxy *>(data);
         proxy->SetInstance(nullptr);
         delete proxy;
@@ -195,7 +198,6 @@ napi_value ResultSetProxy::InnerInitialize(napi_env env, napi_callback_info info
         finalize(env, proxy, nullptr);
         return nullptr;
     }
-    JSDFManager::GetInstance().AddNewInfo(proxy);
     return self;
 }
 

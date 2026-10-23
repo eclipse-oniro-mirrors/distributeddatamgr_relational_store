@@ -1349,3 +1349,126 @@ HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_041, TestSize.Level2)
     config.SetTransactionTime(transactionTime);
     EXPECT_EQ(transactionTime, config.GetTransactionTime());
 }
+
+/**
+ * @tc.name: RdbStoreConfigSetSilentAccessible_001
+ * @tc.desc: test RdbStoreConfig SetSilentAccessible and GetSilentAccessibleStatus
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfigSetSilentAccessible_001, TestSize.Level2)
+{
+    const std::string dbPath = RDB_TEST_PATH + "config_test.db";
+    RdbStoreConfig config(dbPath);
+
+    SilentAccessibleStatus status = config.GetSilentAccessibleStatus();
+    EXPECT_EQ(status, SilentAccessibleStatus::UNKNOWN);
+
+    config.SetSilentAccessible(true);
+    status = config.GetSilentAccessibleStatus();
+    EXPECT_EQ(status, SilentAccessibleStatus::SUPPORT);
+
+    config.SetSilentAccessible(false);
+    status = config.GetSilentAccessibleStatus();
+    EXPECT_EQ(status, SilentAccessibleStatus::NOSUPPORT);
+}
+
+/**
+ * @tc.name: RdbStoreConfigSetSilentAccessible_002
+ * @tc.desc: test RdbStoreConfig with different silent accessible status
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfigSetSilentAccessible_002, TestSize.Level2)
+{
+    const std::string dbPath = RDB_TEST_PATH + "config_test.db";
+    RdbStoreConfig config(dbPath);
+
+    config.SetSilentAccessible(true);
+    ConfigTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_NE(store, nullptr);
+    EXPECT_EQ(errCode, E_OK);
+    store = nullptr;
+
+    config.SetSilentAccessible(false);
+    store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_NE(store, nullptr);
+    EXPECT_EQ(errCode, E_OK);
+    store = nullptr;
+
+    RdbStoreConfig config2(dbPath);
+    store = RdbHelper::GetRdbStore(config2, 1, helper, errCode);
+    EXPECT_NE(store, nullptr);
+    EXPECT_EQ(errCode, E_OK);
+    store = nullptr;
+}
+
+/**
+ * @tc.name: RdbStoreConfig_042
+ * @tc.desc: test RdbStoreConfig interfaces: SetLocalOnly/IsLocalOnly
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_042, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "config_test.db";
+    RdbStoreConfig config(dbPath);
+
+    EXPECT_FALSE(config.IsLocalOnly());
+
+    config.SetLocalOnly(true);
+    EXPECT_TRUE(config.IsLocalOnly());
+
+    config.SetLocalOnly(false);
+    EXPECT_FALSE(config.IsLocalOnly());
+}
+
+/**
+ * @tc.name: RdbStoreConfig_043
+ * @tc.desc: test RdbStoreConfig open database with isLocalOnly set to true
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_043, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "config_test_local_only.db";
+    RdbStoreConfig config(dbPath);
+    config.SetLocalOnly(true);
+    EXPECT_TRUE(config.IsLocalOnly());
+
+    ConfigTestOpenCallback helper;
+    int errCode = E_ERROR;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_NE(store, nullptr);
+    EXPECT_EQ(errCode, E_OK);
+
+    int64_t id;
+    ValuesBucket values;
+    values.PutInt("id", 1);
+    values.PutString("name", std::string("zhangsan"));
+    int ret = store->Insert(id, "test", values);
+    EXPECT_EQ(ret, E_OK);
+
+    store = nullptr;
+    RdbHelper::ClearCache();
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: RdbStoreConfig_044
+ * @tc.desc: test RdbStoreConfig isLocalOnly does not affect normal open when false
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_044, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "config_test.db";
+    RdbStoreConfig config(dbPath);
+    config.SetLocalOnly(false);
+    EXPECT_FALSE(config.IsLocalOnly());
+
+    ConfigTestOpenCallback helper;
+    int errCode = E_ERROR;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_NE(store, nullptr);
+    EXPECT_EQ(errCode, E_OK);
+    store = nullptr;
+    RdbHelper::DeleteRdbStore(dbPath);
+}

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2023-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -21,12 +21,21 @@
 #include "itypes_util.h"
 #include "logger.h"
 #include "system_ability_definition.h"
+#include "system_ability_load_callback_stub.h"
 
 namespace OHOS::CloudData {
 using namespace OHOS::Rdb;
 using namespace OHOS::DistributedRdb::RelationalStore;
 
-static constexpr int LOAD_SA_TIMEOUT_SECONDS = 1;
+class ServiceProxyLoadCallback : public SystemAbilityLoadCallbackStub {
+public:
+    ServiceProxyLoadCallback() = default;
+    virtual ~ServiceProxyLoadCallback() = default;
+
+    void OnLoadSystemAbilitySuccess(int32_t systemAbilityId, const sptr<IRemoteObject> &remoteObject) override;
+    void OnLoadSystemAbilityFail(int32_t systemAbilityId) override;
+};
+
 class DataMgrService : public IRemoteProxy<CloudData::IKvStoreDataService> {
 public:
     explicit DataMgrService(const sptr<IRemoteObject> &impl);
@@ -67,14 +76,30 @@ std::pair<int32_t, std::shared_ptr<CloudService>> CloudManager::GetCloudService(
     }
     auto dataMgrObject = saMgr->CheckSystemAbility(DISTRIBUTED_KV_DATA_SERVICE_ABILITY_ID);
     if (dataMgrObject == nullptr) {
-        LOG_WARN("Check distributed data manager failed");
-        dataMgrObject = saMgr->LoadSystemAbility(DISTRIBUTED_KV_DATA_SERVICE_ABILITY_ID, LOAD_SA_TIMEOUT_SECONDS);
-    }
-    if (dataMgrObject == nullptr) {
-        LOG_ERROR("Get distributed data manager failed.");
+        // check SA failed, try load SA
+        LOG_ERROR("Get distributed data manager CheckSystemAbility failed.");
+        // callback of load
+        sptr<ServiceProxyLoadCallback> loadCallback = new (std::nothrow) ServiceProxyLoadCallback();
+        if (loadCallback == nullptr) {
+            LOG_ERROR("Create load callback failed.");
+            return std::make_pair(CloudService::Status::SERVER_UNAVAILABLE, nullptr);
+        }
+        // The data management service process is asynchronously invoked, but the handle cannot be returned normally
+        // Therefore, the handle in the callback is not processed
+        int32_t errCode = saMgr->LoadSystemAbility(DISTRIBUTED_KV_DATA_SERVICE_ABILITY_ID, loadCallback);
+        // start load failed
+        if (errCode != ERR_OK) {
+            LOG_ERROR("Get distributed data manager LoadSystemAbility failed, err: %{public}d", errCode);
+        }
         return std::make_pair(CloudService::Status::SERVER_UNAVAILABLE, nullptr);
     }
 
+    return CreateCloudService(dataMgrObject);
+}
+
+std::pair<int32_t, std::shared_ptr<CloudService>> CloudManager::CreateCloudService(
+    const sptr<IRemoteObject> &dataMgrObject)
+{
     sptr<DataMgrService> dataMgr = new (std::nothrow) DataMgrService(dataMgrObject);
     if (dataMgr == nullptr) {
         LOG_ERROR("New CloudDataServiceProxy failed.");
@@ -88,8 +113,7 @@ std::pair<int32_t, std::shared_ptr<CloudService>> CloudManager::GetCloudService(
     }
 
     cloudObject->AddDeathRecipient(new CloudDeath([this]() {
-        std::lock_guard<decltype(mutex_)> lg(mutex_);
-        cloudService_ = nullptr;
+        OnRemoteDied();
     }));
 
     sptr<CloudServiceProxy> proxy = new (std::nothrow) CloudServiceProxy(cloudObject);
@@ -106,6 +130,47 @@ std::pair<int32_t, std::shared_ptr<CloudService>> CloudManager::GetCloudService(
         return std::make_pair(CloudService::Status::FEATURE_UNAVAILABLE, nullptr);
     }
     return std::make_pair(CloudService::Status::SUCCESS, cloudService_);
+}
+
+void CloudManager::OnRemoteDied()
+{
+    LOG_INFO("Cloud service has dead!");
+    std::shared_ptr<CloudService> serviceHandle;
+    {
+        std::lock_guard<decltype(mutex_)> lg(mutex_);
+        serviceHandle = cloudService_;
+    }
+    
+    if (serviceHandle == nullptr) {
+        return;
+    }
+
+    auto proxy = std::static_pointer_cast<CloudServiceProxy>(serviceHandle);
+    if (proxy == nullptr) {
+        ResetServiceHandle();
+        return;
+    }
+
+    auto observers = proxy->ExportSubObservers();
+    ResetServiceHandle();
+
+    auto [errCode, service] = GetCloudService();
+    if (errCode != CloudService::Status::SUCCESS || service == nullptr) {
+        LOG_ERROR("Reconnect service failed");
+        return;
+    }
+
+    proxy = std::static_pointer_cast<CloudServiceProxy>(service);
+    if (proxy != nullptr) {
+        proxy->ImportSubObservers(observers);
+        LOG_INFO("Subscriptions restored successfully");
+    }
+}
+
+void CloudManager::ResetServiceHandle()
+{
+    std::lock_guard<decltype(mutex_)> lg(mutex_);
+    cloudService_ = nullptr;
 }
 
 DataMgrService::DataMgrService(const sptr<IRemoteObject> &impl) : IRemoteProxy<CloudData::IKvStoreDataService>(impl)
@@ -141,5 +206,23 @@ sptr<IRemoteObject> DataMgrService::GetFeatureInterface(const std::string &name)
         return nullptr;
     }
     return remoteObject;
+}
+
+void ServiceProxyLoadCallback::OnLoadSystemAbilitySuccess(
+    int32_t systemAbilityId, const sptr<IRemoteObject> &remoteObject)
+{
+    if (systemAbilityId != DISTRIBUTED_KV_DATA_SERVICE_ABILITY_ID) {
+        LOG_ERROR("Incorrect SA Id: %{public}d", systemAbilityId);
+        return;
+    }
+    if (remoteObject == nullptr) {
+        LOG_ERROR("remote object is nullptr");
+        return;
+    }
+}
+
+void ServiceProxyLoadCallback::OnLoadSystemAbilityFail(int32_t systemAbilityId)
+{
+    LOG_ERROR("Load SA: %{public}d failed", systemAbilityId);
 }
 } // namespace OHOS::CloudData

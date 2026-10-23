@@ -274,6 +274,19 @@ std::pair<int32_t, QueryLastResults> CloudServiceProxy::QueryLastSyncInfo(
     return { status, results };
 }
 
+std::pair<int32_t, BatchQueryLastResults> CloudServiceProxy::QueryLastSyncInfoBatch(
+    const std::string &id, const std::vector<BundleInfo> &bundleInfos)
+{
+    MessageParcel reply;
+    int32_t status = IPC_SEND(TRANS_QUERY_LAST_SYNC_INFO_BATCH, reply, id, bundleInfos);
+    if (status != SUCCESS) {
+        LOG_ERROR("Status:0x%{public}x id:%{public}.6s size:%{public}zu", status, id.c_str(), bundleInfos.size());
+    }
+    BatchQueryLastResults results;
+    ITypesUtil::Unmarshal(reply, results);
+    return { status, results };
+}
+
 int32_t CloudServiceProxy::DoAsync(const std::string &bundleName, const std::string &storeId, Option option)
 {
     MessageParcel reply;
@@ -300,7 +313,13 @@ int32_t CloudServiceProxy::InitNotifier()
 {
     notifier_ = new (std::nothrow) CloudNotifierStub([this](uint32_t seqNum, Details &&result) {
         OnSyncComplete(seqNum, std::move(result));
-    });
+    },
+    [this](const BatchQueryLastResults &data) {
+        OnSyncInfoNotify(data);
+    },
+    [this](int32_t triggerMode) {
+            OnCloudSyncTrigger(triggerMode);
+        });
     if (notifier_ == nullptr) {
         LOG_ERROR("create notifier failed");
         return ERROR;
@@ -325,6 +344,127 @@ void CloudServiceProxy::OnSyncComplete(uint32_t seqNum, Details &&result)
     });
 }
 
+void CloudServiceProxy::OnCloudSyncTrigger(int32_t triggerMode)
+{
+    if (triggerMode > TriggerScene::TRIGGER_USER_CHANGE) {
+        LOG_ERROR("No need to notify, triggerMode:%{public}d", triggerMode);
+    }
+    CloudSyncScene scene = static_cast<CloudSyncScene>(triggerMode);
+    
+    std::vector<std::shared_ptr<ISyncInfoObserver>> notifyObservers;
+    for (const auto &obs : cloudSyncTriggerObservers_) {
+        if (obs != nullptr) {
+            notifyObservers.push_back(obs);
+        }
+    }
+    for (const auto &obs : notifyObservers) {
+        obs->OnSyncInfoChanged(scene);
+    }
+}
+
+int32_t CloudServiceProxy::DoSubscribeCloudSyncTrigger()
+{
+    MessageParcel reply;
+    int32_t status = IPC_SEND(TRANS_SUBSCRIBE_CLOUD_SYNC_TRIGGER, reply);
+    if (status != SUCCESS) {
+        LOG_ERROR("SubscribeCloudSyncTrigger failed, status:0x%{public}x", status);
+    }
+    return status;
+}
+
+int32_t CloudServiceProxy::DoUnSubscribeCloudSyncTrigger()
+{
+    MessageParcel reply;
+    int32_t status = IPC_SEND(TRANS_UNSUBSCRIBE_CLOUD_SYNC_TRIGGER, reply);
+    if (status != SUCCESS) {
+        LOG_ERROR("UnSubscribeCloudSyncTrigger failed, status:0x%{public}x", status);
+    }
+    return status;
+}
+
+int32_t CloudServiceProxy::SubscribeCloudSyncTrigger(std::shared_ptr<ISyncInfoObserver> observer)
+{
+    if (observer == nullptr) {
+        LOG_ERROR("invalid args, observer is null");
+        return ERROR;
+    }
+
+    if (DoSubscribeCloudSyncTrigger() != SUCCESS) {
+        return ERROR;
+    }
+    cloudSyncTriggerObservers_.push_back(observer);
+    return SUCCESS;
+}
+
+int32_t CloudServiceProxy::UnSubscribeCloudSyncTrigger(std::shared_ptr<ISyncInfoObserver> observer)
+{
+    if (observer == nullptr) {
+        LOG_ERROR("invalid args, observer is null");
+        return ERROR;
+    }
+    if (DoUnSubscribeCloudSyncTrigger() != SUCCESS) {
+        return ERROR;
+    }
+
+    for (auto obs = cloudSyncTriggerObservers_.begin(); obs != cloudSyncTriggerObservers_.end();) {
+        if (obs->get() == observer.get()) {
+            obs = cloudSyncTriggerObservers_.erase(obs);
+        } else {
+            ++obs;
+        }
+    }
+    return SUCCESS;
+}
+
+void CloudServiceProxy::OnSyncInfoNotify(const BatchQueryLastResults &data)
+{
+    LOG_INFO("OnSyncInfoNotify start size:%{public}zu", data.size());
+    std::map<std::shared_ptr<ISyncInfoObserver>, BatchQueryLastResults> observerData;
+    for (const auto &bundleItem : data) {
+        subObservers_.ComputeIfPresent(
+            bundleItem.first, [&observerData, &bundleItem, this](const auto &, auto &storeMap) {
+                CollectObserverData(bundleItem.first, bundleItem.second, storeMap, observerData);
+                return true;
+            });
+    }
+    for (auto &obsItem : observerData) {
+        if (obsItem.first != nullptr && !obsItem.second.empty()) {
+            obsItem.first->OnSyncInfoChanged(obsItem.second);
+        }
+    }
+}
+
+void CloudServiceProxy::CollectObserverData(const std::string &bundleName,
+    const std::map<std::string, CloudSyncInfo> &storeResults,
+    const std::map<std::string, std::list<SubObserverParam>> &storeMap,
+    std::map<std::shared_ptr<ISyncInfoObserver>, BatchQueryLastResults> &observerData)
+{
+    LOG_INFO("CollectObserverData: bundleName:%{public}s", bundleName.c_str());
+    for (const auto &storeItem : storeResults) {
+        auto subStoreInfo = storeMap.find(storeItem.first);
+        if (subStoreInfo == storeMap.end()) {
+            continue;
+        }
+        for (const auto &param : subStoreInfo->second) {
+            if (param.observer != nullptr) {
+                observerData[param.observer][bundleName][storeItem.first] = storeItem.second;
+                LOG_INFO("CollectObserverData: bundleName:%{public}s storeId:%{public}.3s", bundleName.c_str(),
+                    storeItem.first.c_str());
+            }
+        }
+    }
+    auto subStoreInfo = storeMap.find("");
+    if (subStoreInfo == storeMap.end()) {
+        return;
+    }
+    for (const auto &param : subStoreInfo->second) {
+        if (param.observer != nullptr) {
+            observerData[param.observer][bundleName] = storeResults;
+            LOG_INFO("CollectObserverData: bundleName:%{public}s", bundleName.c_str());
+        }
+    }
+}
+
 int32_t CloudServiceProxy::CloudSync(const std::string &bundleName, const std::string &storeId,
     const Option &option, const AsyncDetail &async)
 {
@@ -343,5 +483,128 @@ int32_t CloudServiceProxy::CloudSync(const std::string &bundleName, const std::s
         syncCallbacks_.Erase(option.seqNum);
     }
     return status;
+}
+
+int32_t CloudServiceProxy::CloudSync(const BundleInfo &bundleInfo, const Option &option, const AsyncDetail &async)
+{
+    LOG_INFO("cloud sync start, bundleName = %{public}s, seqNum = %{public}u",
+        bundleInfo.bundleName.c_str(), option.seqNum);
+    if (bundleInfo.bundleName.empty() || option.syncMode < DistributedRdb::TIME_FIRST ||
+        option.syncMode > DistributedRdb::CLOUD_FIRST || async == nullptr) {
+        LOG_ERROR("invalid args, bundleName = %{public}s", bundleInfo.bundleName.c_str());
+        return INVALID_ARGUMENT_V20;
+    }
+    if (!syncCallbacks_.Insert(option.seqNum, async)) {
+        LOG_ERROR("register progress failed, bundleName = %{public}s", bundleInfo.bundleName.c_str());
+        return ERROR;
+    }
+    auto status = DoAsync(bundleInfo.bundleName, bundleInfo.storeId, option);
+    if (status != SUCCESS) {
+        syncCallbacks_.Erase(option.seqNum);
+    }
+    return status;
+}
+
+int32_t CloudServiceProxy::StopCloudSyncTask(const std::vector<BundleInfo> &bundleInfos)
+{
+    MessageParcel reply;
+    int32_t status = IPC_SEND(TRANS_STOP_CLOUD_SYNC, reply, bundleInfos);
+    if (status != SUCCESS) {
+        LOG_ERROR("Status:0x%{public}x size:%{public}zu", status, bundleInfos.size());
+    }
+    return status;
+}
+
+int32_t CloudServiceProxy::Subscribe(CloudSubscribeType type, const std::vector<BundleInfo> &bundleInfos,
+    std::shared_ptr<ISyncInfoObserver> observer)
+{
+    if (bundleInfos.empty() || observer == nullptr || type >= CloudSubscribeType::SUBSCRIBE_TYPE_MAX) {
+        return INVALID_ARGUMENT_V20;
+    }
+
+    int32_t status = DoSubscribe(type, bundleInfos);
+    if (status != SUCCESS) {
+        return status;
+    }
+
+    for (const auto &info : bundleInfos) {
+        subObservers_.Compute(info.bundleName,
+            [&info, observer](const auto &key, auto &storeMap) {
+                storeMap[info.storeId].push_back({ observer });
+                return true;
+            });
+    }
+    return SUCCESS;
+}
+
+int32_t CloudServiceProxy::Unsubscribe(CloudSubscribeType type, const std::vector<BundleInfo> &bundleInfos,
+    std::shared_ptr<ISyncInfoObserver> observer)
+{
+    if (type >= CloudSubscribeType::SUBSCRIBE_TYPE_MAX) {
+        return INVALID_ARGUMENT_V20;
+    }
+    std::vector<BundleInfo> unsubInfos;
+    if (observer != nullptr) {
+        auto processStore = [&observer, &unsubInfos](auto &storeMap, const auto &info) {
+            auto listIter = storeMap.find(info.storeId);
+            if (listIter == storeMap.end()) {
+                return;
+            }
+            auto &observerList = listIter->second;
+            observerList.remove_if([&observer](const auto &param) {
+                return param.observer.get() == observer.get();
+            });
+            if (observerList.empty()) {
+                storeMap.erase(listIter);
+            }
+            if (storeMap.empty()) {
+                unsubInfos.push_back(info);
+            }
+        };
+        for (const auto &info : bundleInfos) {
+            subObservers_.ComputeIfPresent(info.bundleName,
+                [&info, &processStore](const auto &key, auto &storeMap) {
+                    processStore(storeMap, info);
+                    return !storeMap.empty();
+                });
+        }
+    }
+    if (unsubInfos.empty()) {
+        return SUCCESS;
+    }
+    MessageParcel reply;
+    int32_t status = IPC_SEND(TRANS_UNSUBSCRIBE, reply, type, unsubInfos);
+    if (status != SUCCESS) {
+        LOG_ERROR("Unsubscribe failed: status=0x%{public}x", status);
+    }
+    return status;
+}
+
+int32_t CloudServiceProxy::DoSubscribe(CloudSubscribeType type, const std::vector<BundleInfo> &bundleInfos)
+{
+    MessageParcel reply;
+    int32_t status = IPC_SEND(TRANS_SUBSCRIBE, reply, type, bundleInfos);
+    if (status != SUCCESS) {
+        LOG_ERROR("Subscribe failed: status=0x%{public}x", status);
+    }
+    return status;
+}
+
+CloudServiceProxy::SubObservers CloudServiceProxy::ExportSubObservers()
+{
+    return subObservers_;
+}
+
+void CloudServiceProxy::ImportSubObservers(SubObservers &observers)
+{
+    observers.ForEach([this](const std::string &bundleName,
+                             const std::map<std::string, std::list<SubObserverParam>> &storeMap) {
+        for (const auto &[storeId, observerList] : storeMap) {
+            std::vector<BundleInfo> bundleInfos = { BundleInfo{bundleName, storeId} };
+            DoSubscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos);
+        }
+        return false;
+    });
+    subObservers_ = observers;
 }
 } // namespace OHOS::CloudData

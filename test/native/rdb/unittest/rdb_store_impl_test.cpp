@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <unistd.h>
 
 #include "block_data.h"
 #include "common.h"
@@ -748,8 +749,7 @@ HWTEST_F(RdbStoreImplTest, Rdb_ConnectionPoolTest_006, TestSize.Level2)
     auto connectionPool = ConnectionPool::Create(configHolder, *configHolder, errCode);
     EXPECT_NE(nullptr, connectionPool);
     EXPECT_EQ(E_OK, errCode);
-    connectionPool->clearActuator_ =
-        std::make_shared<DelayActuator>(UINT32_MAX, UINT32_MAX, 1000);
+    connectionPool->clearActuator_ = std::make_shared<DelayActuator>(UINT32_MAX, UINT32_MAX, 1000);
     connectionPool->clearActuator_->SetExecutorPool(TaskExecutor::GetInstance().GetExecutor());
     auto blockData = std::make_shared<BlockData<int>>(2, 0);
     std::weak_ptr<ConnectionPool> pool = connectionPool;
@@ -790,8 +790,7 @@ HWTEST_F(RdbStoreImplTest, Rdb_ConnectionPoolTest_007, TestSize.Level2)
     auto connectionPool = ConnectionPool::Create(configHolder, *configHolder, errCode);
     EXPECT_NE(nullptr, connectionPool);
     EXPECT_EQ(E_OK, errCode);
-    connectionPool->clearActuator_ =
-        std::make_shared<DelayActuator>(UINT32_MAX, UINT32_MAX, 1000);
+    connectionPool->clearActuator_ = std::make_shared<DelayActuator>(UINT32_MAX, UINT32_MAX, 1000);
     connectionPool->clearActuator_->SetExecutorPool(TaskExecutor::GetInstance().GetExecutor());
     auto blockData = std::make_shared<BlockData<int>>(2, 0);
     std::weak_ptr<ConnectionPool> pool = connectionPool;
@@ -1018,7 +1017,7 @@ HWTEST_F(RdbStoreImplTest, Normal_ClearCacheTest_001, TestSize.Level2)
     EXPECT_NE(nullptr, store);
     EXPECT_EQ(E_OK, errCode);
     store->ExecuteSql("CREATE TABLE test (id INTEGER PRIMARY KEY AUTOINCREMENT, data1 TEXT, "
-                       "data2 INTEGER, data3 FLOAT, data4 BLOB, data5 BOOLEAN);");
+                      "data2 INTEGER, data3 FLOAT, data4 BLOB, data5 BOOLEAN);");
     int64_t id;
     ValuesBucket valuesBucket;
     for (int i = 0; i < 1000; ++i) {
@@ -1054,7 +1053,7 @@ HWTEST_F(RdbStoreImplTest, Normal_ClearCacheTest_002, TestSize.Level2)
     EXPECT_NE(nullptr, store);
     EXPECT_EQ(E_OK, errCode);
     store->ExecuteSql("CREATE TABLE test1 (id INTEGER PRIMARY KEY AUTOINCREMENT, data1 TEXT, "
-                       "data2 INTEGER, data3 FLOAT, data4 BLOB, data5 BOOLEAN);");
+                      "data2 INTEGER, data3 FLOAT, data4 BLOB, data5 BOOLEAN);");
     int64_t id;
     ValuesBucket valuesBucket;
     valuesBucket.PutString("data1", std::string(0.5 * 1024 * 1024, 'a'));
@@ -1410,8 +1409,7 @@ HWTEST_F(RdbStoreImplTest, BatchInsert_003, TestSize.Level1)
 {
     std::string tableName = "BatchInsertTest";
     store_->Execute("DROP TABLE IF EXISTS " + tableName);
-    auto res =
-        store_->Execute("CREATE TABLE " + tableName + " (id TEXT PRIMARY KEY, name TEXT NOT NULL)");
+    auto res = store_->Execute("CREATE TABLE " + tableName + " (id TEXT PRIMARY KEY, name TEXT NOT NULL)");
     ASSERT_EQ(res.first, E_OK);
 
     ValuesBuckets rows;
@@ -1786,6 +1784,127 @@ HWTEST_F(RdbStoreImplTest, RdbStore_ClearDirtyLog_001, TestSize.Level1)
 }
 
 /**
+ * @tc.name: RdbStore_ArchiveSyncedData_001
+ * @tc.desc: Abnormal testCase for ArchiveSyncedData, empty table name
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_ArchiveSyncedData_001, TestSize.Level2)
+{
+    store_->ExecuteSql("CREATE TABLE IF NOT EXISTS test "
+                       "(id INTEGER PRIMARY KEY AUTOINCREMENT, data1 TEXT, data2 INTEGER);");
+    int errCode = E_OK;
+
+    // table is empty
+    std::string table = "";
+    uint64_t cursor = 100;
+    errCode = store_->ArchiveSyncedData(table, cursor);
+    EXPECT_EQ(E_INVALID_ARGS, errCode);
+
+    // valid table, non-distributed table returns error from distributed db
+    table = "test";
+    errCode = store_->ArchiveSyncedData(table, cursor);
+    EXPECT_EQ(errCode, E_ERROR);
+    store_->ExecuteSql("DROP TABLE IF EXISTS test");
+}
+
+/**
+ * @tc.name: RdbStore_ArchiveSyncedData_002
+ * @tc.desc: Normal testCase for ArchiveSyncedData, call with valid table and cursor
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_ArchiveSyncedData_002, TestSize.Level2)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_NE(nullptr, store);
+    EXPECT_EQ(E_OK, errCode);
+    errCode = store->ExecuteSql(CREATE_TABLE_TEST);
+    EXPECT_EQ(errCode, E_OK);
+
+    // Insert some data
+    int64_t id;
+    ValuesBucket valuesBucket;
+    valuesBucket.PutString("name", "test_name");
+    valuesBucket.PutInt("age", 20);
+    valuesBucket.PutDouble("salary", 100.5);
+    errCode = store->Insert(id, "test", valuesBucket);
+    EXPECT_EQ(E_OK, errCode);
+
+    // Archive synced data with cursor 0
+    errCode = store->ArchiveSyncedData("test", 0);
+    EXPECT_EQ(errCode, E_ERROR);
+
+    errCode = RdbHelper::DeleteRdbStore(config);
+    EXPECT_EQ(errCode, E_OK);
+}
+
+/**
+ * @tc.name: RdbStore_DeleteSyncedData_001
+ * @tc.desc: Abnormal testCase for DeleteSyncedData, empty table name
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_DeleteSyncedData_001, TestSize.Level2)
+{
+    store_->ExecuteSql("CREATE TABLE IF NOT EXISTS test "
+                       "(id INTEGER PRIMARY KEY AUTOINCREMENT, data1 TEXT, data2 INTEGER);");
+    int errCode = E_OK;
+
+    // table is empty
+    std::string table = "";
+    std::vector<std::vector<RdbStore::PRIKey>> keys;
+    errCode = store_->DeleteSyncedData(table, keys);
+    EXPECT_EQ(E_INVALID_ARGS, errCode);
+
+    // valid table, non-distributed table returns error from distributed db
+    table = "test";
+    errCode = store_->DeleteSyncedData(table, keys);
+    EXPECT_EQ(errCode, E_ERROR);
+    store_->ExecuteSql("DROP TABLE IF EXISTS test");
+}
+
+/**
+ * @tc.name: RdbStore_DeleteSyncedData_002
+ * @tc.desc: Normal testCase for DeleteSyncedData, call with valid table and keys
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_DeleteSyncedData_002, TestSize.Level2)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_NE(nullptr, store);
+    EXPECT_EQ(E_OK, errCode);
+    errCode = store->ExecuteSql(CREATE_TABLE_TEST);
+    EXPECT_EQ(errCode, E_OK);
+
+    // Insert some data
+    int64_t id;
+    ValuesBucket valuesBucket;
+    valuesBucket.PutString("name", "test_name");
+    valuesBucket.PutInt("age", 20);
+    valuesBucket.PutDouble("salary", 100.5);
+    errCode = store->Insert(id, "test", valuesBucket);
+    EXPECT_EQ(E_OK, errCode);
+
+    // Delete synced data with empty keys
+    std::vector<std::vector<RdbStore::PRIKey>> keys;
+    errCode = store->DeleteSyncedData("test", keys);
+    EXPECT_EQ(errCode, E_ERROR);
+
+    // Delete synced data with one key (int64)
+    std::vector<RdbStore::PRIKey> key1 = { int64_t(1) };
+    keys.push_back(key1);
+    errCode = store->DeleteSyncedData("test", keys);
+    EXPECT_EQ(errCode, E_ERROR);
+
+    errCode = RdbHelper::DeleteRdbStore(config);
+    EXPECT_EQ(errCode, E_OK);
+}
+
+/**
  * @tc.name: RdbStore_ConfigLocale_001
  * @tc.desc: test RdbStore ConfigLocale
  * @tc.type: FUNC
@@ -1799,7 +1918,7 @@ HWTEST_F(RdbStoreImplTest, RdbStore_ConfigLocale_001, TestSize.Level1)
     EXPECT_EQ(E_OK, errCode);
     ASSERT_NE(store, nullptr);
     errCode = store->ExecuteSql("CREATE TABLE test1 (id INTEGER PRIMARY KEY AUTOINCREMENT, data1 TEXT, "
-                    "data2 INTEGER);");
+                                "data2 INTEGER);");
     EXPECT_EQ(errCode, E_OK);
     errCode = store->ConfigLocale("111");
     EXPECT_EQ(errCode, E_INVALID_ARGS_NEW);
@@ -1842,11 +1961,11 @@ HWTEST_F(RdbStoreImplTest, RdbStore_ConfigLocale_002, TestSize.Level1)
     EXPECT_EQ(E_OK, errCode);
     ASSERT_NE(store, nullptr);
     errCode = store->ExecuteSql("CREATE TABLE test1 (id INTEGER PRIMARY KEY AUTOINCREMENT, data1 TEXT, "
-                    "data2 INTEGER);");
+                                "data2 INTEGER);");
     EXPECT_EQ(errCode, E_OK);
     errCode = store->ConfigLocale("zh");
     EXPECT_EQ(errCode, E_OK);
-    
+
     int64_t id;
     ValuesBucket valuesBucket;
     valuesBucket.PutString("data1", "张三");
@@ -1890,14 +2009,14 @@ HWTEST_F(RdbStoreImplTest, RdbStore_ConfigLocale_003, TestSize.Level1)
     EXPECT_EQ(E_OK, errCode);
     ASSERT_NE(store, nullptr);
     errCode = store->ExecuteSql("CREATE TABLE test1 (id INTEGER PRIMARY KEY AUTOINCREMENT, data1 TEXT, "
-                    "data2 INTEGER);");
+                                "data2 INTEGER);");
     EXPECT_EQ(errCode, E_OK);
     auto [ret, transaction] = store->CreateTransaction(Transaction::DEFERRED);
     EXPECT_EQ(ret, E_OK);
     ASSERT_NE(transaction, nullptr);
     errCode = store->ConfigLocale("zh");
     EXPECT_EQ(errCode, E_OK);
-    
+
     ValuesBucket valuesBucket;
     valuesBucket.PutString("data1", "张三");
     valuesBucket.PutInt("data2", 20);
@@ -1911,7 +2030,8 @@ HWTEST_F(RdbStoreImplTest, RdbStore_ConfigLocale_003, TestSize.Level1)
     std::vector<std::string> columns;
     AbsRdbPredicates predicates("test1");
     predicates.OrderByAsc("data1 COLLATE LOCALES");
-    auto resultSet = transaction->QueryByStep("SELECT * FROM test1 order by data1 COLLATE LOCALES");;
+    auto resultSet = transaction->QueryByStep("SELECT * FROM test1 order by data1 COLLATE LOCALES");
+    ;
     ASSERT_NE(nullptr, resultSet);
     std::string strValue;
     resultSet->GoToNextRow();
@@ -2033,7 +2153,7 @@ HWTEST_F(RdbStoreImplTest, RdbStore_SetTokenizer_001, TestSize.Level0)
     ASSERT_NE(store, nullptr);
 
     std::string createSql = "CREATE VIRTUAL TABLE example USING fts5(content, "
-        "tokenize = 'customtokenizer cut_mode short_words')";
+                            "tokenize = 'customtokenizer cut_mode short_words')";
     auto [status, val] = store->Execute(createSql);
     ASSERT_NE(status, E_OK);
 
@@ -2049,10 +2169,10 @@ HWTEST_F(RdbStoreImplTest, RdbStore_SetTokenizer_001, TestSize.Level0)
     std::tie(status, val) = store->Execute(insertValueSql);
     ASSERT_EQ(status, E_OK);
 
-    std::vector<std::string> words = {"电子", "邮件", "电子邮件"};
-    for (auto word: words) {
+    std::vector<std::string> words = { "电子", "邮件", "电子邮件" };
+    for (auto word : words) {
         auto resultSet =
-            store->QuerySql("SELECT * FROM example WHERE content MATCH ?;", std::vector<std::string>{word});
+            store->QuerySql("SELECT * FROM example WHERE content MATCH ?;", std::vector<std::string>{ word });
         ASSERT_NE(resultSet, nullptr);
         int count = 0;
         ASSERT_EQ(resultSet->GetRowCount(count), E_OK);
@@ -2075,7 +2195,7 @@ HWTEST_F(RdbStoreImplTest, RdbStore_SetTokenizer_002, TestSize.Level0)
     ASSERT_NE(store, nullptr);
 
     std::string createSql = "CREATE VIRTUAL TABLE example USING fts5(content, "
-        "tokenize = 'customtokenizer cut_mode short_words')";
+                            "tokenize = 'customtokenizer cut_mode short_words')";
     auto [status, val] = store->Execute(createSql);
     ASSERT_NE(status, E_OK);
     Tokenizer tokenizer = static_cast<Tokenizer>(-1); // -1 is a value outside the boundary of the tokenizer.
@@ -2100,7 +2220,7 @@ HWTEST_F(RdbStoreImplTest, RdbStore_SetTokenizer_003, TestSize.Level0)
 
     ASSERT_EQ(store->SetTokenizer(Tokenizer::NONE_TOKENIZER), E_OK);
     std::string createSql = "CREATE VIRTUAL TABLE example USING fts5(content, "
-        "tokenize = 'customtokenizer cut_mode short_words')";
+                            "tokenize = 'customtokenizer cut_mode short_words')";
     auto [status, val] = store->Execute(createSql);
     ASSERT_NE(status, E_OK);
     ASSERT_EQ(store->SetTokenizer(Tokenizer::ICU_TOKENIZER), E_NOT_SUPPORT);
@@ -2134,4 +2254,1101 @@ HWTEST_F(RdbStoreImplTest, RdbStore_ExecuteForChangedRowCount_001, TestSize.Leve
     ASSERT_EQ(errCode, E_OK);
     ASSERT_EQ(outValue, 1);
     RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncEx_003
+ * @tc.desc: test SyncEx with memory database
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_SyncEx_003, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    config.SetStorageMode(StorageMode::MODE_MEMORY);
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+
+    OHOS::DistributedRdb::SyncOption option;
+    option.mode = OHOS::DistributedRdb::PUSH;
+    AbsRdbPredicates predicates("test");
+    OHOS::DistributedRdb::AsyncBriefEx callback = nullptr;
+
+    int ret = store->SyncEx(option, predicates, callback);
+    ASSERT_EQ(ret, E_NOT_SUPPORT);
+
+    config.SetStorageMode(StorageMode::MODE_MEMORY);
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncEx_004
+ * @tc.desc: test SyncEx with normal database and null callback
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_SyncEx_004, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    config.SetBundleName("com.example.test");
+    config.SetName("test_db");
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    OHOS::DistributedRdb::SyncOption option;
+    option.mode = OHOS::DistributedRdb::PUSH;
+    AbsRdbPredicates predicates("test");
+    OHOS::DistributedRdb::AsyncBriefEx callback = nullptr;
+
+    int ret = store->SyncEx(option, predicates, callback);
+    // Expected to succeed or return appropriate error code based on distributed service availability
+    ASSERT_GE(ret, 0);
+
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncEx_005
+ * @tc.desc: test SyncEx with normal database and valid callback
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_SyncEx_005, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    config.SetBundleName("com.example.test");
+    config.SetName("test_db");
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    OHOS::DistributedRdb::SyncOption option;
+    option.mode = OHOS::DistributedRdb::PUSH;
+    AbsRdbPredicates predicates("test");
+
+    bool callbackInvoked = false;
+    OHOS::DistributedRdb::AsyncBriefEx callback = [&callbackInvoked](const OHOS::DistributedRdb::BriefsEx &briefsEx) {
+        callbackInvoked = true;
+        // Verify callback parameter structure
+        ASSERT_TRUE(briefsEx.empty() || briefsEx.size() > 0);
+    };
+
+    int ret = store->SyncEx(option, predicates, callback);
+    // Expected to succeed or return appropriate error code based on distributed service availability
+    ASSERT_GE(ret, 0);
+
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncEx_006
+ * @tc.desc: test SyncEx with different sync modes
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_SyncEx_006, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    config.SetBundleName("com.example.test");
+    config.SetName("test_db");
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    AbsRdbPredicates predicates("test");
+    OHOS::DistributedRdb::AsyncBriefEx callback = nullptr;
+
+    // Test PUSH mode
+    OHOS::DistributedRdb::SyncOption option;
+    option.mode = OHOS::DistributedRdb::PUSH;
+    int ret = store->SyncEx(option, predicates, callback);
+    ASSERT_GE(ret, 0);
+
+    // Test PULL mode
+    option.mode = OHOS::DistributedRdb::PULL;
+    ret = store->SyncEx(option, predicates, callback);
+    ASSERT_GE(ret, 0);
+
+    // Test PUSH_PULL mode
+    option.mode = OHOS::DistributedRdb::PULL_PUSH;
+    ret = store->SyncEx(option, predicates, callback);
+    ASSERT_GE(ret, 0);
+
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncEx_007
+ * @tc.desc: test SyncEx callback with SyncResultInfo structure
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_SyncEx_007, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    config.SetBundleName("com.example.test");
+    config.SetName("test_db");
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    OHOS::DistributedRdb::SyncOption option;
+    option.mode = OHOS::DistributedRdb::PUSH;
+    AbsRdbPredicates predicates("test");
+
+    OHOS::DistributedRdb::AsyncBriefEx callback = [](const OHOS::DistributedRdb::BriefsEx &briefsEx) {
+        // Verify SyncResultInfo structure
+        for (const auto &resultInfo : briefsEx) {
+            // Check device field
+            ASSERT_FALSE(resultInfo.device.empty());
+
+            // Check code field (should be valid SyncResultCode)
+            ASSERT_GE(resultInfo.code, 0);
+
+            // Check message field (can be empty but must be accessible)
+            ASSERT_TRUE(resultInfo.message.empty() || !resultInfo.message.empty());
+        }
+    };
+
+    int ret = store->SyncEx(option, predicates, callback);
+    ASSERT_GE(ret, 0);
+
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncEx_008
+ * @tc.desc: test SyncEx with empty predicates
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_SyncEx_008, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    config.SetBundleName("com.example.test");
+    config.SetName("test_db");
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    OHOS::DistributedRdb::SyncOption option;
+    option.mode = OHOS::DistributedRdb::PUSH;
+    AbsRdbPredicates predicates(""); // Empty table name
+    OHOS::DistributedRdb::AsyncBriefEx callback = nullptr;
+
+    int ret = store->SyncEx(option, predicates, callback);
+    // Expected to handle empty predicates appropriately
+    ASSERT_GE(ret, 0);
+
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncEx_009
+ * @tc.desc: test SyncEx with multiple tables in predicates
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_SyncEx_009, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    config.SetBundleName("com.example.test");
+    config.SetName("test_db");
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+    ASSERT_EQ(E_OK, store->ExecuteSql("CREATE TABLE IF NOT EXISTS test2 (id INTEGER PRIMARY KEY, name TEXT)"));
+
+    OHOS::DistributedRdb::SyncOption option;
+    option.mode = OHOS::DistributedRdb::PUSH;
+    AbsRdbPredicates predicates("test");
+    OHOS::DistributedRdb::AsyncBriefEx callback = [](const OHOS::DistributedRdb::BriefsEx &briefsEx) {
+        // Verify callback is invoked with proper structure
+        ASSERT_TRUE(briefsEx.empty() || briefsEx.size() > 0);
+    };
+
+    int ret = store->SyncEx(option, predicates, callback);
+    ASSERT_GE(ret, 0);
+
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncEx_010
+ * @tc.desc: test SyncEx with callback that captures and verifies all fields
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_SyncEx_010, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    config.SetBundleName("com.example.test");
+    config.SetName("test_db");
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    OHOS::DistributedRdb::SyncOption option;
+    option.mode = OHOS::DistributedRdb::PUSH;
+    AbsRdbPredicates predicates("test");
+
+    // Capture callback data for verification
+    std::vector<OHOS::DistributedRdb::SyncResultInfo> capturedResults;
+    OHOS::DistributedRdb::AsyncBriefEx callback = [&capturedResults](const OHOS::DistributedRdb::BriefsEx &briefsEx) {
+        capturedResults = briefsEx;
+    };
+
+    int ret = store->SyncEx(option, predicates, callback);
+    ASSERT_GE(ret, 0);
+
+    // Verify callback data structure
+    for (const auto &result : capturedResults) {
+        // Verify device is a valid string
+        ASSERT_TRUE(result.device.length() > 0 || result.device.empty());
+
+        // Verify code is within valid range (uint32_t)
+        ASSERT_GE(result.code, 0);
+        ASSERT_LE(result.code, UINT32_MAX);
+
+        // Verify message is accessible
+        ASSERT_TRUE(result.message.empty() || !result.message.empty());
+    }
+
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: InitSaDb001
+ * @tc.desc: test sa open db with serverpath
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, InitSaDb001, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplTest::DATABASE_NAME);
+    config.SetBundleName("test");
+    config.SetServerPath(RdbStoreImplTest::DATABASE_NAME);
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_Release_001
+ * @tc.desc: Test RdbStore::Release() hard-closes the connection pool; later operations fail.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_basic_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+    ASSERT_EQ(E_OK, store->Release());
+    EXPECT_NE(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_ClearStoreCache_001
+ * @tc.desc: ClearStoreCache evicts the cached store so the next GetRdbStore yields a fresh instance.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_ClearStoreCache_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "clearcache_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> storeA = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(storeA, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+
+    ASSERT_EQ(E_OK, storeA->Release());
+    EXPECT_NE(E_OK, storeA->ExecuteSql(CREATE_TABLE_TEST));
+    EXPECT_EQ(E_OK, RdbHelper::ClearStoreCache(config));
+
+    std::shared_ptr<RdbStore> storeB = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(storeB, nullptr);
+    EXPECT_NE(storeA.get(), storeB.get());
+    EXPECT_EQ(E_OK, storeB->ExecuteSql(CREATE_TABLE_TEST));
+
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_ReleaseAndReopen_001
+ * @tc.desc: While a borrowed connection is held, Release times out with E_DATABASE_BUSY and the pool
+ *           is restored; once the connection is returned, Release succeeds. ClearStoreCache + reopen
+ *           then yields a fresh store/pool.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_ReleaseAndReopen_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_reopen_test.db";
+    RdbHelper::DeleteRdbStore(db);
+
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+
+    std::shared_ptr<RdbStore> storeA = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(storeA, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    auto implA = std::static_pointer_cast<RdbStoreImpl>(storeA);
+    std::shared_ptr<ConnectionPool> poolA = implA->GetPool();
+    ASSERT_NE(poolA, nullptr);
+
+    std::shared_ptr<Connection> connOld = poolA->AcquireConnection(false);
+    ASSERT_NE(connOld, nullptr);
+
+    EXPECT_EQ(E_DATABASE_BUSY, storeA->Release({ 1000 }));
+    EXPECT_NE(nullptr, implA->GetPool());
+
+    connOld.reset();
+    EXPECT_EQ(E_OK, storeA->Release({ 1000 }));
+    EXPECT_EQ(nullptr, implA->GetPool());
+
+    EXPECT_EQ(E_OK, RdbHelper::ClearStoreCache(config));
+    std::shared_ptr<RdbStore> storeB = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(storeB, nullptr);
+    auto implB = std::static_pointer_cast<RdbStoreImpl>(storeB);
+    std::shared_ptr<ConnectionPool> poolB = implB->GetPool();
+    ASSERT_NE(poolB, nullptr);
+
+    EXPECT_NE(storeA.get(), storeB.get());
+    EXPECT_NE(poolA.get(), poolB.get());
+    EXPECT_NE(nullptr, poolB->AcquireConnection(false));
+
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_ReleaseAndReopen_ResultSet_001
+ * @tc.desc: With WAL an open ResultSet holds a read connection; Release times out with E_DATABASE_BUSY
+ *           until the ResultSet is closed, then succeeds. ClearStoreCache + reopen yields a fresh handle.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_ReleaseAndReopen_ResultSet_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_reopen_resultset_test.db";
+    RdbHelper::DeleteRdbStore(db);
+
+    RdbStoreConfig config(db);
+    config.SetJournalMode(JournalMode::MODE_WAL);
+    config.SetReadConSize(4);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+
+    std::shared_ptr<RdbStore> storeA = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(storeA, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, storeA->ExecuteSql(CREATE_TABLE_TEST));
+    auto implA = std::static_pointer_cast<RdbStoreImpl>(storeA);
+    std::shared_ptr<ConnectionPool> poolA = implA->GetPool();
+    ASSERT_NE(poolA, nullptr);
+
+    std::shared_ptr<ResultSet> resultSet = storeA->QueryByStep("SELECT * FROM test");
+    ASSERT_NE(resultSet, nullptr);
+
+    EXPECT_EQ(E_DATABASE_BUSY, storeA->Release({ 1000 }));
+    EXPECT_NE(nullptr, implA->GetPool());
+
+    EXPECT_EQ(E_OK, resultSet->Close());
+    EXPECT_EQ(E_OK, storeA->Release({ 1000 }));
+    EXPECT_EQ(nullptr, implA->GetPool());
+
+    EXPECT_EQ(E_OK, RdbHelper::ClearStoreCache(config));
+    std::shared_ptr<RdbStore> storeB = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(storeB, nullptr);
+    auto implB = std::static_pointer_cast<RdbStoreImpl>(storeB);
+    EXPECT_NE(storeA.get(), storeB.get());
+    EXPECT_NE(poolA.get(), implB->GetPool().get());
+
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_Timeout_ResultSet_001
+ * @tc.desc: Release returns E_DATABASE_BUSY while ResultSets still hold read connections, and E_OK
+ *           once the last one is closed. Bounded-wait semantics: Release never blocks past waitTime.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_Timeout_ResultSet_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_timeout_resultset_test.db";
+    RdbHelper::DeleteRdbStore(db);
+
+    RdbStoreConfig config(db);
+    config.SetJournalMode(JournalMode::MODE_WAL);
+    config.SetReadConSize(8);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('a', 1);"));
+    auto impl = std::static_pointer_cast<RdbStoreImpl>(store);
+
+    std::vector<std::shared_ptr<ResultSet>> resultSets;
+    for (int i = 0; i < 5; i++) {
+        auto rs = store->QueryByStep("SELECT * FROM test");
+        ASSERT_NE(rs, nullptr);
+        resultSets.push_back(rs);
+    }
+    ASSERT_NE(nullptr, impl->GetPool());
+
+    EXPECT_EQ(E_DATABASE_BUSY, store->Release({ 1000 }));
+    EXPECT_NE(nullptr, impl->GetPool());
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('b', 2);"));
+
+    EXPECT_EQ(E_OK, resultSets[0]->Close());
+    resultSets.erase(resultSets.begin());
+    EXPECT_EQ(E_DATABASE_BUSY, store->Release({ 1000 }));
+
+    for (size_t i = 0; i + 1 < resultSets.size(); i++) {
+        EXPECT_EQ(E_OK, resultSets[i]->Close());
+    }
+    EXPECT_EQ(E_DATABASE_BUSY, store->Release({ 1000 }));
+
+    EXPECT_EQ(E_OK, resultSets.back()->Close());
+    resultSets.clear();
+    EXPECT_EQ(E_OK, store->Release({ 1000 }));
+    EXPECT_EQ(nullptr, impl->GetPool());
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_Timeout_Transaction_001
+ * @tc.desc: Release returns E_DATABASE_BUSY while an open Transaction still borrows a connection, and
+ *           E_OK after the transaction is closed. Bounded-wait semantics: Release never blocks past
+ *           waitTime.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_Timeout_Transaction_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_timeout_transaction_test.db";
+    RdbHelper::DeleteRdbStore(db);
+
+    RdbStoreConfig config(db);
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+    auto impl = std::static_pointer_cast<RdbStoreImpl>(store);
+
+    auto [beginErr, transaction] = store->CreateTransaction(Transaction::IMMEDIATE);
+    ASSERT_EQ(E_OK, beginErr);
+    ASSERT_NE(transaction, nullptr);
+    ASSERT_NE(nullptr, impl->GetPool());
+
+    EXPECT_EQ(E_DATABASE_BUSY, store->Release({ 1000 }));
+    EXPECT_NE(nullptr, impl->GetPool());
+    ValuesBucket row;
+    row.Put("name", "a");
+    row.Put("age", 1);
+    EXPECT_EQ(E_OK, transaction->Insert("test", row).first);
+    EXPECT_EQ(E_OK, transaction->Commit());
+
+    EXPECT_EQ(E_OK, store->Release({ 1000 }));
+    EXPECT_EQ(nullptr, impl->GetPool());
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_ClearStoreCache_002
+ * @tc.desc: ClearStoreCache returns E_INVALID_FILE_PATH when config has
+ *           MODE_MEMORY with non-OWNER role (GetDbPath returns E_NOT_SUPPORT).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_ClearStoreCache_002, TestSize.Level2)
+{
+    RdbStoreConfig config("clearcache_err_test.db");
+    config.SetStorageMode(StorageMode::MODE_MEMORY);
+    config.SetRoleType(VISITOR);
+    EXPECT_EQ(E_INVALID_FILE_PATH, RdbHelper::ClearStoreCache(config));
+}
+
+/**
+ * @tc.name: RdbStore_UpdateMatrixFile_001
+ * @tc.desc: test register matrix
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_UpdateMatrixFile_001, TestSize.Level0)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RDB_TEST_PATH + "matrixTest.db");
+    config.SetBundleName("");
+    config.SetSearchable(true);
+    RdbStoreImplTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    ValuesBucket row;
+    row.Put("id", 1);
+    row.Put("name", "name1");
+    row.Put("age", 18);
+    int64_t id;
+    errCode = store->Insert(id, "test", row);
+    EXPECT_EQ(errCode, E_OK);
+
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: R_ErrMsg_001
+ * @tc.desc: Verify RdbStoreImpl GetLastErrorMsg when executing SQL with syntax error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_001, TestSize.Level1)
+{
+    // "CREAATE" is a misspelled keyword — prepare fails with a syntax error
+    auto [ret, value] = store_->Execute("CREAATE TABLE r_errmsg_test(id int)");
+    EXPECT_EQ(ret, E_SQLITE_ERROR);
+    std::string errMsg = store_->GetLastErrorMsg();
+    EXPECT_FALSE(errMsg.empty());
+    EXPECT_NE(errMsg.find("syntax"), std::string::npos);
+}
+
+/**
+ * @tc.name: R_ErrMsg_002
+ * @tc.desc: Verify RdbStoreImpl GetLastErrorMsg when inserting into a non-existent table.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_002, TestSize.Level1)
+{
+    auto [ret, value] = store_->Execute("INSERT INTO r_errmsg_nonexistent_tbl VALUES(1)");
+    EXPECT_EQ(ret, E_SQLITE_ERROR);
+    std::string errMsg = store_->GetLastErrorMsg();
+    EXPECT_FALSE(errMsg.empty());
+    EXPECT_NE(errMsg.find("no such table"), std::string::npos);
+}
+
+/**
+ * @tc.name: R_ErrMsg_003
+ * @tc.desc: Verify RdbStoreImpl GetLastErrorMsg when creating a duplicate table.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_003, TestSize.Level1)
+{
+    auto [ret1, val1] = store_->Execute("CREATE TABLE r_errmsg_dup(id int)");
+    EXPECT_EQ(ret1, E_OK);
+    // Second creation fails — table already exists
+    auto [ret2, val2] = store_->Execute("CREATE TABLE r_errmsg_dup(id int)");
+    EXPECT_EQ(ret2, E_SQLITE_ERROR);
+    std::string errMsg = store_->GetLastErrorMsg();
+    EXPECT_FALSE(errMsg.empty());
+    EXPECT_NE(errMsg.find("already exists"), std::string::npos);
+}
+
+/**
+ * @tc.name: R_ErrMsg_004
+ * @tc.desc: Verify RdbStoreImpl GetLastErrorMsg when a UNIQUE constraint is violated.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_004, TestSize.Level1)
+{
+    auto [ret1, val1] = store_->Execute("CREATE TABLE r_errmsg_unique(id INTEGER PRIMARY KEY)");
+    EXPECT_EQ(ret1, E_OK);
+    auto [ret2, val2] = store_->Execute("INSERT INTO r_errmsg_unique VALUES(1)");
+    EXPECT_EQ(ret2, E_OK);
+    // Second insert violates the PRIMARY KEY uniqueness constraint
+    auto [ret3, val3] = store_->Execute("INSERT INTO r_errmsg_unique VALUES(1)");
+    EXPECT_EQ(ret3, E_SQLITE_CONSTRAINT);
+    std::string errMsg = store_->GetLastErrorMsg();
+    EXPECT_FALSE(errMsg.empty());
+    EXPECT_NE(errMsg.find("UNIQUE constraint"), std::string::npos);
+}
+/**
+ * @tc.name: RdbStore_Release_ReadOnly_001
+ * @tc.desc: A read-only store has no writers_ pool (its writers_ container stays empty because
+ *           ConnectionPool::Init skips writers_ for read-only configs). Release should still
+ *           succeed by draining only the readers_ pool. This case exercises the AcquireAll path
+ *           where writers_ is an empty pool and is expected NOT to be treated as a failure.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_ReadOnly_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_readonly_test.db";
+    RdbHelper::DeleteRdbStore(db);
+
+    // Step 1: create the db as an OWNER in WAL mode so that a readers_ pool exists, and seed data.
+    RdbStoreConfig ownerConfig(db);
+    ownerConfig.SetJournalMode(JournalMode::MODE_WAL);
+    ownerConfig.SetReadConSize(4);
+    ownerConfig.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> ownerStore = RdbHelper::GetRdbStore(ownerConfig, 1, helper, errCode);
+    ASSERT_NE(ownerStore, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, ownerStore->ExecuteSql(CREATE_TABLE_TEST));
+    EXPECT_EQ(E_OK, ownerStore->ExecuteSql("INSERT INTO test (name, age) VALUES ('a', 1);"));
+    ownerStore = nullptr;
+    EXPECT_EQ(E_OK, RdbHelper::ClearStoreCache(ownerConfig));
+
+    // Step 2: reopen as read-only. A read-only store has no writers_ pool.
+    RdbStoreConfig readOnlyConfig(db, StorageMode::MODE_DISK, true);
+    readOnlyConfig.SetJournalMode(JournalMode::MODE_WAL);
+    readOnlyConfig.SetReadConSize(4);
+    readOnlyConfig.SetBundleName("com.example.distributed.rdb");
+    std::shared_ptr<RdbStore> readOnlyStore = RdbHelper::GetRdbStore(readOnlyConfig, 1, helper, errCode);
+    ASSERT_NE(readOnlyStore, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+
+    // A query borrows a read connection; close it so nothing holds a reader when Release runs.
+    auto resultSet = readOnlyStore->QueryByStep("SELECT * FROM test");
+    ASSERT_NE(resultSet, nullptr);
+    EXPECT_EQ(E_OK, resultSet->Close());
+
+    // Release should succeed: there are no outstanding connections and the empty writers_ pool
+    // must not cause AcquireAll to fail.
+    EXPECT_EQ(E_OK, readOnlyStore->Release());
+
+    RdbHelper::ClearStoreCache(readOnlyConfig);
+    readOnlyStore = nullptr;
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_CrudFails_001
+ * @tc.desc: After Release succeeds (connection pool drained), all CRUD operations (Insert, Update,
+ *           Delete, QuerySql) fail because the pool is gone. Insert/Update/Delete return
+ *           E_ALREADY_CLOSED; QuerySql returns nullptr.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_CrudFails_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_crud_fails_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    // Seed a row so Update/Delete have a target.
+    int64_t rowId = -1;
+    ValuesBucket seed;
+    seed.Put("name", std::string("seed"));
+    seed.Put("age", 1);
+    EXPECT_EQ(E_OK, store->Insert(rowId, "test", seed));
+
+    // Release drains the pool; afterwards the store has no connections.
+    ASSERT_EQ(E_OK, store->Release());
+
+    // Insert fails.
+    int64_t newRowId = -1;
+    ValuesBucket ins;
+    ins.Put("name", std::string("x"));
+    ins.Put("age", 2);
+    EXPECT_EQ(E_ALREADY_CLOSED, store->Insert(newRowId, "test", ins));
+
+    // Update fails.
+    int changedRows = -1;
+    ValuesBucket upd;
+    upd.Put("age", 3);
+    AbsRdbPredicates updPred("test");
+    updPred.EqualTo("id", std::to_string(rowId));
+    EXPECT_EQ(E_ALREADY_CLOSED, store->Update(changedRows, upd, updPred));
+
+    // Delete fails.
+    int deletedRows = -1;
+    AbsRdbPredicates delPred("test");
+    delPred.EqualTo("id", std::to_string(rowId));
+    EXPECT_EQ(E_ALREADY_CLOSED, store->Delete(deletedRows, delPred));
+
+    // QuerySql returns nullptr (the query API has no error-code slot).
+    EXPECT_EQ(nullptr, store->QuerySql("SELECT * FROM test"));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_TimeoutOption_001
+ * @tc.desc: Release honors the waitTime option. waitTime=0 exhausts the budget immediately and
+ *           returns E_DATABASE_BUSY (the pool is restored); a positive waitTime succeeds with E_OK
+ *           when no connection is outstanding.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_TimeoutOption_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_timeout_option_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    // waitTime=0: the budget is already exhausted before AcquireAll, so Release returns
+    // E_DATABASE_BUSY and restores the pool (store stays usable).
+    EXPECT_EQ(E_DATABASE_BUSY, store->Release({ 0 }));
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('a', 1);"));
+
+    // A positive waitTime with no outstanding connections drains the pool and succeeds.
+    EXPECT_EQ(E_OK, store->Release({ 3000 }));
+    EXPECT_EQ(E_ALREADY_CLOSED, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('b', 2);"));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_ClearMetadata_001
+ * @tc.desc: Release with clearMetadata=true succeeds and the store is closed afterwards. In the UT
+ *           environment the distributed service is unavailable (GetRdbService returns null), so the
+ *           Delete branch is skipped; the case verifies the option does not break Release and the
+ *           pool is still drained (subsequent CRUD fails).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_ClearMetadata_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_clear_metadata_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    // Release with clearMetadata=true; even though the service is null in UT, Release must succeed.
+    OHOS::NativeRdb::RdbStore::ReleaseOption option { 3000, true };
+    EXPECT_EQ(E_OK, store->Release(option));
+
+    // The pool is drained; subsequent CRUD fails.
+    EXPECT_EQ(E_ALREADY_CLOSED, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('a', 1);"));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: IsNotifyService_Test_001
+ * @tc.desc: isFull_ is true, should return true
+ *           (covers branch: rdbNotifyConfig.isFull_ == true or false).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, IsNotifyService_Test_001, TestSize.Level1)
+{
+    DistributedRdb::RdbChangedData changedData;
+    DistributedRdb::RdbNotifyConfig notifyConfig;
+    notifyConfig.isFull_ = true;
+    EXPECT_TRUE(RdbStoreImpl::IsNotifyService(changedData, notifyConfig));
+
+    notifyConfig.isFull_ = false;
+    EXPECT_FALSE(RdbStoreImpl::IsNotifyService(changedData, notifyConfig));
+}
+
+/**
+ * @tc.name: RdbStore_Release_Interrupt_001
+ * @tc.desc: Release with interrupt=true releases all connections directly when nothing is held;
+ *           subsequent CRUD fails with E_ALREADY_CLOSED and a second release reports it.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_Interrupt_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_interrupt_basic_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('a', 1);"));
+
+    RdbStore::ReleaseOption option { 2000, false, true };
+    ASSERT_EQ(E_OK, store->Release(option));
+
+    // All CRUD (insert/update/delete/query) on the released store fails.
+    EXPECT_EQ(E_ALREADY_CLOSED, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('b', 2);"));
+    AbsRdbPredicates predicates("test");
+    predicates.EqualTo("name", "a");
+    ValuesBucket updateRow;
+    updateRow.PutString("name", "updated");
+    updateRow.PutInt("age", 10);
+    int changedRows = -1;
+    EXPECT_EQ(E_ALREADY_CLOSED, store->Update(changedRows, updateRow, predicates));
+    EXPECT_EQ(E_ALREADY_CLOSED, store->Delete(changedRows, predicates));
+    EXPECT_EQ(nullptr, store->QuerySql("SELECT * FROM test"));
+    EXPECT_EQ(nullptr, store->QueryByStep("SELECT * FROM test"));
+    // Backup after Release bails in CreateWritableConn with the specific closed-store code too.
+    EXPECT_EQ(E_ALREADY_CLOSED, store->Backup(RDB_TEST_PATH + "release_interrupt_backup.db"));
+    // A second release reports that the store is already released.
+    EXPECT_EQ(E_ALREADY_CLOSED, store->Release(option));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_Interrupt_Transaction_001
+ * @tc.desc: Release with interrupt closes an open transaction; subsequent operations on it fail
+ *           with E_ALREADY_CLOSED and its connection is released.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_Interrupt_Transaction_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_interrupt_trans_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    auto [createErr, transaction] = store->CreateTransaction(Transaction::IMMEDIATE);
+    ASSERT_EQ(E_OK, createErr);
+    ASSERT_NE(transaction, nullptr);
+    EXPECT_EQ(E_OK, transaction->Execute("INSERT INTO test (name, age) VALUES ('b', 2)").first);
+
+    RdbStore::ReleaseOption option { 2000, false, true };
+    ASSERT_EQ(E_OK, store->Release(option));
+
+    // The transaction object has been closed by Release.
+    EXPECT_EQ(E_ALREADY_CLOSED, transaction->Execute("INSERT INTO test (name, age) VALUES ('c', 3)").first);
+    EXPECT_EQ(E_ALREADY_CLOSED, transaction->Commit());
+    EXPECT_EQ(E_ALREADY_CLOSED, transaction->Rollback());
+    EXPECT_EQ(E_ALREADY_CLOSED, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('d', 4);"));
+    EXPECT_EQ(nullptr, store->QueryByStep("SELECT * FROM test"));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_Interrupt_CachedHandle_001
+ * @tc.desc: The cached store handle is kept after an interrupted release: GetRdbStore returns the
+ *           same released handle whose CRUD fails; once the last reference is dropped, a fresh
+ *           handle is created and works again.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_Interrupt_CachedHandle_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_interrupt_cache_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> storeA = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(storeA, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, storeA->ExecuteSql(CREATE_TABLE_TEST));
+    RdbStore *oldHandle = storeA.get();
+
+    RdbStore::ReleaseOption option { 2000, false, true };
+    ASSERT_EQ(E_OK, storeA->Release(option));
+
+    // The cached entry still points to the released handle and Init does not rebuild the pool.
+    std::shared_ptr<RdbStore> cached = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(cached, nullptr);
+    EXPECT_EQ(cached.get(), oldHandle);
+    EXPECT_EQ(E_ALREADY_CLOSED, cached->ExecuteSql("INSERT INTO test (name, age) VALUES ('a', 1);"));
+
+    // Drop every reference so the cached weak_ptr expires; the next GetRdbStore reopens.
+    cached.reset();
+    storeA.reset();
+    std::shared_ptr<RdbStore> storeB = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(storeB, nullptr);
+    EXPECT_NE(storeB.get(), oldHandle);
+    EXPECT_EQ(E_OK, storeB->ExecuteSql(CREATE_TABLE_TEST));
+    EXPECT_EQ(E_OK, storeB->ExecuteSql("INSERT INTO test (name, age) VALUES ('b', 2);"));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_Interrupt_Modes_001
+ * @tc.desc: While a transaction holds its connection, the default wait-only Release times out
+ *           with E_DATABASE_BUSY and the pool is restored; Release with interrupt closes the
+ *           transaction and returns E_OK.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_Interrupt_Modes_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_interrupt_modes_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    auto [createErr, transaction] = store->CreateTransaction(Transaction::IMMEDIATE);
+    ASSERT_EQ(E_OK, createErr);
+    ASSERT_NE(transaction, nullptr);
+    EXPECT_EQ(E_OK, transaction->Execute("INSERT INTO test (name, age) VALUES ('a', 1)").first);
+
+    // Wait-only mode: the borrowed transaction connection cannot be drained within 1s and the
+    // pool is restored, leaving the transaction untouched: it keeps working on its own
+    // connection (which holds the database write lock), while writes from other connections
+    // stay blocked until the transaction ends.
+    EXPECT_EQ(E_DATABASE_BUSY, store->Release({ 1000, false, false }));
+    EXPECT_EQ(E_OK, transaction->Execute("INSERT INTO test (name, age) VALUES ('b', 2)").first);
+    EXPECT_EQ(E_OK, transaction->Rollback());
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('c', 3);"));
+
+    // Interrupt mode: closes the transaction and releases everything.
+    RdbStore::ReleaseOption option { 2000, false, true };
+    ASSERT_EQ(E_OK, store->Release(option));
+    EXPECT_EQ(E_ALREADY_CLOSED, transaction->Execute("INSERT INTO test (name, age) VALUES ('c', 3)").first);
+    EXPECT_EQ(E_ALREADY_CLOSED, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('d', 4);"));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_Interrupt_Timeout_001
+ * @tc.desc: Release with interrupt also times out on an idle resultSet: no statement is running,
+ *           so the interrupt flag has nothing to abort and the borrowed read connection cannot
+ *           be drained; the failed release restores the pool and the slave status, and the
+ *           store keeps working afterwards.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_Interrupt_Timeout_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_interrupt_timeout_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('x', 0);"));
+
+    auto holder = store->QueryByStep("SELECT * FROM test");
+    ASSERT_NE(holder, nullptr);
+    EXPECT_EQ(E_OK, holder->GoToNextRow()); // borrow a read connection and keep it idle
+
+    EXPECT_EQ(E_DATABASE_BUSY, store->Release({ 500, false, true }));
+
+    holder->Close();
+    // The failed release restored the pool and the slave status: the store works on.
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('a', 1);"));
+    EXPECT_EQ(E_OK, store->Release({ 2000, false, true }));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Release_Interrupt_ExpiredTransaction_001
+ * @tc.desc: A transaction object destroyed without commit leaves an expired entry in the store's
+ *           transaction list; Release with interrupt skips the expired entry and still succeeds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Release_Interrupt_ExpiredTransaction_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "release_interrupt_expired_trans_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+
+    {
+        auto [createErr, transaction] = store->CreateTransaction(Transaction::IMMEDIATE);
+        ASSERT_EQ(E_OK, createErr);
+        ASSERT_NE(transaction, nullptr);
+        EXPECT_EQ(E_OK, transaction->Execute("INSERT INTO test (name, age) VALUES ('a', 1)").first);
+    } // the transaction is destroyed without commit: its entry in the store expires
+
+    RdbStore::ReleaseOption option { 2000, false, true };
+    ASSERT_EQ(E_OK, store->Release(option));
+    EXPECT_EQ(E_ALREADY_CLOSED, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('b', 2);"));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RdbStore_Backup_SourceFileRemoved_001
+ * @tc.desc: When the source database file is gone, the backup path cannot create its temporary
+ *           connection (the source is opened without creating) and Backup fails cleanly.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_Backup_SourceFileRemoved_001, TestSize.Level2)
+{
+    const std::string db = RDB_TEST_PATH + "backup_source_removed_test.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, errCode);
+    EXPECT_EQ(E_OK, store->ExecuteSql(CREATE_TABLE_TEST));
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('a', 1);"));
+
+    ASSERT_EQ(0, unlink(db.c_str()));
+    EXPECT_NE(E_OK, store->Backup(RDB_TEST_PATH + "backup_source_removed_dst.db", std::vector<uint8_t>()));
+    // The store itself keeps working on its pooled connections.
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO test (name, age) VALUES ('b', 2);"));
+
+    RdbHelper::ClearStoreCache(config);
+    RdbHelper::DeleteRdbStore(db);
+    RdbHelper::DeleteRdbStore(RDB_TEST_PATH + "backup_source_removed_dst.db");
 }

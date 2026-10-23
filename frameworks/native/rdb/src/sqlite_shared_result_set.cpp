@@ -38,6 +38,7 @@ namespace NativeRdb {
 using namespace OHOS::Rdb;
 using namespace std::chrono;
 constexpr int64_t TIME_OUT = 1500;
+
 SqliteSharedResultSet::SqliteSharedResultSet(
     Time start, Conn conn, std::string sql, const Values &args, const std::string &path)
     : AbsSharedResultSet(path), conn_(std::move(conn)), qrySql_(std::move(sql)), bindArgs_(args)
@@ -167,11 +168,19 @@ int SqliteSharedResultSet::OnGo(int oldPosition, int newPosition)
     if ((uint32_t)newPosition < sharedBlock->GetStartPos() || (uint32_t)newPosition >= sharedBlock->GetLastPos() ||
         oldPosition == rowCount_) {
         auto errCode = FillBlock(newPosition);
+        if (errCode == E_SQLITE_INTERRUPT) {
+            LOG_WARN("resultSet interrupted, close it. err:%{public}d", errCode);
+            Close();
+            return errCode;
+        }
         if (errCode == E_NO_MORE_ROWS && rowCount_ != Statement::INVALID_COUNT) {
             rowCount_ = sharedBlock->GetLastPos() > INT_MAX ? Statement::INVALID_COUNT
                                                             : static_cast<int>(sharedBlock->GetLastPos());
             rowPos_ = rowPos_ > rowCount_ ? rowCount_ : rowPos_;
+            SetLastErrorMsg(BuildRowRangeCtx());
             errCode = E_ROW_OUT_RANGE;
+        } else {
+            SetLastErrorMsg(conn_->GetLastErrorMsg());
         }
         return errCode;
     }

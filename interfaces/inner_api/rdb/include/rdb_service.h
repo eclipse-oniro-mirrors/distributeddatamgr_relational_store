@@ -22,11 +22,12 @@
 #include "distributeddata_relational_store_ipc_interface_code.h"
 #include "rdb_notifier.h"
 #include "rdb_types.h"
-#include "refbase.h"
 #include "result_set.h"
 
 namespace OHOS {
 class IRemoteObject;
+template <typename T>
+class sptr;
 namespace DistributedRdb {
 class RdbService {
 public:
@@ -36,6 +37,10 @@ public:
         bool isAsync = false;
         bool isAutoSync = false;
         bool isCompensation = false;
+        bool enableErrorDetail = false;
+        bool isEnablePredicate = false;
+        bool isDownloadOnly = false;
+        bool isFullSync = false;
     };
     using ResultSet = NativeRdb::ResultSet;
     inline static constexpr const char *SERVICE_NAME = "relational_store";
@@ -46,7 +51,7 @@ public:
     virtual int32_t SetDistributedTables(const RdbSyncerParam &param, const std::vector<std::string> &tables,
         const std::vector<Reference> &references, bool isRebuild, int32_t type = DISTRIBUTED_DEVICE) = 0;
 
-    virtual int32_t RetainDeviceData(
+    virtual std::pair<int32_t, int64_t> RetainDeviceData(
         const RdbSyncerParam &param, const std::map<std::string, std::vector<std::string>> &retainDevices) = 0;
 
     virtual std::pair<int32_t, std::vector<std::string>> ObtainUuid(
@@ -54,6 +59,8 @@ public:
 
     virtual int32_t Sync(const RdbSyncerParam &param, const Option &option, const PredicatesMemo &predicates,
         const AsyncDetail &async) = 0;
+
+    virtual int32_t StopCloudSync(const RdbSyncerParam &param) = 0;
 
     virtual int32_t Subscribe(
         const RdbSyncerParam &param, const SubscribeOption &option, std::shared_ptr<RdbStoreObserver> observer) = 0;
@@ -70,13 +77,15 @@ public:
     virtual std::pair<int32_t, std::shared_ptr<ResultSet>> RemoteQuery(const RdbSyncerParam &param,
         const std::string &device, const std::string &sql, const std::vector<std::string> &selectionArgs) = 0;
 
-    virtual int32_t InitNotifier(const RdbSyncerParam &param, sptr<IRemoteObject> notifier) = 0;
+    virtual int32_t InitNotifier(const RdbSyncerParam &param, const sptr<IRemoteObject> &notifier) = 0;
 
     virtual int32_t BeforeOpen(RdbSyncerParam &param) = 0;
 
     virtual std::pair<int32_t, std::vector<std::string>> GetSilentAccessStores(const RdbSyncerParam &param) = 0;
 
     virtual int32_t AfterOpen(const RdbSyncerParam &param) = 0;
+
+    virtual int32_t RegisterMatrix(const RdbSyncerParam &param, MatrixFileInfo &fileInfo) = 0;
 
     // only use param.storeName_
     virtual int32_t Delete(const RdbSyncerParam &param) = 0;
@@ -88,6 +97,8 @@ public:
         const RdbSyncerParam &param, const RdbChangedData &rdbChangedData, const RdbNotifyConfig &rdbNotifyConfig) = 0;
 
     virtual int32_t SetSearchable(const RdbSyncerParam &param, bool isSearchable) = 0;
+
+    virtual int32_t RequestFullDataDonation(const RdbSyncerParam &param, bool isRebuild) = 0;
 
     virtual int32_t Disable(const RdbSyncerParam &param) = 0;
 

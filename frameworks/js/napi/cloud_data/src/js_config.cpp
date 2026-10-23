@@ -17,11 +17,11 @@
 
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 #include "cloud_manager.h"
 #include "cloud_service.h"
 #include "js_cloud_utils.h"
-#include "js_df_manager.h"
 #include "js_error_utils.h"
 #include "js_strategy_context.h"
 #include "js_utils.h"
@@ -30,6 +30,9 @@
 using namespace OHOS::Rdb;
 using namespace OHOS::CloudData;
 std::atomic<uint32_t> JsConfig::seqNum_{};
+std::mutex JsConfig::syncInfoObserversMutex_;
+std::map<std::string, std::map<std::string, std::vector<std::shared_ptr<NapiCloudSyncInfoObserver>>>>
+    JsConfig::syncInfoObservers_;
 JsConfig::JsConfig()
 {
 }
@@ -458,10 +461,6 @@ napi_value JsConfig::New(napi_env env, napi_callback_info info)
             LOG_ERROR("data is nullptr.");
             return;
         }
-        auto tid = JSDFManager::GetInstance().GetFreedTid(data);
-        if (tid != 0) {
-            LOG_ERROR("(T:%{public}d) freed! data:0x%016" PRIXPTR, tid, uintptr_t(data) & LOWER_24_BITS_MASK);
-        }
         LOG_DEBUG("CloudConfig finalize.");
         auto *config = reinterpret_cast<JsConfig *>(data);
         ASSERT_VOID(config != nullptr, "finalize null!");
@@ -475,38 +474,55 @@ napi_value JsConfig::New(napi_env env, napi_callback_info info)
         finalize(env, cloudConfig, nullptr);
         return nullptr;
     }
-    JSDFManager::GetInstance().AddNewInfo(cloudConfig);
     return self;
+}
+
+void JsConfig::ParseQueryParams(napi_env env, napi_callback_info info, std::shared_ptr<QueryLastSyncInfoContext> ctxt)
+{
+    ctxt->GetCbInfo(env, info, [env, ctxt](size_t argc, napi_value *argv) {
+        // 2 is The Number of parameters
+        ASSERT_BUSINESS_ERR(ctxt, argc >= 2, Status::INVALID_ARGUMENT, "The number of parameters is incorrect.");
+        napi_valuetype type = napi_undefined;
+        napi_typeof(env, argv[1], &type);
+        bool isArray = false;
+        napi_is_array(env, argv[1], &isArray);
+        if (type == napi_string) {
+            ctxt->isBatch = false;
+            int status = JSUtils::Convert2Value(env, argv[0], ctxt->accountId);
+            ASSERT_BUSINESS_ERR(
+                ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT, "The type of accountId must be string.");
+            status = JSUtils::Convert2Value(env, argv[1], ctxt->bundleName);
+            ASSERT_BUSINESS_ERR(
+                ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT, "The type of bundleName must be string.");
+            if (argc > 2 && !JSUtils::IsNull(ctxt->env, argv[2])) { // 2 is The third parameter
+                status = JSUtils::Convert2Value(env, argv[2], ctxt->storeId); // 2 is The third parameter
+                ASSERT_BUSINESS_ERR(
+                    ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT, "The type of storeId must be string.");
+            }
+        } else if (isArray) {
+            ctxt->isBatch = true;
+            int status = JSUtils::Convert2Value(env, argv[0], ctxt->accountId);
+            ASSERT_BUSINESS_ERR(ctxt, status == JSUtils::OK && !ctxt->accountId.empty(), Status::INVALID_ARGUMENT_V20,
+                "The type of accountId must be string.");
+            status = JSUtils::Convert2Value(env, argv[1], ctxt->bundleInfos);
+            ASSERT_BUSINESS_ERR(ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT_V20,
+                "The type of bundleInfos must be Array<BundleInfo>.");
+            ASSERT_BUSINESS_ERR(ctxt, ctxt->bundleInfos.size() > 0, Status::INVALID_ARGUMENT_V20,
+                "The size of bundleInfos must be greater than 0.");
+            //30 is max bundleInfos size
+            ASSERT_BUSINESS_ERR(ctxt, ctxt->bundleInfos.size() <= 30, Status::INVALID_ARGUMENT_V20,
+                "The size of bundleInfos must be less than or equal to 30.");
+        } else {
+            ASSERT_BUSINESS_ERR(
+                ctxt, type == napi_string, Status::INVALID_ARGUMENT, "The type of bundleName must be string.");
+        }
+    });
 }
 
 napi_value JsConfig::QueryLastSyncInfo(napi_env env, napi_callback_info info)
 {
-    struct QueryLastSyncInfoContext : public ContextBase {
-        std::string accountId;
-        std::string bundleName;
-        std::string storeId;
-        QueryLastResults results;
-    };
     auto ctxt = std::make_shared<QueryLastSyncInfoContext>();
-    ctxt->GetCbInfo(env, info, [env, ctxt](size_t argc, napi_value *argv) {
-        // less required 2 arguments :: <accountId> <bundleName> , <storeId> is optional
-        ASSERT_BUSINESS_ERR(ctxt, argc >= 2, Status::INVALID_ARGUMENT, "The number of parameters is incorrect.");
-        // 0 is the index of argument accountId
-        int status = JSUtils::Convert2Value(env, argv[0], ctxt->accountId);
-        ASSERT_BUSINESS_ERR(
-            ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT, "The type of accountId must be string.");
-        // 1 is the index of argument bundleName
-        status = JSUtils::Convert2Value(env, argv[1], ctxt->bundleName);
-        ASSERT_BUSINESS_ERR(
-            ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT, "The type of bundleName must be string.");
-        // 2 is the index of argument storeId
-        if (argc > 2 && !JSUtils::IsNull(ctxt->env, argv[2])) {
-            // 2 is the index of argument storeId
-            status = JSUtils::Convert2Value(env, argv[2], ctxt->storeId);
-            ASSERT_BUSINESS_ERR(
-                ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT, "The type of storeId must be string.");
-        }
-    });
+    ParseQueryParams(env, info, ctxt);
 
     ASSERT_NULL(!ctxt->isThrowError, "QueryLastSyncInfo exit");
 
@@ -521,13 +537,26 @@ napi_value JsConfig::QueryLastSyncInfo(napi_env env, napi_callback_info info)
                                : napi_generic_failure;
             return;
         }
-        auto [status, results] = proxy->QueryLastSyncInfo(ctxt->accountId, ctxt->bundleName, ctxt->storeId);
-        ctxt->status =
-            (GenerateNapiError(status, ctxt->jsCode, ctxt->error) == Status::SUCCESS) ? napi_ok : napi_generic_failure;
-        ctxt->results = std::move(results);
+        if (ctxt->isBatch) {
+            auto [status, batchResults] = proxy->QueryLastSyncInfoBatch(ctxt->accountId, ctxt->bundleInfos);
+            ctxt->status = (GenerateNapiError(status, ctxt->jsCode, ctxt->error) == Status::SUCCESS)
+                               ? napi_ok
+                               : napi_generic_failure;
+            ctxt->batchResults = std::move(batchResults);
+        } else {
+            auto [status, results] = proxy->QueryLastSyncInfo(ctxt->accountId, ctxt->bundleName, ctxt->storeId);
+            ctxt->status = (GenerateNapiError(status, ctxt->jsCode, ctxt->error) == Status::SUCCESS)
+                               ? napi_ok
+                               : napi_generic_failure;
+            ctxt->results = std::move(results);
+        }
     };
     auto output = [env, ctxt](napi_value &result) {
-        result = JSUtils::Convert2JSValue(env, ctxt->results);
+        if (ctxt->isBatch) {
+            result = JSUtils::Convert2JSValue(env, ctxt->batchResults);
+        } else {
+            result = JSUtils::Convert2JSValue(env, ctxt->results);
+        }
         ASSERT_VALUE(ctxt, result != nullptr, napi_generic_failure, "output failed");
     };
     return NapiQueue::AsyncWork(env, ctxt, std::string(__FUNCTION__), execute, output);
@@ -536,30 +565,84 @@ napi_value JsConfig::QueryLastSyncInfo(napi_env env, napi_callback_info info)
 void JsConfig::HandleCloudSyncArgs(napi_env env, napi_callback_info info, std::shared_ptr<CloudSyncContext> ctxt)
 {
     ctxt->GetCbInfo(env, info, [env, ctxt](size_t argc, napi_value *argv) {
-        // less required 4 arguments :: <bundleName> <storeId> <mode> <progress>
-        ASSERT_BUSINESS_ERR(ctxt, argc >= 4, Status::INVALID_ARGUMENT, "The number of parameters is incorrect.");
-        // 0 is the index of argument bundleName
-        int status = JSUtils::Convert2Value(env, argv[0], ctxt->bundleName);
-        ASSERT_BUSINESS_ERR(ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT,
-            "The type of bundleName must be string and not empty.");
-        // 1 is the index of argument storeId
-        status = JSUtils::Convert2Value(env, argv[1], ctxt->storeId);
-        ASSERT_BUSINESS_ERR(ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT,
-            "The type of storeId must be string and not empty.");
-        // 2 is the index of argument syncMode
-        status = JSUtils::Convert2ValueExt(env, argv[2], ctxt->syncMode);
-        ASSERT_BUSINESS_ERR(
-            ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT, "The type of syncMode must be number.");
-        // 3 is the index of argument progress, it should be a founction
-        napi_valuetype valueType = napi_undefined;
-        napi_status ret = napi_typeof(env, argv[3], &valueType);
-        ASSERT_BUSINESS_ERR(
-            ctxt, ret == napi_ok && valueType == napi_function, Status::INVALID_ARGUMENT,
-            "The type of progress should be function.");
-        ASSERT_BUSINESS_ERR(
-            ctxt, napi_create_reference(env, argv[3], 1, &ctxt->asyncHolder) == napi_ok,    // 3 means the progress
-            Status::INVALID_ARGUMENT, "create refrence failed.");
+        napi_valuetype arg0Type = napi_undefined;
+        napi_status ret = napi_typeof(env, argv[0], &arg0Type);
+        ASSERT_BUSINESS_ERR(ctxt, ret == napi_ok && (arg0Type == napi_string || arg0Type == napi_object),
+            Status::INVALID_ARGUMENT_V20, "Invalid first argument type");
+
+        if (arg0Type == napi_string) {
+            ParseCloudSyncArgs(env, argc, argv, ctxt);
+        } else if (arg0Type == napi_object) {
+            ParseCloudSyncArgsWithConfig(env, argc, argv, ctxt);
+        }
     }, true);
+}
+
+void JsConfig::ParseCloudSyncArgs(napi_env env, size_t argc, napi_value *argv,
+    std::shared_ptr<CloudSyncContext> ctxt)
+{
+    size_t argumentsNum = 4;
+    ASSERT_BUSINESS_ERR(ctxt, argc >= argumentsNum, Status::INVALID_ARGUMENT_V20,
+        "Old interface requires 4 arguments");
+
+    int status = JSUtils::Convert2Value(env, argv[0], ctxt->bundleName);
+    ASSERT_BUSINESS_ERR(ctxt, status == JSUtils::OK && !ctxt->bundleName.empty(),
+        Status::INVALID_ARGUMENT_V20, "bundleName cannot be empty");
+
+    status = JSUtils::Convert2Value(env, argv[1], ctxt->storeId);
+    ASSERT_BUSINESS_ERR(ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT_V20, "Invalid storeId");
+
+    // parse argv 2 to syncMode
+    status = JSUtils::Convert2ValueExt(env, argv[2], ctxt->syncMode);
+    ASSERT_BUSINESS_ERR(ctxt, status == JSUtils::OK, Status::INVALID_ARGUMENT_V20,
+        "Invalid syncMode");
+
+    napi_valuetype progressType = napi_undefined;
+    napi_status ret = napi_typeof(env, argv[3], &progressType);
+    ASSERT_BUSINESS_ERR(ctxt, ret == napi_ok && progressType == napi_function,
+        Status::INVALID_ARGUMENT_V20, "progress must be function");
+
+    // parse argv 3 to asyncHolder
+    ASSERT_BUSINESS_ERR(ctxt, napi_create_reference(env, argv[3], 1,
+        &ctxt->asyncHolder) == napi_ok, Status::INVALID_ARGUMENT_V20, "create reference failed");
+
+    ctxt->downloadOnly = false;
+}
+
+void JsConfig::ParseCloudSyncArgsWithConfig(napi_env env, size_t argc, napi_value *argv,
+    std::shared_ptr<CloudSyncContext> ctxt)
+{
+    // argc must be greater than or equal to 3 to be valid
+    ASSERT_BUSINESS_ERR(ctxt, argc >= 3, Status::INVALID_ARGUMENT_V20,
+                        "New interface requires 3 arguments");
+
+    BundleInfo bundleInfo;
+    int32_t ret = JSUtils::Convert2Value(env, argv[0], bundleInfo);
+    ASSERT_BUSINESS_ERR(ctxt, ret == JSUtils::OK && !bundleInfo.bundleName.empty(),
+                        Status::INVALID_ARGUMENT_V20, "bundleName cannot be empty");
+
+    ctxt->bundleName = bundleInfo.bundleName;
+    ctxt->storeId = bundleInfo.storeId;
+    if (ctxt->storeId.empty()) {
+        ctxt->isStoreIdEmpty = true;
+    }
+
+    DistributedRdb::CloudSyncConfig config;
+    ret = JSUtils::Convert2Value(env, argv[1], config);
+    ASSERT_BUSINESS_ERR(ctxt, ret == JSUtils::OK, Status::INVALID_ARGUMENT_V20,
+                        "config must be CloudSyncConfig");
+
+    ctxt->syncMode = config.mode;
+    ctxt->downloadOnly = config.isDownloadOnly;
+
+    napi_valuetype progressType = napi_undefined;
+    napi_status status = napi_typeof(env, argv[2], &progressType);
+    ASSERT_BUSINESS_ERR(ctxt, status == napi_ok && progressType == napi_function,
+                        Status::INVALID_ARGUMENT_V20, "progress must be function");
+    // parse argv 2 to asyncHolder
+    ASSERT_BUSINESS_ERR(ctxt, napi_create_reference(env, argv[2], 1, &ctxt->asyncHolder) == napi_ok,
+                        Status::INVALID_ARGUMENT_V20,
+                        "create reference failed");
 }
 
 /*
@@ -574,7 +657,6 @@ napi_value JsConfig::CloudSync(napi_env env, napi_callback_info info)
     ctxt->queue = std::make_shared<AppDataMgrJsKit::UvQueue>(env);
     HandleCloudSyncArgs(env, info, ctxt);
     ASSERT_NULL(!ctxt->isThrowError, "CloudSync exit");
-
     auto execute = [ctxt]() {
         auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
         if (proxy == nullptr) {
@@ -599,10 +681,15 @@ napi_value JsConfig::CloudSync(napi_env env, napi_callback_info info)
         CloudService::Option option;
         option.syncMode = ctxt->syncMode;
         option.seqNum = GetSeqNum();
-        auto status = proxy->CloudSync(ctxt->bundleName, ctxt->storeId, option, async);
-        if (status == Status::INVALID_ARGUMENT) {
-            status = Status::INVALID_ARGUMENT_V20;
+        option.isDownloadOnly = ctxt->downloadOnly;
+        int32_t status = 0;
+        if (ctxt->isStoreIdEmpty) {
+            BundleInfo bundleInfo = { ctxt->bundleName, ctxt->storeId };
+            status = proxy->CloudSync(bundleInfo, option, async);
+        } else {
+            status = proxy->CloudSync(ctxt->bundleName, ctxt->storeId, option, async);
         }
+        status = (status == Status::INVALID_ARGUMENT) ? Status::INVALID_ARGUMENT_V20 : status;
         ctxt->status =
             (GenerateNapiError(status, ctxt->jsCode, ctxt->error) == Status::SUCCESS) ? napi_ok : napi_generic_failure;
     };
@@ -615,6 +702,45 @@ napi_value JsConfig::CloudSync(napi_env env, napi_callback_info info)
     return NapiQueue::AsyncWork(env, ctxt, std::string(__FUNCTION__), execute, output);
 }
 
+/*
+ * [JS API Prototype]
+ * [Promise]
+ *   stopCloudSync(bundleInfos: Array<BundleInfo>): Promise<void>;
+ */
+napi_value JsConfig::StopCloudSync(napi_env env, napi_callback_info info)
+{
+    struct StopCloudSyncInfoContext : public ContextBase {
+        std::vector<BundleInfo> bundleInfos;
+    };
+    auto ctxt = std::make_shared<StopCloudSyncInfoContext>();
+    ctxt->GetCbInfo(env, info, [env, ctxt](size_t argc, napi_value *argv) {
+        // required parameter, param 1 Optional parameter
+        ASSERT_BUSINESS_ERR(ctxt, argc >= 1, Status::INVALID_ARGUMENT_V20, "The number of parameters is incorrect.");
+        int status = JSUtils::Convert2Value(env, argv[0], ctxt->bundleInfos);
+        ASSERT_BUSINESS_ERR(ctxt, status == JSUtils::OK && !ctxt->bundleInfos.empty(), Status::INVALID_ARGUMENT_V20,
+            "The type of bundleInfos must be string and not empty.");
+    });
+    ASSERT_NULL(!ctxt->isThrowError, "StopCloudSync exit");
+    auto execute = [env, ctxt]() {
+        auto [status, proxy] = CloudManager::GetInstance().GetCloudService();
+        if (proxy == nullptr) {
+            if (status != CloudService::SERVER_UNAVAILABLE) {
+                status = CloudService::NOT_SUPPORT;
+            }
+            ctxt->status = (GenerateNapiError(status, ctxt->jsCode, ctxt->error) == Status::SUCCESS)
+                            ? napi_ok
+                            : napi_generic_failure;
+            return;
+        }
+        int res = proxy->StopCloudSyncTask(ctxt->bundleInfos);
+        LOG_DEBUG("StopCloudSync return %{public}d", res);
+        ctxt->status = (GenerateNapiError(res, ctxt->jsCode, ctxt->error) == Status::SUCCESS)
+                        ? napi_ok
+                        : napi_generic_failure;
+    };
+    return NapiQueue::AsyncWork(env, ctxt, std::string(__FUNCTION__), execute);
+}
+
 uint32_t JsConfig::GetSeqNum()
 {
     uint32_t value = ++seqNum_;
@@ -622,6 +748,169 @@ uint32_t JsConfig::GetSeqNum()
         value = ++seqNum_;
     }
     return value;
+}
+
+napi_value JsConfig::OnSyncInfoChanged(napi_env env, napi_callback_info info)
+{
+    size_t argc = ARGC_MAX;
+    napi_value argv[ARGC_MAX] = { nullptr };
+    NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    struct SyncInfoContext : public ContextBase {
+        std::vector<CloudData::BundleInfo> bundleInfos;
+        napi_value callback = nullptr;
+        std::shared_ptr<UvQueue> queue;
+    };
+    auto ctxt = std::make_shared<SyncInfoContext>();
+    ctxt->queue = std::make_shared<UvQueue>(env);
+    // 2 is Number of parameters
+    ASSERT_ERR(env, argc >= 2, Status::INVALID_ARGUMENT_V20, "The number of parameters is incorrect.");
+    auto status = JSUtils::Convert2Value(env, argv[0], ctxt->bundleInfos);
+    ASSERT_ERR(env, status == JSUtils::OK, Status::INVALID_ARGUMENT_V20,
+        "The type of bundleInfos must be Array<BundleInfo>.");
+    // 30 is max bundleInfos size
+    ASSERT_ERR(env, !ctxt->bundleInfos.empty() && ctxt->bundleInfos.size() <= 30, Status::INVALID_ARGUMENT_V20,
+        "The size of bundleInfos must be less than or equal to 30 and greater than 0.");
+
+    napi_valuetype type = napi_undefined;
+    ASSERT_ERR(env, napi_typeof(env, argv[1], &type) == napi_ok && type == napi_function,
+        Status::INVALID_ARGUMENT_V20, "The type of callback must be function.");
+    ctxt->callback = argv[1];
+    std::vector<CloudData::BundleInfo> toSubscribe = CollectSubscribeInfos(ctxt->bundleInfos, ctxt->callback);
+    if (toSubscribe.empty()) {
+        LOG_INFO("Duplicate subscribe for sync info changed.");
+        return nullptr;
+    }
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    if (proxy == nullptr) {
+        if (state != CloudService::SERVER_UNAVAILABLE) {
+            state = CloudService::NOT_SUPPORT;
+        }
+        ThrowNapiError(env, state, "");
+        return nullptr;
+    }
+    auto observer = std::make_shared<NapiCloudSyncInfoObserver>(env, ctxt->callback, ctxt->queue);
+    status = proxy->Subscribe(CloudSubscribeType::SYNC_INFO_CHANGED, toSubscribe, observer);
+    if (status != CloudService::SUCCESS) {
+        ThrowNapiError(env, status, "");
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(syncInfoObserversMutex_);
+    for (auto &bundleInfo : toSubscribe) {
+        syncInfoObservers_[bundleInfo.bundleName][bundleInfo.storeId].push_back(observer);
+    }
+    return nullptr;
+}
+
+napi_value JsConfig::OffSyncInfoChanged(napi_env env, napi_callback_info info)
+{
+    size_t argc = ARGC_MAX;
+    napi_value argv[ARGC_MAX] = { nullptr };
+    NAPI_CALL(env, napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    struct UnsubscribeContext : public ContextBase {
+        std::vector<CloudData::BundleInfo> bundleInfos;
+        napi_value callback = nullptr;
+        bool hasCallback = false;
+    };
+    auto ctxt = std::make_shared<UnsubscribeContext>();
+    ASSERT_ERR(env, argc >= 1, Status::INVALID_ARGUMENT_V20, "The number of parameters is incorrect.");
+    int status = JSUtils::Convert2Value(env, argv[0], ctxt->bundleInfos);
+    ASSERT_ERR(env, status == JSUtils::OK, Status::INVALID_ARGUMENT_V20,
+        "The type of bundleInfos must be Array<BundleInfo>.");
+    // 30 is max bundleInfos size
+    ASSERT_ERR(env, !ctxt->bundleInfos.empty() && ctxt->bundleInfos.size() <= 30, Status::INVALID_ARGUMENT_V20,
+        "The size of bundleInfos must be less than or equal to 30 and greater than 0.");
+    if (argc >= 2) { // 2 is Number of parameters
+        napi_valuetype type = napi_undefined;
+        if (napi_typeof(env, argv[1], &type) == napi_ok && type == napi_function) {
+            ctxt->callback = argv[1];
+            ctxt->hasCallback = true;
+        }
+    }
+    auto [state, proxy] = CloudManager::GetInstance().GetCloudService();
+    if (proxy == nullptr) {
+        if (state != CloudService::SERVER_UNAVAILABLE) {
+            state = CloudService::NOT_SUPPORT;
+        }
+        ThrowNapiError(env, state, "");
+        return nullptr;
+    }
+
+    auto unsubscribeInfos = CollectUnsubscribeInfos(ctxt->bundleInfos, ctxt->callback, ctxt->hasCallback);
+    for (const auto &[observer, bundleInfos] : unsubscribeInfos) {
+        proxy->Unsubscribe(CloudSubscribeType::SYNC_INFO_CHANGED, bundleInfos, observer);
+    }
+    return nullptr;
+}
+
+std::vector<OHOS::CloudData::BundleInfo> JsConfig::CollectSubscribeInfos(
+    const std::vector<OHOS::CloudData::BundleInfo> &toSubscribe, napi_value callback)
+{
+    std::lock_guard<std::mutex> lock(syncInfoObserversMutex_);
+    std::vector<OHOS::CloudData::BundleInfo> result;
+    for (const auto &info : toSubscribe) {
+        auto bundleIt = syncInfoObservers_.find(info.bundleName);
+        if (bundleIt == syncInfoObservers_.end()) {
+            result.push_back(info);
+            continue;
+        }
+        auto storeIt = bundleIt->second.find(info.storeId);
+        if (storeIt == bundleIt->second.end()) {
+            result.push_back(info);
+            continue;
+        }
+
+        bool isDuplicate = std::any_of(storeIt->second.begin(), storeIt->second.end(),
+        [&callback](const std::shared_ptr<NapiCloudSyncInfoObserver> &observer) {
+            if (observer == nullptr) {
+                return false;
+            }
+            return *observer == callback;
+        });
+        if (isDuplicate) {
+            LOG_INFO("Duplicate subscribe for bundleName:%{public}s storeId:%{public}.3s",
+                info.bundleName.c_str(), info.storeId.c_str());
+            continue;
+        }
+        result.push_back(info);
+    }
+    return result;
+}
+
+JsConfig::UnsubscribeInfo JsConfig::CollectUnsubscribeInfos(
+    const std::vector<CloudData::BundleInfo>& toUnsubscribe, napi_value callback, bool hasCallback)
+{
+    UnsubscribeInfo unsubscribeInfos;
+    std::lock_guard<std::mutex> lock(syncInfoObserversMutex_);
+    for (const auto &info : toUnsubscribe) {
+        auto bundleIt = syncInfoObservers_.find(info.bundleName);
+        if (bundleIt == syncInfoObservers_.end()) {
+            continue;
+        }
+        auto storeIt = bundleIt->second.find(info.storeId);
+        if (storeIt == bundleIt->second.end()) {
+            continue;
+        }
+        auto obsIt = storeIt->second.begin();
+        while (obsIt != storeIt->second.end()) {
+            if (*obsIt == nullptr) {
+                obsIt = storeIt->second.erase(obsIt);
+                continue;
+            }
+            if (hasCallback && !(**obsIt == callback)) {
+                ++obsIt;
+                continue;
+            }
+            unsubscribeInfos[*obsIt].push_back(info);
+            obsIt = storeIt->second.erase(obsIt);
+        }
+        if (storeIt->second.empty()) {
+            bundleIt->second.erase(storeIt);
+        }
+        if (bundleIt->second.empty()) {
+            syncInfoObservers_.erase(bundleIt);
+        }
+    }
+    return unsubscribeInfos;
 }
 
 napi_value JsConfig::InitConfig(napi_env env, napi_value exports)
@@ -632,12 +921,16 @@ napi_value JsConfig::InitConfig(napi_env env, napi_value exports)
             DECLARE_NAPI_STATIC_FUNCTION("disableCloud", JsConfig::DisableCloud),
             DECLARE_NAPI_STATIC_FUNCTION("changeAppCloudSwitch", JsConfig::ChangeAppCloudSwitch),
             DECLARE_NAPI_STATIC_FUNCTION("clear", JsConfig::Clean),
-            DECLARE_NAPI_STATIC_FUNCTION("clean", JsConfig::Clean),
             DECLARE_NAPI_STATIC_FUNCTION("notifyDataChange", JsConfig::NotifyDataChange),
             DECLARE_NAPI_STATIC_FUNCTION("queryStatistics", JsConfig::QueryStatistics),
             DECLARE_NAPI_STATIC_FUNCTION("setGlobalCloudStrategy", JsConfig::SetGlobalCloudStrategy),
             DECLARE_NAPI_STATIC_FUNCTION("queryLastSyncInfo", JsConfig::QueryLastSyncInfo),
+            DECLARE_NAPI_STATIC_FUNCTION("batchQueryLastSyncInfo", JsConfig::QueryLastSyncInfo),
             DECLARE_NAPI_STATIC_FUNCTION("cloudSync", JsConfig::CloudSync),
+            DECLARE_NAPI_STATIC_FUNCTION("cloudSyncEx", JsConfig::CloudSync),
+            DECLARE_NAPI_STATIC_FUNCTION("onSyncInfoChanged", JsConfig::OnSyncInfoChanged),
+            DECLARE_NAPI_STATIC_FUNCTION("offSyncInfoChanged", JsConfig::OffSyncInfoChanged),
+            DECLARE_NAPI_STATIC_FUNCTION("stopCloudSync", JsConfig::StopCloudSync),
         };
         return properties;
     };
@@ -661,7 +954,7 @@ bool JsConfig::IsDbInfoValid(const std::map<std::string, CloudData::DBActionInfo
         if (!ValidSubscribeType(dbInfo.action)) {
             return false;
         }
-        
+
         if (!IsTablesValid(dbInfo.tableInfo)) {
             return false;
         }

@@ -64,6 +64,7 @@ int32_t Convert2Value(napi_env env, napi_value jsValue, Asset &output)
     NAPI_CALL_RETURN_ERR(GetNamedProperty(env, jsValue, "modifyTime", output.modifyTime), napi_invalid_arg);
     NAPI_CALL_RETURN_ERR(GetNamedProperty(env, jsValue, "size", output.size), napi_invalid_arg);
     NAPI_CALL_RETURN_ERR(GetNamedProperty(env, jsValue, "path", output.path), napi_invalid_arg);
+    NAPI_CALL_RETURN_ERR(GetNamedProperty(env, jsValue, "extension", output.extension, true), napi_invalid_arg);
     NAPI_CALL_RETURN_ERR(GetNamedProperty(env, jsValue, "status", output.status, true), napi_invalid_arg);
     if (output.status != AssetValue::STATUS_DELETE) {
         output.status = AssetValue::STATUS_UNKNOWN;
@@ -105,6 +106,14 @@ int32_t Convert2Value(napi_env env, napi_value input, DistributedRdb::Distribute
     NAPI_CALL_RETURN_ERR(GetNamedProperty(env, input, "enableCloud", output.enableCloud, true), napi_invalid_arg);
     NAPI_CALL_RETURN_ERR(
         GetNamedProperty(env, input, "tableType", output.tableType, true), napi_invalid_arg);
+    NAPI_CALL_RETURN_ERR(
+ 	         GetNamedProperty(env, input, "autoSyncSwitch", output.autoSyncSwitch, true), napi_invalid_arg);
+    NAPI_CALL_RETURN_ERR(
+        GetNamedProperty(env, input, "assetConflictPolicy", output.assetConflictPolicy, true), napi_invalid_arg);
+    NAPI_CALL_RETURN_ERR(
+        GetNamedProperty(env, input, "assetTempPath", output.assetTempPath, true), napi_invalid_arg);
+    NAPI_CALL_RETURN_ERR(
+        GetNamedProperty(env, input, "assetDownloadOnDemand", output.assetDownloadOnDemand, true), napi_invalid_arg);
     return napi_ok;
 }
 
@@ -143,6 +152,7 @@ napi_value Convert2JSValue(napi_env env, const Asset &value)
         DECLARE_JS_PROPERTY(env, "modifyTime", value.modifyTime),
         DECLARE_JS_PROPERTY(env, "size", value.size),
         DECLARE_JS_PROPERTY(env, "path", value.path),
+        DECLARE_JS_PROPERTY(env, "extension", value.extension),
         DECLARE_JS_PROPERTY(env, "status", outputStatus),
     };
 
@@ -208,6 +218,7 @@ napi_value Convert2JSValue(napi_env env, const DistributedRdb::ProgressDetail &v
         DECLARE_JS_PROPERTY(env, "schedule", value.progress),
         DECLARE_JS_PROPERTY(env, "code", value.code),
         DECLARE_JS_PROPERTY(env, "details", value.details),
+        DECLARE_JS_PROPERTY(env, "message", value.message),
     };
 
     napi_value object = nullptr;
@@ -423,6 +434,9 @@ int32_t Convert2Value(napi_env env, napi_value jsValue, RdbConfig &rdbConfig)
     status = GetNamedProperty(env, jsValue, "autoCleanDirtyData", rdbConfig.isAutoClean, true);
     ASSERT(OK == status, "get autoCleanDirtyData failed.", napi_invalid_arg);
 
+    status = GetNamedProperty(env, jsValue, "autoCleanDeviceDirtyData", rdbConfig.isAutoCleanDevice, true);
+    ASSERT(OK == status, "get autoCleanDeviceDirtyData failed.", napi_invalid_arg);
+
     status = GetNamedProperty(env, jsValue, "name", rdbConfig.name);
     ASSERT(OK == status, "get name failed.", napi_invalid_arg);
 
@@ -602,6 +616,7 @@ RdbStoreConfig GetRdbStoreConfig(const RdbConfig &rdbConfig, const ContextParam 
     rdbStoreConfig.SetDBType(rdbConfig.vector ? DB_VECTOR : DB_SQLITE);
     rdbStoreConfig.SetStorageMode(rdbConfig.persist ? StorageMode::MODE_DISK : StorageMode::MODE_MEMORY);
     rdbStoreConfig.SetAutoClean(rdbConfig.isAutoClean);
+    rdbStoreConfig.SetAutoCleanDevice(rdbConfig.isAutoCleanDevice);
     rdbStoreConfig.SetSecurityLevel(rdbConfig.securityLevel);
     rdbStoreConfig.SetDataGroupId(rdbConfig.dataGroupId);
     rdbStoreConfig.SetName(rdbConfig.name);
@@ -625,5 +640,23 @@ RdbStoreConfig GetRdbStoreConfig(const RdbConfig &rdbConfig, const ContextParam 
     rdbStoreConfig.SetVersion(rdbConfig.version);
     return rdbStoreConfig;
 }
+
+template<>
+napi_value Convert2JSValue(napi_env env, const SyncResultInfo &syncResultInfo)
+{
+    auto outputCode = syncResultInfo.code;
+    std::vector<napi_property_descriptor> descriptors = {
+        DECLARE_JS_PROPERTY(env, "device", syncResultInfo.device),
+        DECLARE_JS_PROPERTY(env, "code", outputCode),
+        DECLARE_JS_PROPERTY(env, "message", syncResultInfo.message),
+    };
+
+    napi_value object = nullptr;
+    NAPI_CALL_RETURN_ERR(
+        napi_create_object_with_properties(env, &object, descriptors.size(), descriptors.data()), object);
+    return object;
+}
+
+
 }; // namespace JSUtils
 } // namespace OHOS::AppDataMgrJsKit

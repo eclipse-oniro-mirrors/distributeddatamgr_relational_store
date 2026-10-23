@@ -43,7 +43,7 @@ public:
         (const std::string &sql, SConn conn, const std::string &returningSql), (override));
     MOCK_METHOD((std::pair<int32_t, Stmt>), CreateReplicaStatement,
         (const std::string &sql, SConn conn, const std::string &returningSql), (override));
-    MOCK_METHOD(int, CheckReplicaForRestore, (), (override));
+    MOCK_METHOD(int, CheckReplicaForRestore, (const bool isForceRestore), (override));
     MOCK_METHOD(int32_t, Rekey, (const RdbStoreConfig::CryptoParam &cryptoParam), (override));
     MOCK_METHOD(int32_t, GetDBType, (), (const, override));
     MOCK_METHOD(bool, IsWriter, (), (const, override));
@@ -66,16 +66,22 @@ public:
     MOCK_METHOD(void, Interrupt, (), (override));
     MOCK_METHOD(int32_t, Restore,
         (const std::string &databasePath, const std::vector<uint8_t> &destEncryptKey,
-            std::shared_ptr<SlaveStatus> slaveStatus),
+            std::shared_ptr<SlaveStatus> slaveStatus, const bool isForceRestore),
         (override));
     MOCK_METHOD(ExchangeStrategy, GenerateExchangeStrategy, (std::shared_ptr<SlaveStatus> status,
         bool isReplay), (override));
     MOCK_METHOD(int, SetKnowledgeSchema, (const DistributedRdb::RdbKnowledgeSchema &schema), (override));
     MOCK_METHOD(int, CleanDirtyLog, (const std::string &table, uint64_t cursor), (override));
+    MOCK_METHOD(int, ArchiveSyncedData, (const std::string &table, uint64_t cursor), (override));
+    MOCK_METHOD(int, DeleteSyncedData,
+        (const std::string &table, const std::vector<std::vector<PRIKey>> &keys), (override));
     MOCK_METHOD(int, RegisterAlgo, (const std::string &clstAlgoName, ClusterAlgoFunc func), (override));
     MOCK_METHOD(int32_t, RegisterReplayCallback, (const RdbStoreConfig &config,
         const ReplayCallBack &replayCallback), (override));
     MOCK_METHOD(void, ReplayBinlog, (const RdbStoreConfig &config, bool chkBinlogCount), (override));
+    MOCK_METHOD(int, SetMatrixFileInfo, (const DistributedRdb::MatrixFileInfo &fileInfo), (override));
+    MOCK_METHOD(int, UpdateTrackerMatrix, (const DistributedRdb::RdbChangedData &rdbChangedData, bool isFull),
+        (override));
 };
 } // namespace OHOS::NativeRdb
 #endif // OHOS_DISTRIBUTED_DATA_RELATIONAL_STORE_FRAMEWORKS_NATIVE_RDB_INCLUDE_CONNECTION_H

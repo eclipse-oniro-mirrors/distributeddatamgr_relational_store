@@ -74,6 +74,10 @@ public:
     int64_t GetRestoreTime(HAMode haMode, bool isOpenSlave = true);
     void CreateFakeBinlogFiles(int count);
     void CorruptDbHeader(const std::string &fileName);
+    void SetupManualTriggerDb(int &errCode);
+    void CorruptMainDbFile();
+    void WriteAfterCorruption(int64_t changeId, int changeCount, int64_t id, int dataSize);
+    void WriteTransactionAfterRestore(int64_t changeId, int changeCount, int64_t id, int dataSize);
 
     static const std::string databaseName;
     static const std::string slaveDatabaseName;
@@ -147,7 +151,7 @@ void RdbDoubleWriteBinlogTest::TearDownTestCase(void)
 void RdbDoubleWriteBinlogTest::SetUp(void)
 {
     RdbStoreConfig config(RdbDoubleWriteBinlogTest::databaseName);
-    if (!SqliteConnection::IsSupportBinlog(config)) {
+    if (!SqliteUtils::IsSupportBinlog(config)) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
     testing::UnitTest *test = testing::UnitTest::GetInstance();
@@ -165,6 +169,7 @@ void RdbDoubleWriteBinlogTest::TearDown(void)
     TaskExecutor::GetInstance().Stop();
     WaitForBinlogReplayFinish();
     RdbHelper::DeleteRdbStore(RdbDoubleWriteBinlogTest::databaseName);
+    RdbHelper::DeleteRdbStore(SqliteUtils::GetMasterBackupPath(RdbDoubleWriteBinlogTest::databaseName));
     std::string lockCompressName = RdbDoubleWriteBinlogTest::slaveDatabaseName + "-lockcompress";
     bool isLockCompressFileExist = OHOS::FileExists(lockCompressName);
     ASSERT_FALSE(isLockCompressFileExist);
@@ -1112,6 +1117,51 @@ HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_018, TestSize.Level0)
     WaitForBinlogReplayFinish();
 }
 
+void RdbDoubleWriteBinlogTest::SetupManualTriggerDb(int &errCode)
+{
+    RdbStoreConfig config(RdbDoubleWriteBinlogTest::databaseName);
+    if (CheckFolderExist(RdbDoubleWriteBinlogTest::binlogDatabaseName)) {
+        RemoveFolder(RdbDoubleWriteBinlogTest::binlogDatabaseName);
+    }
+    config.SetHaMode(HAMode::MANUAL_TRIGGER);
+    DoubleWriteBinlogTestOpenCallback helper;
+    RdbDoubleWriteBinlogTest::store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_NE(store, nullptr);
+    store->ExecuteSql("DELETE FROM test");
+}
+
+void RdbDoubleWriteBinlogTest::CorruptMainDbFile()
+{
+    std::fstream file(RdbDoubleWriteBinlogTest::databaseName, std::ios::in | std::ios::out | std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    file.seekp(0x8000, std::ios::beg);
+    ASSERT_TRUE(file.good());
+    char bytes[128];
+    int bytesLen = 128;
+    std::fill_n(bytes, bytesLen, 0xff);
+    file.write(bytes, bytesLen);
+    file.flush();
+    file.close();
+    CorruptDbHeader(databaseName);
+    SqliteUtils::DeleteFile(RdbDoubleWriteBinlogTest::databaseName + "-dwr");
+}
+
+void RdbDoubleWriteBinlogTest::WriteAfterCorruption(int64_t changeId, int changeCount, int64_t id, int dataSize)
+{
+    Update(changeId, changeCount);
+    Insert(id, 1, false, dataSize);
+    EXPECT_EQ(store->Commit(), E_OK);
+}
+
+void RdbDoubleWriteBinlogTest::WriteTransactionAfterRestore(
+    int64_t changeId, int changeCount, int64_t id, int dataSize)
+{
+    EXPECT_EQ(store->BeginTransaction(), E_OK);
+    Update(changeId, changeCount);
+    Insert(id, 1, false, dataSize);
+    EXPECT_EQ(store->Commit(), E_OK);
+}
+
 /**
  * @tc.name: RdbStore_Binlog_019
  * @tc.desc: open MAIN_REPLICA db when replica is invalid,
@@ -1890,7 +1940,7 @@ HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_Performance_005, TestSize.Lev
     mockApi.is_support_binlog = MockSupportBinlogOff;
     auto originalApi = sqlite3_export_relational_symbols;
     sqlite3_export_relational_symbols = &mockApi;
-    EXPECT_EQ(SqliteConnection::IsSupportBinlog(config), false);
+    EXPECT_EQ(SqliteUtils::IsSupportBinlog(config), false);
     LOG_INFO("----RdbStore_Binlog_Performance_005 binlog off----");
     auto T1 = GetRestoreTime(HAMode::MAIN_REPLICA);
 
@@ -1900,7 +1950,7 @@ HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_Performance_005, TestSize.Lev
     WaitForBinlogDelete();
     ASSERT_FALSE(CheckFolderExist(RdbDoubleWriteBinlogTest::binlogDatabaseName));
     sqlite3_export_relational_symbols = originalApi;
-    EXPECT_EQ(SqliteConnection::IsSupportBinlog(config), true);
+    EXPECT_EQ(SqliteUtils::IsSupportBinlog(config), true);
     LOG_INFO("----RdbStore_Binlog_Performance_005 binlog on----");
     auto T1_2 = GetRestoreTime(HAMode::MAIN_REPLICA);
     EXPECT_GT(T1 * 1.8, T1_2);
@@ -1921,7 +1971,7 @@ HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_Performance_006, TestSize.Lev
     mockApi.is_support_binlog = MockSupportBinlogOff;
     auto originalApi = sqlite3_export_relational_symbols;
     sqlite3_export_relational_symbols = &mockApi;
-    EXPECT_EQ(SqliteConnection::IsSupportBinlog(config), false);
+    EXPECT_EQ(SqliteUtils::IsSupportBinlog(config), false);
     LOG_INFO("----RdbStore_Binlog_Performance_006 binlog off----");
     auto T1 = GetRestoreTime(HAMode::MANUAL_TRIGGER, false);
 
@@ -1931,7 +1981,7 @@ HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_Performance_006, TestSize.Lev
     WaitForBinlogDelete();
     ASSERT_FALSE(CheckFolderExist(RdbDoubleWriteBinlogTest::binlogDatabaseName));
     sqlite3_export_relational_symbols = originalApi;
-    EXPECT_EQ(SqliteConnection::IsSupportBinlog(config), true);
+    EXPECT_EQ(SqliteUtils::IsSupportBinlog(config), true);
     LOG_INFO("----RdbStore_Binlog_Performance_006 binlog on----");
     auto T1_2 = GetRestoreTime(HAMode::MANUAL_TRIGGER, false);
     EXPECT_GT(T1 * 1.8, T1_2);
@@ -1957,4 +2007,242 @@ HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_Report_001, TestSize.Level3)
     bool isBinlogExist = CheckFolderExist(RdbDoubleWriteBinlogTest::binlogDatabaseName);
     ASSERT_TRUE(isBinlogExist);
     WaitForBinlogReplayFinish();
+}
+
+/**
+ * @tc.name: RdbStore_Binlog_034
+ * @tc.desc: test slave checkpoint does not block writes in MANUAL_TRIGGER mode with binlog
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_034, TestSize.Level1)
+{
+    RdbStoreConfig config(RdbDoubleWriteBinlogTest::databaseName);
+    config.SetHaMode(HAMode::MANUAL_TRIGGER);
+    int errCode = E_OK;
+    DoubleWriteBinlogTestOpenCallback helper;
+    RdbDoubleWriteBinlogTest::store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    store->ExecuteSql("DELETE FROM test");
+
+    errCode = store->Backup(std::string(""), {});
+    EXPECT_EQ(errCode, E_OK);
+
+    int ret = store->BeginTransaction();
+    EXPECT_EQ(ret, E_OK);
+    int64_t id = 1;
+    int batchCount = 5000;
+    int dataSize = 10000;
+    Insert(id, batchCount, false, dataSize);
+    ret = store->Commit();
+    EXPECT_EQ(ret, E_OK);
+
+    int intervalCount = 100;
+    int64_t totalCost = 0;
+    ValuesBucket values;
+    values.PutString("name", std::string(dataSize, 'b'));
+    values.PutInt("age", CHECKAGE);
+    values.PutDouble("salary", CHECKCOLUMN);
+    values.PutBlob("blobType", std::vector<uint8_t>{ 1, 2, 3 });
+    for (id = 10000; id < 10000 + intervalCount; id++) {
+        ValueObject valueId(id);
+        values.Put("id", valueId);
+        auto begin = std::chrono::high_resolution_clock::now();
+        ret = store->Insert(id, "test", values);
+        EXPECT_EQ(ret, E_OK);
+        usleep(5000);
+        auto stop = std::chrono::high_resolution_clock::now();
+        totalCost += std::chrono::duration_cast<std::chrono::microseconds>(stop - begin).count();
+    }
+
+    int64_t fiveSecondsUs = 5 * 1000 * 1000;
+    EXPECT_LT(totalCost, fiveSecondsUs);
+    LOG_INFO("RdbStore_Binlog_034 total insert cost: %{public}" PRId64 " us", totalCost);
+    WaitForBinlogReplayFinish();
+}
+
+/**
+ * @tc.name: RdbStore_Binlog_036
+ * @tc.desc: test slave checkpoint does not block writes in MANUAL_TRIGGER mode with binlog
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_036, TestSize.Level0)
+{
+    RdbStoreConfig config(RdbDoubleWriteBinlogTest::databaseName);
+    if (CheckFolderExist(RdbDoubleWriteBinlogTest::binlogDatabaseName)) {
+        RemoveFolder(RdbDoubleWriteBinlogTest::binlogDatabaseName);
+    }
+    int errCode = E_OK;
+    config.SetHaMode(HAMode::MANUAL_TRIGGER);
+    DoubleWriteBinlogTestOpenCallback helper;
+    RdbDoubleWriteBinlogTest::store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_NE(store, nullptr);
+    store->ExecuteSql("DELETE FROM test");
+
+    int64_t id = 1;
+    int count = 10;
+    Insert(id, count);
+    EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
+    store = nullptr;
+    SqliteUtils::SetSlaveInvalid(RdbDoubleWriteBinlogTest::databaseName);
+    store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_NE(store, nullptr);
+    EXPECT_EQ(store->ForceRestore(std::string(""), {}), E_OK);
+
+    int ret = store->BeginTransaction();
+    EXPECT_EQ(ret, E_OK);
+    id = 5000;
+    int batchCount = 100;
+    int dataSize = 100;
+    Insert(id, batchCount, false, dataSize);
+    ret = store->Commit();
+    EXPECT_EQ(ret, E_OK);
+}
+
+/**
+ * @tc.name: RdbStore_Binlog_037
+ * @tc.desc: open MANUAL_TRIGGER db, write, corrupt db, check backup with verify and no verify
+ * @tc.type: FUNC
+*/
+HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_037, TestSize.Level0)
+{
+    int errCode = E_OK;
+    SetupManualTriggerDb(errCode);
+    Insert(1, 100);
+    EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
+
+    CorruptMainDbFile();
+    SqliteUtils::SetSlaveInvalid(RdbDoubleWriteBinlogTest::databaseName);
+    EXPECT_EQ(errCode, E_OK);
+    EXPECT_EQ(store->ExecuteSql("PRAGMA integrity_check"), E_SQLITE_CORRUPT);
+
+    WriteAfterCorruption(1, 99, 5000, 100);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->ForceRestore(std::string(""), {}), E_OK);
+    EXPECT_EQ(store->ExecuteSql("PRAGMA integrity_check"), E_OK);
+    WriteTransactionAfterRestore(2, 4, 6000, 100);
+}
+
+/**
+ * @tc.name: RdbStore_Binlog_038
+ * @tc.desc: open MANUAL_TRIGGER db, write, corrupt db, check backup with verify and no verify
+ * @tc.type: FUNC
+*/
+HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_038, TestSize.Level0)
+{
+    int errCode = E_OK;
+    SetupManualTriggerDb(errCode);
+    Insert(1, 100);
+    EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
+
+    CorruptMainDbFile();
+    SqliteUtils::SetSlaveInvalid(RdbDoubleWriteBinlogTest::databaseName);
+    EXPECT_EQ(errCode, E_OK);
+    EXPECT_EQ(store->ExecuteSql("PRAGMA integrity_check"), E_SQLITE_CORRUPT);
+
+    WriteAfterCorruption(1, 99, 5000, 100);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->ForceRestore(std::string(""), {}), E_OK);
+    EXPECT_EQ(store->ExecuteSql("PRAGMA integrity_check"), E_OK);
+    WriteTransactionAfterRestore(2, 4, 6000, 100);
+}
+
+/**
+ * @tc.name: RdbStore_Binlog_039
+ * @tc.desc: test MANUAL_TRIGGER db with isSearchable=false uses ROW binlog mode instead of ROW_FOR_SEARCH
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_039, TestSize.Level0)
+{
+    RdbStoreConfig config(RdbDoubleWriteBinlogTest::databaseName);
+    config.SetHaMode(HAMode::MANUAL_TRIGGER);
+    config.SetSearchable(false);
+    int errCode = E_OK;
+    DoubleWriteBinlogTestOpenCallback helper;
+    RdbDoubleWriteBinlogTest::store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    store->ExecuteSql("DELETE FROM test");
+
+    int64_t id = 1;
+    int count = 100;
+    Insert(id, count);
+    CheckNumber(store, count);
+
+    EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
+    ASSERT_TRUE(CheckFolderExist(binlogDatabaseName));
+    EXPECT_FALSE(SqliteUtils::IsSlaveInvalid(databaseName));
+    WaitForBinlogReplayFinish();
+}
+
+/**
+ * @tc.name: RdbStore_Binlog_040
+ * @tc.desc: test clean donated mode after backuping
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_040, TestSize.Level0)
+{
+    InitDb(HAMode::MANUAL_TRIGGER, false, true);
+    EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
+
+    int64_t id = 1;
+    int count = 10;
+    Insert(id, count);
+    CheckNumber(store, count);
+    EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
+    ASSERT_TRUE(CheckFolderExist(binlogFirstFile));
+
+    store = nullptr;
+    CorruptDbHeader(slaveDatabaseName);
+    LOG_INFO("RdbStore_Binlog_040 reopen db");
+    InitDb(HAMode::MANUAL_TRIGGER, false, true);
+    ASSERT_TRUE(SqliteUtils::IsSlaveInvalid(databaseName));
+    ASSERT_TRUE(CheckFolderExist(binlogFirstFile));
+
+    LOG_INFO("RdbStore_Binlog_040 backup");
+    EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
+    ASSERT_FALSE(SqliteUtils::IsSlaveInvalid(databaseName));
+}
+
+/**
+ * @tc.name: RdbStore_Binlog_041
+ * @tc.desc: test restore when dms table exist
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_041, TestSize.Level0)
+{
+    InitDb(HAMode::MANUAL_TRIGGER, false, true);
+    EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
+    store->ExecuteSql("CREATE TABLE IF NOT EXISTS ddms_data_search_aux_config(id INTEGER PRIMARY KEY);");
+    store = nullptr;
+
+    InitDb(HAMode::SINGLE, false, true);
+    store->ExecuteSql("DROP TABLE test");
+    store = nullptr;
+
+    InitDb(HAMode::MANUAL_TRIGGER, false, true);
+    int64_t id = 1;
+    int count = 10;
+    Insert(id, count);
+    CheckNumber(store, count);
+}
+
+/**
+ * @tc.name: RdbStore_Binlog_043
+ * @tc.desc: second force restore skips corrupted backup and keeps the first corrupted scene
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_043, TestSize.Level1)
+{
+    int errCode = E_OK;
+    SetupManualTriggerDb(errCode);
+    Insert(1, 100);
+    EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
+
+    CorruptMainDbFile();
+    SqliteUtils::SetSlaveInvalid(RdbDoubleWriteBinlogTest::databaseName);
+    EXPECT_EQ(store->ExecuteSql("PRAGMA integrity_check"), E_SQLITE_CORRUPT);
+    WriteAfterCorruption(1, 99, 5000, 100);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->ForceRestore(std::string(""), {}), E_OK);
+    EXPECT_EQ(store->ForceRestore(std::string(""), {}), E_OK);
+    EXPECT_EQ(store->ExecuteSql("PRAGMA integrity_check"), E_OK);
 }

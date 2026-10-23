@@ -1,4 +1,4 @@
-# Copyright (c) 2025 Huawei Device Co., Ltd.
+# Copyright (c) 2025-2026 Huawei Device Co., Ltd.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -12,6 +12,7 @@
 # limitations under the License.
 import("//build/test.gni")
 import("//foundation/distributeddatamgr/relational_store/relational_store.gni")
+import("//foundation/distributeddatamgr/relational_store/relational_store_deps.gni")
 
 module_output_path = "relational_store/relational_store/native_rdb"
 
@@ -23,11 +24,13 @@ config("module_private_config") {
     "${relational_store_mock_path}/frameworks/native/rdb/common",
     "${relational_store_common_path}/include",
     "${relational_store_native_path}/rdb/include",
+    "${relational_store_native_path}/rd/include",
     "${relational_store_innerapi_path}/rdb/include",
     "${relational_store_native_path}/dfx/include",
     "${relational_store_native_path}/obs_mgr_adapter",
     "${relational_store_native_path}/rdb_crypt",
     "${relational_store_native_path}/rdb/src",
+    "${relational_store_native_path}/rd/src",
     "${relational_store_innerapi_path}/appdatafwk/include",
     "${relational_store_native_path}/rdb_device_manager_adapter/include",
     "${relational_store_base_path}/test/native/rdb/unittest",
@@ -48,16 +51,11 @@ ohos_unittest("GlobalResourceTest") {
   sources -= [ "${relational_store_native_path}/rdb/src/global_resource.cpp" ]
   sources += [
     "${relational_store_native_path}/rdb/src/abs_shared_result_set.cpp",
-    "${relational_store_native_path}/rdb/src/grd_api_manager.cpp",
-    "${relational_store_native_path}/rdb/src/rd_connection.cpp",
-    "${relational_store_native_path}/rdb/src/rd_statement.cpp",
-    "${relational_store_native_path}/rdb/src/rd_utils.cpp",
+    "${relational_store_native_path}/rd/src/grd_api_manager.cpp",
+    "${relational_store_native_path}/rd/src/rd_connection.cpp",
+    "${relational_store_native_path}/rd/src/rd_statement.cpp",
+    "${relational_store_native_path}/rd/src/rd_utils.cpp",
     "${relational_store_native_path}/rdb/src/rdb_file_system.cpp",
-    "${relational_store_native_path}/rdb/src/rdb_manager_impl.cpp",
-    "${relational_store_native_path}/rdb/src/rdb_notifier_stub.cpp",
-    "${relational_store_native_path}/rdb/src/rdb_service_proxy.cpp",
-    "${relational_store_native_path}/rdb/src/rdb_types_util.cpp",
-    "${relational_store_native_path}/rdb/src/result_set_proxy.cpp",
     "${relational_store_native_path}/rdb/src/share_block.cpp",
     "${relational_store_native_path}/rdb/src/shared_block_serializer_info.cpp",
     "${relational_store_native_path}/rdb/src/sqlite_shared_result_set.cpp",
@@ -66,30 +64,46 @@ ohos_unittest("GlobalResourceTest") {
     "mock_rdb_security_manager_test.cpp",
   ]
 
+  if (relational_store_use_openhitls) {
+    sources += [
+      "mock_hmac.cpp",
+      "mock_rdb_hmac_test.cpp",
+    ]
+  }
+
   configs = [ ":module_private_config" ]
 
   external_deps = [
     "c_utils:utils",
-    "file_api:securitylabel",
     "googletest:gmock",
     "googletest:gtest",
-    "hilog:libhilog",
-    "hisysevent:libhisysevent",
-    "hitrace:hitrace_meter",
-    "ipc:ipc_core",
     "json:nlohmann_json_static",
-    "kv_store:database_utils",
-    "kv_store:datamgr_common",
-    "kv_store:distributeddb_client",
-    "samgr:samgr_proxy",
     "sqlite:sqlite",
     "sqlite:sqliteicu",
   ]
+  external_deps += external_deps_rdb_hmac
+  external_deps += external_deps_file_api
+  external_deps += external_deps_hilog
+  external_deps += external_deps_hisysevent
+  external_deps += external_deps_hitrace
+  external_deps += external_deps_database_utils
+  external_deps += external_deps_datamgr_common
+  external_deps += external_deps_distributeddb_client
+  external_deps += external_deps_samgr
+  external_deps += external_deps_bounds_checking_function
 
   deps = [
     "${relational_store_innerapi_path}/appdatafwk:native_appdatafwk",
     "${relational_store_innerapi_path}/appdatafwk:relational_common_base",
   ]
+  deps += deps_file_api
+  deps += deps_hilog
+  deps += deps_hisysevent
+  deps += deps_hitrace
+  deps += deps_database_utils
+  deps += deps_datamgr_common
+  deps += deps_distributeddb_client
+  deps += deps_samgr
 }
 
 ###############################################################################

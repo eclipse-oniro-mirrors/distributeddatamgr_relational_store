@@ -30,6 +30,7 @@
 #include "rdb_fault_hiview_reporter.h"
 #include "rdb_perfStat.h"
 #include "rdb_sql_log.h"
+#include "rdb_db_logger_manager.h"
 #include "rdb_sql_statistic.h"
 #include "rdb_types.h"
 #include "relational_store_client.h"
@@ -48,6 +49,7 @@ namespace NativeRdb {
 using namespace OHOS::Rdb;
 using namespace std::chrono;
 using SqlStatistic = DistributedRdb::SqlStatistic;
+
 using PerfStat = DistributedRdb::PerfStat;
 using Reportor = RdbFaultHiViewReporter;
 // Setting Data Precision
@@ -170,8 +172,14 @@ int SqliteStatement::Prepare(sqlite3 *dbHandle, const std::string &newSql)
         int ret = SQLiteError::ErrNo(errCode);
         if (config_ != nullptr &&
             (errCode == SQLITE_CORRUPT || (errCode == SQLITE_NOTADB && config_->GetIter() != 0))) {
-            Reportor::ReportCorruptedOnce(Reportor::Create(*config_, ret,
-                (errCode == SQLITE_CORRUPT ? SqliteGlobalConfig::GetLastCorruptionMsg() : "SqliteStatement::Prepare")));
+            std::string detail = errCode == SQLITE_CORRUPT ? SqliteGlobalConfig::GetLastCorruptionMsg()
+                : "SqliteStatement::Prepare";
+            auto event = Reportor::Create(*config_, ret, detail, true);
+            event.subCaseDesc = (errCode == SQLITE_CORRUPT ? RdbSubCase::NON_FIRST_PAGE : RdbSubCase::FIRST_PAGE);
+            Reportor::ReportCorruptedOnce(event);
+            if (config_->IsAuditEnabled()) {
+                RdbDbLoggerManager::GetInstance().RecordCorrupt(config_->GetPath(), ret, errno, detail);
+            }
             CorruptedHandleManager::GetInstance().HandleCorrupt(*config_);
         }
         if (config_ != nullptr) {
@@ -335,7 +343,7 @@ int SqliteStatement::Prepare(const std::string &sql)
         int errCode = slave_->Prepare(sql);
         if (errCode != E_OK) {
             LOG_WARN("slave prepare Error:%{public}d", errCode);
-            SqliteUtils::SetSlaveInvalid(config_->GetPath());
+            SqliteUtils::SetSlaveInvalid(config_->GetPath(), SqliteUtils::SlaveInvalidReason::PREPARE_FAILED);
         }
     }
     return E_OK;
@@ -376,7 +384,7 @@ int SqliteStatement::Bind(const std::vector<ValueObject> &args)
         int errCode = slave_->Bind(args);
         if (errCode != E_OK) {
             LOG_ERROR("slave bind error:%{public}d", errCode);
-            SqliteUtils::SetSlaveInvalid(config_->GetPath());
+            SqliteUtils::SetSlaveInvalid(config_->GetPath(), SqliteUtils::SlaveInvalidReason::BIND_FAILED);
         }
     }
     return E_OK;
@@ -418,9 +426,20 @@ int SqliteStatement::InnerStep()
     auto db = sqlite3_db_handle(stmt_);
     TryNotifyErrorLog(errCode, db, sql_);
     int ret = SQLiteError::ErrNo(errCode);
+    if (errCode == SQLITE_INTERRUPT) {
+        LOG_WARN("InnerStep: sqlite3_step interrupted by timer during execution, sql[%{public}s]",
+            SqliteUtils::SqlAnonymous(sql_).c_str());
+    }
     if (config_ != nullptr && (errCode == SQLITE_CORRUPT || (errCode == SQLITE_NOTADB && config_->GetIter() != 0))) {
-        Reportor::ReportCorruptedOnce(Reportor::Create(*config_, ret,
-            (errCode == SQLITE_CORRUPT ? SqliteGlobalConfig::GetLastCorruptionMsg() : "SqliteStatement::InnerStep")));
+        std::string detail = errCode == SQLITE_CORRUPT
+            ? SqliteGlobalConfig::GetLastCorruptionMsg()
+            : "SqliteStatement::InnerStep";
+        auto event = Reportor::Create(*config_, ret, detail, true);
+        event.subCaseDesc = (errCode == SQLITE_CORRUPT ? RdbSubCase::NON_FIRST_PAGE : RdbSubCase::FIRST_PAGE);
+        Reportor::ReportCorruptedOnce(event);
+        if (config_->IsAuditEnabled()) {
+            RdbDbLoggerManager::GetInstance().RecordCorrupt(config_->GetPath(), ret, errno, detail);
+        }
         CorruptedHandleManager::GetInstance().HandleCorrupt(*config_);
     }
     if (config_ != nullptr && ret != E_OK && !config_->GetBundleName().empty()) {
@@ -491,7 +510,14 @@ int32_t SqliteStatement::Execute(const std::vector<std::reference_wrapper<ValueO
             errCode, SqliteUtils::SqlAnonymous(sql_).c_str(), errno);
         auto db = sqlite3_db_handle(stmt_);
         // errno: 28 No space left on device
-        return (errCode == E_SQLITE_IOERR && sqlite3_system_errno(db) == 28) ? E_SQLITE_IOERR_FULL : errCode;
+        errCode = (errCode == E_SQLITE_IOERR && sqlite3_system_errno(db) == 28) ? E_SQLITE_IOERR_FULL : errCode;
+        if ((errCode == E_SQLITE_IOERR || errCode == E_SQLITE_IOERR_FULL) && config_ != nullptr) {
+            if (config_->IsAuditEnabled()) {
+                RdbDbLoggerManager::GetInstance().RecordIoError(
+                    "execute", config_->GetPath(), errCode, sqlite3_system_errno(db));
+            }
+        }
+        return errCode;
     }
 
     if (slave_) {
@@ -499,7 +525,7 @@ int32_t SqliteStatement::Execute(const std::vector<std::reference_wrapper<ValueO
         if (code != E_OK) {
             LOG_ERROR("slave execute errCode:%{public}d, sql is %{public}s, errno %{public}d code %{public}d", errCode,
                 SqliteUtils::SqlAnonymous(sql_).c_str(), errno, code);
-            SqliteUtils::SetSlaveInvalid(config_->GetPath());
+            SqliteUtils::SetSlaveInvalid(config_->GetPath(), SqliteUtils::SlaveInvalidReason::STEP_FAILED);
         }
     }
     return E_OK;
@@ -548,6 +574,12 @@ std::pair<int, std::vector<ValuesBucket>> SqliteStatement::ExecuteForRows(
         auto db = sqlite3_db_handle(stmt_);
         // errno: 28 No space left on device
         errCode = (errCode == E_SQLITE_IOERR && sqlite3_system_errno(db) == 28) ? E_SQLITE_IOERR_FULL : errCode;
+        if ((errCode == E_SQLITE_IOERR || errCode == E_SQLITE_IOERR_FULL) && config_ != nullptr) {
+            if (config_->IsAuditEnabled()) {
+                RdbDbLoggerManager::GetInstance().RecordIoError(
+                    "execute_for_rows", config_->GetPath(), errCode, sqlite3_system_errno(db));
+            }
+        }
         return ret;
     }
 
@@ -556,7 +588,7 @@ std::pair<int, std::vector<ValuesBucket>> SqliteStatement::ExecuteForRows(
         if (code != E_OK) {
             LOG_ERROR("slave execute errCode:%{public}d, sql is %{public}s, errno %{public}d code %{public}d", errCode,
                 SqliteUtils::SqlAnonymous(sql_).c_str(), errno, code);
-            SqliteUtils::SetSlaveInvalid(config_->GetPath());
+            SqliteUtils::SetSlaveInvalid(config_->GetPath(), SqliteUtils::SlaveInvalidReason::STEP_FAILED);
         }
     }
     return {E_OK, rows};
@@ -795,8 +827,14 @@ int32_t SqliteStatement::FillBlockInfo(SharedBlockInfo *info, int retryTime) con
         }
         auto ret = (config_ != nullptr && errCode == E_SQLITE_CORRUPT);
         if (ret) {
-            Reportor::ReportCorruptedOnce(Reportor::Create(*config_, errCode,
-                "FillBlockInfo: " + SqliteGlobalConfig::GetLastCorruptionMsg()));
+            auto event = Reportor::Create(*config_, errCode,
+                "FillBlockInfo: " + SqliteGlobalConfig::GetLastCorruptionMsg(), true);
+            event.subCaseDesc = RdbSubCase::NON_FIRST_PAGE;
+            Reportor::ReportCorruptedOnce(event);
+            if (config_->IsAuditEnabled()) {
+                RdbDbLoggerManager::GetInstance().RecordCorrupt(config_->GetPath(), errCode, errno,
+                    "FillBlockInfo: " + SqliteGlobalConfig::GetLastCorruptionMsg());
+            }
             CorruptedHandleManager::GetInstance().HandleCorrupt(*config_);
         }
         return errCode;
@@ -926,6 +964,13 @@ int SqliteStatement::ModifyLockStatus(
     }
     LOG_ERROR("Lock/Unlock failed, err is %{public}d.", ret);
     return E_ERROR;
+}
+
+std::string SqliteStatement::GetLastErrorMsg() const
+{
+    auto dbHandle = sqlite3_db_handle(stmt_);
+    std::string errMsg(sqlite3_errmsg(dbHandle));
+    return errMsg;
 }
 
 int SqliteStatement::InnerFinalize()

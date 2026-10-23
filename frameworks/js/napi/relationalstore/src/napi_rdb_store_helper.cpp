@@ -40,8 +40,6 @@ using namespace OHOS::NativeRdb;
 using namespace OHOS::AppDataMgrJsKit;
 using namespace OHOS::AppDataMgrJsKit::JSUtils;
 
-#define REPORT() JSUtils::ReportInterfaceUsed(std::string("relationalstore::") + __FUNCTION__)
-
 namespace OHOS {
 namespace RelationalStoreJsKit {
 constexpr int32_t PARAM_LENGTH_MAX = 256;
@@ -145,8 +143,8 @@ napi_value GetRdbStoreSync(napi_env env, napi_callback_info info)
     RDB_NAPI_ASSERT_INT(env, RdbHelper::IsSupportedTokenizer(context->config.tokenizer),
         std::make_shared<InnerError>(NativeRdb::E_NOT_SUPPORT));
     if (!context->config.persist) {
-        RDB_NAPI_ASSERT_INT(
-            env, context->config.rootDir.empty(), std::make_shared<InnerError>(NativeRdb::E_NOT_SUPPORT));
+        RDB_NAPI_ASSERT_INT(env, context->config.rootDir.empty(),
+            std::make_shared<InnerError>(NativeRdb::E_NOT_SUPPORT));
     }
 
     auto err = GetRealPath(env, argv[0], context->param, context->config);
@@ -155,13 +153,15 @@ napi_value GetRdbStoreSync(napi_env env, napi_callback_info info)
     }
 
     if (err != nullptr && err->GetCode() == E_PARAM_ERROR) {
-        RDB_NAPI_ASSERT_INT(env, err == nullptr, std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS));
+        RDB_NAPI_ASSERT_INT(env, err == nullptr,
+            std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS));
     } else {
         RDB_NAPI_ASSERT_INT(env, err == nullptr, err);
     }
 
     DefaultOpenCallback callback;
-    context->proxy = RdbHelper::GetRdbStore(GetRdbStoreConfig(context->config, context->param), -1, callback, errCode);
+    context->proxy =
+        RdbHelper::GetRdbStore(GetRdbStoreConfig(context->config, context->param), -1, callback, errCode);
     RDB_NAPI_ASSERT_INT(env, errCode == OK, std::make_shared<InnerErrorExt>(errCode));
 
     napi_value result = RdbStoreProxy::NewInstance(env, context->proxy, context->param.isSystemApp);
@@ -215,9 +215,6 @@ napi_value DeleteRdbStore(napi_env env, napi_callback_info info)
     context->SetAction(env, info, input, exec, output);
 
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
-    if (context->isAsync_ != true) {
-        REPORT();
-    }
     return ASYNC_CALL(env, context);
 }
 
@@ -453,7 +450,6 @@ napi_value InitRdbHelper(napi_env env, napi_value exports)
         DECLARE_NAPI_FUNCTION_WITH_DATA("getRdbStore", GetRdbStore, ASYNC),
         DECLARE_NAPI_FUNCTION_WITH_DATA("getRdbStoreSync", GetRdbStoreSync, SYNC),
         DECLARE_NAPI_FUNCTION_WITH_DATA("deleteRdbStore", DeleteRdbStore, ASYNC),
-        DECLARE_NAPI_FUNCTION_WITH_DATA("deleteRdbStoreSync", DeleteRdbStore, SYNC),
         DECLARE_NAPI_FUNCTION_WITH_DATA("isVectorSupported", IsVectorSupported, SYNC),
         DECLARE_NAPI_FUNCTION_WITH_DATA("isTokenizerSupported", IsTokenizerSupported, SYNC),
         DECLARE_NAPI_FUNCTION_WITH_DATA("getInsertSqlInfo", GetInsertSqlInfo, SYNC),

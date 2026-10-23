@@ -12,13 +12,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <cstdint>
 #define LOG_TAG "JSCloudUtils"
 #include "js_cloud_utils.h"
 
 #include "js_proxy.h"
 #include "logger.h"
 #include "result_set.h"
-#include "result_set_bridge.h"
 
 #define NAPI_CALL_RETURN_ERR(call, ret)  \
     ASSERT_RETURN((call) == napi_ok, ret)
@@ -30,6 +30,10 @@
         }                        \
     } while (0)
 
+
+namespace OHOS::DataShare {
+class ResultSetBridge;
+}
 namespace OHOS::AppDataMgrJsKit {
 namespace JSUtils {
 using namespace OHOS::Rdb;
@@ -182,6 +186,55 @@ int32_t Convert2Value(napi_env env, napi_value input, ClearConfig &output)
         return napi_invalid_arg;
     }
     NAPI_CALL_RETURN_ERR(GetNamedProperty(env, input, "dbInfo", output.dbInfo), napi_invalid_arg);
+    return napi_ok;
+}
+
+template<>
+int32_t Convert2Value(napi_env env, napi_value input, BundleInfo &output)
+{
+    napi_valuetype type = napi_undefined;
+    napi_status status = napi_typeof(env, input, &type);
+    if (status != napi_ok || type != napi_object) {
+        LOG_ERROR("Invalid input type: status=%{public}d, type=%{public}d", status, type);
+        return napi_invalid_arg;
+    }
+    NAPI_CALL_RETURN_ERR(GetNamedProperty(env, input, "bundleName", output.bundleName), napi_invalid_arg);
+    if (output.bundleName.empty()) {
+        LOG_ERROR("bundleName is empty");
+        return napi_invalid_arg;
+    }
+    NAPI_CALL_RETURN_ERR(GetNamedProperty(env, input, "storeId", output.storeId, true), napi_invalid_arg);
+    return napi_ok;
+}
+
+template<>
+int32_t Convert2Value(napi_env env, napi_value input, CloudSyncConfig &output)
+{
+    napi_valuetype type = napi_undefined;
+    napi_status status = napi_typeof(env, input, &type);
+    if (status != napi_ok || type != napi_object) {
+        LOG_ERROR("Invalid input type: status=%{public}d, type=%{public}d", status, type);
+        return napi_invalid_arg;
+    }
+    NAPI_CALL_RETURN_ERR(GetNamedProperty(env, input, "mode", output.mode), napi_invalid_arg);
+    NAPI_CALL_RETURN_ERR(GetNamedProperty(env, input, "downloadOnly", output.isDownloadOnly, true), napi_invalid_arg);
+    NAPI_CALL_RETURN_ERR(GetNamedProperty(env, input, "enablePredicate", output.isEnablePredicate, true),
+        napi_invalid_arg);
+
+    napi_value predicatesValue = nullptr;
+    status = napi_get_named_property(env, input, "predicates", &predicatesValue);
+    if (status == napi_ok && !JSUtils::IsNull(env, predicatesValue)) {
+        std::shared_ptr<RdbPredicates> predicates = nullptr;
+        auto ret = Convert2Value(env, predicatesValue, predicates);
+        if (ret == napi_ok && predicates != nullptr) {
+            output.predicates = predicates;
+        }
+    }
+
+    if (output.isEnablePredicate && output.predicates == nullptr) {
+        LOG_ERROR("isEnablePredicate is true but predicates is null");
+        return napi_invalid_arg;
+    }
     return napi_ok;
 }
 
@@ -341,6 +394,18 @@ napi_value Convert2JSValue(napi_env env, const DistributedRdb::Statistic &value)
 }
 
 template<>
+napi_value Convert2JSValue(napi_env env, const int32_t &value)
+{
+    std::vector<napi_property_descriptor> descriptors = {
+        DECLARE_JS_PROPERTY(env, "mode", value),
+    };
+    napi_value object = nullptr;
+    NAPI_CALL_RETURN_ERR(
+        napi_create_object_with_properties(env, &object, descriptors.size(), descriptors.data()), object);
+    return object;
+}
+
+template<>
 napi_value Convert2JSValue(napi_env env, const DistributedRdb::TableDetail &value)
 {
     std::vector<napi_property_descriptor> descriptors = {
@@ -361,6 +426,7 @@ napi_value Convert2JSValue(napi_env env, const DistributedRdb::ProgressDetail &v
         DECLARE_JS_PROPERTY(env, "schedule", value.progress),
         DECLARE_JS_PROPERTY(env, "code", value.code),
         DECLARE_JS_PROPERTY(env, "details", value.details),
+        DECLARE_JS_PROPERTY(env, "message", value.message),
     };
 
     napi_value object = nullptr;

@@ -37,8 +37,22 @@
 namespace OHOS {
 class ExecutorPool;
 namespace NativeRdb {
+class TmpFileGuard {
+public:
+    explicit TmpFileGuard(const std::string &path);
+    ~TmpFileGuard();
+
+private:
+    std::string path_;
+};
 class ConnectionPool : public std::enable_shared_from_this<ConnectionPool> {
 public:
+    enum ConnType:uint32_t {
+        READ = 1,
+        WRITE = 2,
+        TRANS = 4,
+        TEMP = 8
+    };
     using SharedConn = std::shared_ptr<Connection>;
     using SharedConns = std::vector<SharedConn>;
     static constexpr std::chrono::milliseconds INVALID_TIME = std::chrono::milliseconds(0);
@@ -49,11 +63,11 @@ public:
     static std::pair<RebuiltType, std::shared_ptr<ConnectionPool>> HandleDataCorruption(
         std::shared_ptr<RdbStoreConfig> configHolder, const RdbStoreConfig &storeConfig, int &errCode);
     std::pair<int32_t, std::shared_ptr<Connection>> CreateTransConn(bool limited = true);
-    SharedConn AcquireConnection(bool isReadOnly);
+    SharedConn AcquireConnection(bool isReadOnly, std::chrono::milliseconds ms = INVALID_TIME);
     SharedConn Acquire(bool isReadOnly, std::chrono::milliseconds ms = INVALID_TIME);
     // this interface is only provided for resultSet
     SharedConn AcquireRef(bool isReadOnly, std::chrono::milliseconds ms = INVALID_TIME);
-    std::pair<SharedConn, SharedConns> AcquireAll(int32_t time);
+    std::pair<SharedConn, SharedConns> AcquireAll(std::chrono::milliseconds ms);
     std::pair<int32_t, SharedConn> DisableWal();
     int32_t EnableWal();
     int32_t Dump(bool isWriter, const char *header);
@@ -63,7 +77,8 @@ public:
     int ReopenConns();
     int ConfigLocale(const std::string &localeStr);
     int ChangeDbFileForRestore(const std::string &newPath, const std::string &backupPath,
-        const std::vector<uint8_t> &newKey, std::shared_ptr<SlaveStatus> slaveStatus);
+        const std::vector<uint8_t> &newKey, std::shared_ptr<SlaveStatus> slaveStatus,
+        const bool isForceRestore = false);
     int Rekey(const RdbStoreConfig::CryptoParam &cryptoParam);
     std::stack<BaseTransaction> &GetTransactionStack();
     std::mutex &GetTransactionStackMutex();
@@ -72,6 +87,18 @@ public:
     void CloseAllConnections();
     bool IsInTransaction();
     void SetInTransaction(bool isInTransaction);
+
+    void Interrupt(uint32_t type);
+    std::pair<int32_t, SharedConn> CreateConn(bool isWriter, const RdbStoreConfig &config);
+    // Disables the transaction container (blocks new transaction connection creation) and
+    // waits up to timeout for all in-flight transaction connections to be returned.
+    // On success returns {E_OK, heldConns}; caller must keep heldConns alive until backup
+    // finishes, then call EnableTrans(). To force-destroy the held conns, set each conn
+    // non-recyclable via SetIsRecyclable(false) before destructing heldConns.
+    // On timeout returns {E_DATABASE_BUSY, {}}; the container has been auto-re-enabled.
+    std::pair<int32_t, SharedConns> AcquireAndDisableTrans(std::chrono::milliseconds timeout);
+    // Re-enables the transaction container. Pair with AcquireAndDisableTrans.
+    void EnableTrans();
     SharedConn AcquireById(bool isReadOnly, int32_t id);
 
 private:
@@ -95,6 +122,7 @@ private:
         static constexpr int32_t MAX_RIGHT = 0x4FFFFFFF;
         static constexpr int32_t MIN_TRANS_ID = 10000;
         bool disable_ = true;
+        bool extending_ = false;
         int max_ = 0;
         int total_ = 0;
         int count_ = 0;
@@ -112,8 +140,8 @@ private:
         int32_t SetTokenizer(Tokenizer tokenizer);
         std::pair<int, std::shared_ptr<ConnNode>> Acquire(std::chrono::milliseconds milliS);
         std::pair<bool, std::list<std::shared_ptr<ConnNode>>> AcquireAll(std::chrono::milliseconds milliS);
-        std::pair<int32_t, std::shared_ptr<ConnNode>> Create();
         void InitMembers(Creator creator, int32_t max, int32_t timeout, bool disable);
+        int Interrupt();
 
         void Disable();
         void Enable();
@@ -125,11 +153,19 @@ private:
         int32_t Dump(const char *header, int32_t count);
         int32_t ClearUnusedTrans(std::shared_ptr<ConnectionPool> pool);
         std::shared_ptr<ConnNode> AcquireById(int32_t id);
+        std::pair<int32_t, std::shared_ptr<ConnNode>> Create(bool isWriter, const RdbStoreConfig &config);
 
     private:
         int32_t ExtendNode();
+        int32_t ExtendNode(std::unique_lock<std::mutex> &lock);
+        int32_t AcquireNode(std::unique_lock<std::mutex> &lock,
+            std::chrono::milliseconds interval);
+        int32_t AddNode(int32_t errCode, std::shared_ptr<Connection> connection);
+        void WaitForExtension(std::unique_lock<std::mutex> &lock);
         int32_t RelDetails(std::shared_ptr<ConnNode> node);
     };
+
+    std::pair<int32_t, SharedConns> AcquireContainer(Container &container, std::chrono::milliseconds remain);
 
     explicit ConnectionPool(std::shared_ptr<RdbStoreConfig> configHolder, const RdbStoreConfig &storeConfig);
     std::pair<int32_t, std::shared_ptr<Connection>> Init(bool isAttach = false, bool needWriter = false);
@@ -137,8 +173,13 @@ private:
     std::shared_ptr<Connection> Convert2AutoConn(std::shared_ptr<ConnNode> node, bool isTrans = false);
     void ReleaseNode(std::shared_ptr<ConnNode> node, bool reuse = true);
     int RestoreByDbSqliteType(const std::string &newPath, const std::string &backupPath,
-        std::shared_ptr<SlaveStatus> slaveStatus);
+        std::shared_ptr<SlaveStatus> slaveStatus, const bool isForceRestore);
     int RestoreMasterDb(const std::string &newPath, const std::string &backupPath);
+    int ValidateAndPruneDb(const std::string &sourcePath);
+    bool TryRestoreByRename(const std::string &backupPath, const std::string &newPath);
+    int RestoreByCopy(const std::string &newPath, const std::string &backupPath);
+    int ReopenRestoredDb();
+    static void CleanRestoreTempFile(const std::string &dbPath);
     bool CheckIntegrity(const std::string &dbPath);
     void DelayClearTrans();
     void ClearCache();
@@ -159,6 +200,7 @@ private:
     Container writers_;
     Container readers_;
     Container trans_;
+    Container temps_;
     int32_t maxReader_ = 0;
 
     std::stack<BaseTransaction> transactionStack_;
@@ -168,6 +210,7 @@ private:
     bool transactionUsed_;
     bool isAttach_ = false;
     std::atomic<bool> isInTransaction_ = false;
+    std::atomic<bool> transEnable_ = true;
     std::atomic<uint32_t> transCount_ = 0;
     std::atomic<std::chrono::steady_clock::time_point> failedTime_;
 };

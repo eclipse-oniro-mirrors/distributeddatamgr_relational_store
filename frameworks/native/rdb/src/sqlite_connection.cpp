@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022 Huawei Device Co., Ltd.
+ * Copyright (c) 2022-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -29,18 +29,23 @@
 
 #include "global_resource.h"
 #include "logger.h"
+#include "rdb_audit_logger_manager.h"
+#include "rdb_db_logger_manager.h"
 #include "rdb_errno.h"
 #include "rdb_fault_hiview_reporter.h"
 #include "rdb_icu_manager.h"
 #include "rdb_local_db_observer.h"
 #include "rdb_manager.h"
+#include "rdb_platform.h"
 #include "rdb_security_manager.h"
 #include "rdb_service.h"
 #include "rdb_sql_log.h"
 #include "rdb_sql_statistic.h"
+#include "rdb_sql_utils.h"
 #include "rdb_store_config.h"
-#include "relational_store_client.h"
 #include "rdb_time_utils.h"
+#include "relational/relational_store_sqlite_ext.h"
+#include "relational_store_client.h"
 #include "sqlite3.h"
 #include "sqlite_default_function.h"
 #include "sqlite_errno.h"
@@ -48,11 +53,8 @@
 #include "sqlite_utils.h"
 #include "string_utils.h"
 #include "suspender.h"
-#include "value_object.h"
-#if !defined(CROSS_PLATFORM)
-#include "relational/relational_store_sqlite_ext.h"
-#endif
 #include "task_executor.h"
+#include "value_object.h"
 
 namespace OHOS {
 namespace NativeRdb {
@@ -61,6 +63,11 @@ using namespace std::chrono;
 using RdbKeyFile = RdbSecurityManager::KeyFileType;
 using Reportor = RdbFaultHiViewReporter;
 constexpr const char *INTEGRITIES[] = { nullptr, "PRAGMA quick_check", "PRAGMA integrity_check" };
+constexpr const char *QUERY_TABLE_COUNT_SQL = "SELECT COUNT(*) FROM sqlite_master WHERE type='table'";
+constexpr const char *QUERY_USER_TABLE_COUNT_SQL = "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+    " AND NAME NOT IN ('naturalbase_rdb_aux_metadata', 'ddms_data_search_aux_config',"
+    " 'sqlite_stat1', 'sqlite_sequence')";
+constexpr const char *QUERY_INDEX_COUNT_SQL = "SELECT COUNT(*) FROM sqlite_master WHERE type='index'";
 constexpr SqliteConnection::Suffix SqliteConnection::FILE_SUFFIXES[];
 constexpr int SqliteConnection::DEFAULT_BUSY_TIMEOUT_MS;
 constexpr int SqliteConnection::BACKUP_PAGES_PRE_STEP; // 1024 * 4 * 12800 == 50m
@@ -76,7 +83,6 @@ constexpr uint32_t SqliteConnection::WAL_INDEX;
 constexpr int32_t SERVICE_GID = 3012;
 constexpr int32_t BINLOG_FILE_REPLAY_LIMIT = 50;
 constexpr int64_t BINLOG_REPLAY_REPORT_TIME = 15 * 60 * 1000; // ms
-constexpr char const *SUFFIX_BINLOG = "_binlog/";
 ConcurrentMap<uint64_t, Connection::ReplayCallBack> SqliteConnection::replayCallback_ = {};
 __attribute__((used))
 const int32_t SqliteConnection::regCreator_ = Connection::RegisterCreator(DB_SQLITE, SqliteConnection::Create);
@@ -84,6 +90,9 @@ __attribute__((used))
 const int32_t SqliteConnection::regRepairer_ = Connection::RegisterRepairer(DB_SQLITE, SqliteConnection::Repair);
 __attribute__((used))
 const int32_t SqliteConnection::regDeleter_ = Connection::RegisterDeleter(DB_SQLITE, SqliteConnection::Delete);
+__attribute__((used))
+const int32_t SqliteConnection::regRenamer_ =
+    Connection::RegisterRenamer(DB_SQLITE, SqliteConnection::Rename);
 __attribute__((used))
 const int32_t SqliteConnection::regCollector_ = Connection::RegisterCollector(DB_SQLITE, SqliteConnection::Collect);
 __attribute__((used)) const int32_t SqliteConnection::regGetDbFileser_ =
@@ -108,14 +117,40 @@ std::pair<int32_t, std::shared_ptr<Connection>> SqliteConnection::Create(const R
 int32_t SqliteConnection::Delete(const RdbStoreConfig &config)
 {
     auto path = config.GetPath();
-    auto binlogFolder = GetBinlogFolderPath(path);
+    auto binlogFolder = SqliteUtils::GetBinlogFolderPath(config);
     size_t num = SqliteUtils::DeleteFolder(binlogFolder);
-    if (num > 0 && IsSupportBinlog(config)) {
+    if (num > 0 && SqliteUtils::IsSupportBinlog(config)) {
+        LOG_INFO("removed %{public}zu binlog related items", num);
+    }
+    auto slavePath = SqliteUtils::GetSlavePath(config);
+    Delete(slavePath);
+    Delete(path);
+    return E_OK;
+}
+
+int32_t SqliteConnection::Rename(const RdbStoreConfig &config, const std::string &tmpPath,
+    const std::string &backupPath)
+{
+    auto path = config.GetPath();
+    // delete aux files (not db) before rename
+    for (const auto &suffix : FILE_SUFFIXES) {
+        if (suffix.suffix_[0] != '\0') {
+            SqliteUtils::DeleteFile(path + suffix.suffix_);
+        }
+    }
+    if (!SqliteUtils::RenameFile(tmpPath, path)) {
+        return E_ERROR;
+    }
+    // delete binlog after rename success (avoid losing binlog if interrupted before rename)
+    auto binlogFolder = SqliteUtils::GetBinlogFolderPath(config);
+    size_t num = SqliteUtils::DeleteFolder(binlogFolder);
+    if (num > 0 && SqliteUtils::IsSupportBinlog(config)) {
         LOG_INFO("removed %{public}zu binlog related items", num);
     }
     auto slavePath = SqliteUtils::GetSlavePath(path);
-    Delete(slavePath);
-    Delete(path);
+    if (slavePath != backupPath) {
+        Delete(slavePath);
+    }
     return E_OK;
 }
 
@@ -146,7 +181,7 @@ std::map<std::string, Connection::Info> SqliteConnection::Collect(const RdbStore
         }
     }
     RdbSecurityManager::KeyFiles keyFiles(path);
-    std::string keyPath =  keyFiles.GetKeyFile(RdbSecurityManager::PUB_KEY_FILE);
+    std::string keyPath = keyFiles.GetKeyFile(RdbSecurityManager::PUB_KEY_FILE);
     std::pair<int32_t, RdbDebugInfo> fileInfo = SqliteUtils::Stat(keyPath);
     if (fileInfo.first == E_OK) {
         collection.insert(std::pair{ "key", fileInfo.second });
@@ -177,12 +212,14 @@ std::vector<std::string> SqliteConnection::GetDbFiles(const RdbStoreConfig &conf
     if (config.GetHaMode() == HAMode::SINGLE) {
         return dbFiles;
     }
-    path = SqliteUtils::GetSlavePath(path);
+    path = SqliteUtils::GetSlavePath(config);
     for (auto &suffix : FILE_SUFFIXES) {
         auto file = path + suffix.suffix_;
         struct stat fileStat;
         if (stat(file.c_str(), &fileStat) == 0) {
-            dbFiles.push_back(StringUtils::ExtractFileName(file));
+            // Push the full path: with a custom replicaPath the replica dir differs from
+            // the master dir, so the file name alone cannot be located by the caller.
+            dbFiles.push_back(file);
         }
     }
     return dbFiles;
@@ -199,7 +236,6 @@ std::pair<int32_t, std::shared_ptr<SqliteConnection>> SqliteConnection::CreateSl
     const RdbStoreConfig &config, SlaveOpenPolicy slaveOpenPolicy)
 {
     std::pair<int32_t, std::shared_ptr<SqliteConnection>> result = { E_ERROR, nullptr };
-    auto &[errCode, conn] = result;
     std::map<std::string, DebugInfo> bugInfo = Connection::Collect(config);
     bool isSlaveExist = access(config.GetPath().c_str(), F_OK) == 0;
     bool isSlaveLockExist = SqliteUtils::IsSlaveInterrupted(config_.GetPath());
@@ -212,22 +248,38 @@ std::pair<int32_t, std::shared_ptr<SqliteConnection>> SqliteConnection::CreateSl
         config.GetRoleType(), config.IsReadOnly(),
         SqliteUtils::FormatDebugInfoBrief(bugInfo, SqliteUtils::Anonymous(config.GetName())).c_str(),
         SqliteUtils::FormatDebugInfoBrief(Connection::Collect(config_), "master").c_str(), isSlaveExist,
-        isSlaveLockExist, hasFailure, walOverLimit, IsSupportBinlog(config_));
-    if (config.GetHaMode() == HAMode::MANUAL_TRIGGER && (slaveOpenPolicy == SlaveOpenPolicy::OPEN_IF_DB_VALID &&
-        (!isSlaveExist || isSlaveLockExist || hasFailure || walOverLimit))) {
+        isSlaveLockExist, hasFailure, walOverLimit, SqliteUtils::IsSupportBinlog(config_));
+    if (config.GetHaMode() == HAMode::MANUAL_TRIGGER &&
+        (slaveOpenPolicy == SlaveOpenPolicy::OPEN_IF_DB_VALID &&
+            (!isSlaveExist || isSlaveLockExist || hasFailure || walOverLimit))) {
         if (walOverLimit) {
-            SqliteUtils::SetSlaveInvalid(config_.GetPath());
+            SqliteUtils::SetSlaveInvalid(config_.GetPath(), SqliteUtils::SlaveInvalidReason::OPEN_WAL_OVER_LIMIT);
             Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_WAL_OVER_LIMIT, E_SQLITE_ERROR,
                 config.GetBundleName(), "ErrorType: slaveWalOverLimit"));
         }
         return result;
     }
 
+    if (!SqliteUtils::IsValidReplicaPath(config.GetReplicaPath())) {
+        Reportor::ReportSlaveInconsistent(config_, "slave open failed, invalid replica path");
+        SqliteUtils::SetSlaveInvalid(config_.GetPath(), SqliteUtils::SlaveInvalidReason::OPEN_FAILED);
+        LOG_WARN("invalid replicaPath, create slave connection failed:%{public}s",
+            SqliteUtils::Anonymous(config.GetReplicaPath()).c_str());
+        return result;
+    }
+
+    return InnerOpenSlave(config);
+}
+
+std::pair<int32_t, std::shared_ptr<SqliteConnection>> SqliteConnection::InnerOpenSlave(const RdbStoreConfig &config)
+{
+    std::pair<int32_t, std::shared_ptr<SqliteConnection>> result = { E_ERROR, nullptr };
+    auto &[errCode, conn] = result;
     std::shared_ptr<SqliteConnection> connection = std::make_shared<SqliteConnection>(config, true, true);
-    connection->SetIsSupportBinlog(IsSupportBinlog(config_));
+    connection->SetIsSupportBinlog(SqliteUtils::IsSupportBinlog(config_));
     errCode = connection->InnerOpen(config);
     if (errCode != E_OK) {
-        SqliteUtils::SetSlaveInvalid(config_.GetPath());
+        SqliteUtils::SetSlaveInvalid(config_.GetPath(), SqliteUtils::SlaveInvalidReason::OPEN_FAILED);
         if (errCode == E_SQLITE_CORRUPT) {
             DeleteCorruptSlave(config.GetPath());
             // trigger mode does not require rebuild the slave
@@ -251,7 +303,7 @@ std::pair<int32_t, std::shared_ptr<SqliteConnection>> SqliteConnection::CreateSl
 
 RdbStoreConfig SqliteConnection::GetSlaveRdbStoreConfig(const RdbStoreConfig &rdbConfig)
 {
-    RdbStoreConfig rdbStoreConfig(SqliteUtils::GetSlavePath(rdbConfig.GetPath()));
+    RdbStoreConfig rdbStoreConfig(SqliteUtils::GetSlavePath(rdbConfig));
     rdbStoreConfig.SetEncryptStatus(rdbConfig.IsEncrypt());
     rdbStoreConfig.SetSearchable(rdbConfig.IsSearchable());
     rdbStoreConfig.SetIsVector(rdbConfig.IsVector());
@@ -278,7 +330,28 @@ RdbStoreConfig SqliteConnection::GetSlaveRdbStoreConfig(const RdbStoreConfig &rd
     rdbStoreConfig.SetHaMode(rdbConfig.GetHaMode());
 
     rdbStoreConfig.SetCryptoParam(rdbConfig.GetCryptoParam());
+    rdbStoreConfig.SetLocalOnly(rdbConfig.IsLocalOnly());
+    rdbStoreConfig.SetReplicaPath(rdbConfig.GetReplicaPath());
     return rdbStoreConfig;
+}
+
+int SqliteConnection::CheckDbNotExist(const RdbStoreConfig &config, const std::string &dbPath)
+{
+    bool isDbFileExist = access(dbPath.c_str(), F_OK) == 0;
+    if (!isDbFileExist && !config.IsCreateNecessary()) {
+        int savedErrno = errno;
+        auto [blockedPath, msg] = SqliteUtils::DiagnoseAccessFailure(dbPath);
+        LOG_ERROR(
+            "db not exist, dbPath=%{public}s, errno=%{public}d, blockedPath=%{public}s, "
+            "blockedPathLen=%{public}zu, %{public}s",
+            SqliteUtils::Anonymous(dbPath).c_str(), savedErrno,
+            SqliteUtils::Anonymous(blockedPath).c_str(), blockedPath.size(), msg.c_str());
+        Reportor::ReportFault(
+            RdbFaultDbFileEvent(RdbFaultType::FT_EX_FILE, E_DB_NOT_EXIST, config,
+                "db not exist, errno=" + std::to_string(savedErrno) + ", blockedPath=" + blockedPath + ", " + msg));
+        return E_DB_NOT_EXIST;
+    }
+    return E_OK;
 }
 
 int SqliteConnection::InnerOpen(const RdbStoreConfig &config)
@@ -290,14 +363,10 @@ int SqliteConnection::InnerOpen(const RdbStoreConfig &config)
     }
     SetTokenizer(config);
 
-#if !defined(WINDOWS_PLATFORM) && !defined(MAC_PLATFORM)
-    bool isDbFileExist = access(dbPath.c_str(), F_OK) == 0;
-    if (!isDbFileExist && (!config.IsCreateNecessary())) {
-        Reportor::ReportFault(RdbFaultDbFileEvent(RdbFaultType::FT_EX_FILE, E_DB_NOT_EXIST, config, "db not exist"));
-        LOG_ERROR("db not exist errno is %{public}d", errno);
-        return E_DB_NOT_EXIST;
+    errCode = CheckDbNotExist(config, dbPath);
+    if (errCode != E_OK) {
+        return errCode;
     }
-#endif
     isReadOnly_ = !isWriter_ || config.IsReadOnly();
     uint32_t openFileFlags = config.IsReadOnly() ? (SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX)
                                                  : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX);
@@ -319,23 +388,42 @@ int SqliteConnection::InnerOpen(const RdbStoreConfig &config)
     }
 
     if (isWriter_) {
-        ValueObject checkResult{"ok"};
-        auto index = static_cast<uint32_t>(config.GetIntegrityCheck());
-        if (index < static_cast<uint32_t>(sizeof(INTEGRITIES) / sizeof(INTEGRITIES[0]))) {
-            auto sql = INTEGRITIES[index];
-            if (sql != nullptr) {
-                LOG_INFO("%{public}s : %{public}s, ", sql, SqliteUtils::Anonymous(config.GetName()).c_str());
-                std::tie(errCode, checkResult) = ExecuteForValue(sql);
-            }
-            if (errCode == E_OK && static_cast<std::string>(checkResult) != "ok") {
-                LOG_ERROR("%{public}s integrity check result is %{public}s, sql:%{public}s",
-                    SqliteUtils::Anonymous(config.GetName()).c_str(), static_cast<std::string>(checkResult).c_str(),
-                    SqliteUtils::SqlAnonymous(sql).c_str());
-                Reportor::ReportCorruptedOnce(Reportor::Create(config, errCode, static_cast<std::string>(checkResult)));
-            }
-        }
+        CheckIntegrityOnOpen(config);
     }
     return E_OK;
+}
+
+void SqliteConnection::CheckIntegrityOnOpen(const RdbStoreConfig &config)
+{
+    ValueObject checkResult{ "ok" };
+    auto index = static_cast<uint32_t>(config.GetIntegrityCheck());
+    if (index >= static_cast<uint32_t>(sizeof(INTEGRITIES) / sizeof(INTEGRITIES[0]))) {
+        return;
+    }
+    auto sql = INTEGRITIES[index];
+    if (sql == nullptr) {
+        return;
+    }
+    LOG_INFO("%{public}s : %{public}s, ", sql, SqliteUtils::Anonymous(config.GetName()).c_str());
+    int errCode = E_OK;
+    std::tie(errCode, checkResult) = ExecuteForValue(sql);
+    if (config.IsAuditEnabled()) {
+        RdbAuditLoggerManager::GetInstance().OnPragma(
+            config.GetPath(), sql, errCode, static_cast<std::string>(checkResult));
+    }
+    if (errCode == E_OK && static_cast<std::string>(checkResult) != "ok") {
+        LOG_ERROR("%{public}s integrity check result is %{public}s, sql:%{public}s",
+            SqliteUtils::Anonymous(config.GetName()).c_str(), static_cast<std::string>(checkResult).c_str(),
+            SqliteUtils::SqlAnonymous(sql).c_str());
+        auto event = Reportor::Create(config, errCode,
+            static_cast<std::string>(checkResult), true);
+        event.subCaseDesc = RdbSubCase::NON_FIRST_PAGE;
+        Reportor::ReportCorruptedOnce(event);
+        if (config.IsAuditEnabled()) {
+            RdbDbLoggerManager::GetInstance().RecordCorrupt(
+                config.GetPath(), errCode, 0, static_cast<std::string>(checkResult));
+        }
+    }
 }
 
 int32_t SqliteConnection::OpenDatabase(const std::string &dbPath, int openFileFlags)
@@ -351,16 +439,26 @@ int32_t SqliteConnection::OpenDatabase(const std::string &dbPath, int openFileFl
             return E_SQLITE_CORRUPT;
         }
         if (errCode == SQLITE_CANTOPEN) {
-            std::pair<int32_t, RdbDebugInfo> fileInfo = SqliteUtils::Stat(dbPath);
-            if (fileInfo.first != E_OK) {
-                LOG_ERROR("The stat error, errno=%{public}d, parent dir modes: %{public}s", errno,
-                    SqliteUtils::GetParentModes(dbPath).c_str());
-            }
-            Reportor::ReportFault(RdbFaultDbFileEvent(RdbFaultType::FT_OPEN, E_SQLITE_CANTOPEN, config_,
+            auto [blockedPath, diagMsg] = SqliteUtils::DiagnoseAccessFailure(dbPath);
+            // stat the actual blocked segment; when a parent dir blocks access, stat(dbPath) would
+            // return zeros (unreachable), so stat blockedPath instead (fall back to dbPath if none blocked)
+            std::pair<int32_t, RdbDebugInfo> blockedInfo =
+                blockedPath.empty() ? SqliteUtils::Stat(dbPath) : SqliteUtils::Stat(blockedPath);
+            LOG_ERROR("fail to openDB, dbPath=%{public}s, errno=%{public}d, blockedPath=%{public}s, %{public}s, "
+                "[%{public}d,%{public}d,%{public}o]",
+                SqliteUtils::Anonymous(dbPath).c_str(), errno,
+                SqliteUtils::Anonymous(blockedPath).c_str(), diagMsg.c_str(),
+                blockedInfo.second.gid_, blockedInfo.second.uid_, blockedInfo.second.mode_);
+            RdbFaultDbFileEvent faultEvent(RdbFaultType::FT_OPEN, E_SQLITE_CANTOPEN, config_,
                 "failed to openDB errno[ " + std::to_string(errno) + "]," +
-                    SqliteUtils::GetFileStatInfo(fileInfo.second) +
-                    "parent dir modes:" + SqliteUtils::GetParentModes(dbPath),
-                true));
+                    SqliteUtils::GetFileStatInfo(blockedInfo.second) +
+                    "blockedPath=" + blockedPath + ", " + diagMsg +
+                    ", parent dir modes:" + SqliteUtils::GetParentModes(dbPath) +
+                    ", procUid:" + std::to_string(GetUid()) +
+                    ", procGid:" + std::to_string(GetGid()) +
+                    ", procUmask:" + std::to_string(SqliteUtils::GetProcUmask()), true);
+            faultEvent.SetSubCaseDesc(RdbSubCase::FILE_PERMISSION);
+            Reportor::ReportFault(faultEvent);
         }
 #if !defined(WINDOWS_PLATFORM) && !defined(MAC_PLATFORM)
         auto const pos = dbPath.find_last_of("\\/");
@@ -507,9 +605,14 @@ SqliteConnection::~SqliteConnection()
     }
 }
 
+std::string SqliteConnection::GetLastErrorMsg() const
+{
+    return std::string(sqlite3_errmsg(dbHandle_));
+}
+
 int32_t SqliteConnection::VerifyAndRegisterHook(const RdbStoreConfig &config)
 {
-    if (!isWriter_  || config_.IsEqualRegisterInfo(config)) {
+    if (!isWriter_ || config_.IsEqualRegisterInfo(config)) {
         return E_OK;
     }
     for (auto &eventInfo : onEventHandlers_) {
@@ -566,15 +669,15 @@ int32_t SqliteConnection::CheckReplicaIntegrity(const RdbStoreConfig &config)
         return ret;
     }
     connection->slaveConnection_ = conn;
-    if (IsSupportBinlog(config)) {
+    if (SqliteUtils::IsSupportBinlog(config)) {
         SqliteConnection::ReplayBinlog(config.GetPath(), conn, false);
     }
     return connection->VerifySlaveIntegrity();
 }
 
-int SqliteConnection::CheckReplicaForRestore()
+int SqliteConnection::CheckReplicaForRestore(const bool isForceRestore)
 {
-    return ExchangeVerify(true);
+    return ExchangeVerify(true, isForceRestore);
 }
 
 std::pair<int, std::shared_ptr<Statement>> SqliteConnection::CreateStatement(
@@ -603,7 +706,6 @@ std::pair<int, std::shared_ptr<Statement>> SqliteConnection::CreateStatementInne
     std::shared_ptr<Connection> conn, sqlite3 *db, bool isFromReplica, const std::string &returningSql)
 {
     std::shared_ptr<SqliteStatement> statement = std::make_shared<SqliteStatement>(&config_);
-    // When memory is not cleared, quick_check reads memory pages and detects damage but does not report it
     if (sql == INTEGRITIES[1] && db != nullptr && mode_ == JournalMode::MODE_WAL) {
         sqlite3_db_release_memory(db);
     }
@@ -612,7 +714,7 @@ std::pair<int, std::shared_ptr<Statement>> SqliteConnection::CreateStatementInne
         return { errCode, nullptr };
     }
     statement->conn_ = conn;
-    if (!isFromReplica && slaveConnection_ && IsWriter() && !IsSupportBinlog(config_) &&
+    if (!isFromReplica && slaveConnection_ && IsWriter() && !SqliteUtils::IsSupportBinlog(config_) &&
         !SqliteUtils::IsSlaveRestoring(config_.GetPath())) {
         auto slaveStmt = std::make_shared<SqliteStatement>();
         if (sql == INTEGRITIES[1] && dbHandle_ != nullptr && mode_ == JournalMode::MODE_WAL) {
@@ -623,7 +725,8 @@ std::pair<int, std::shared_ptr<Statement>> SqliteConnection::CreateStatementInne
         errCode = slaveStmt->Prepare(slaveConnection_->dbHandle_, sql);
         if (errCode != E_OK) {
             LOG_WARN("prepare slave stmt failed:%{public}d, app self can check the SQL", errCode);
-            SqliteUtils::SetSlaveInvalid(config_.GetPath());
+            Reportor::ReportSlaveInconsistent(config_, "slave prepare stmt failed");
+            SqliteUtils::SetSlaveInvalid(config_.GetPath(), SqliteUtils::SlaveInvalidReason::EXCHANGE_FAILED);
             return { E_OK, statement };
         }
         statement->slave_ = slaveStmt;
@@ -634,6 +737,26 @@ std::pair<int, std::shared_ptr<Statement>> SqliteConnection::CreateStatementInne
 bool SqliteConnection::IsWriter() const
 {
     return isWriter_;
+}
+
+bool SqliteConnection::IsSlaveAvailable() const
+{
+    if (!isWriter_ || config_.GetHaMode() == HAMode::SINGLE) {
+        return false;
+    }
+    return slaveConnection_ != nullptr && !SqliteUtils::IsSlaveInvalid(config_.GetPath());
+}
+
+void SqliteConnection::MigrateReplica(const std::string &staleSlavePath, bool isResetBinlog)
+{
+    LOG_INFO("migrate replica, delete stale default slave:%{public}s",
+        SqliteUtils::Anonymous(staleSlavePath).c_str());
+    Delete(staleSlavePath);
+    if (SqliteUtils::IsSupportBinlog(config_) && config_.GetHaMode() != HAMode::SINGLE && isResetBinlog) {
+        bool isNeedSetAcl = SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID) ||
+                            SqliteUtils::HasAccessAcl(SqliteUtils::GetSlavePath(config_), SERVICE_GID);
+        (void)ResetBinlog(isNeedSetAcl);
+    }
 }
 
 int SqliteConnection::SubscribeTableChanges(const Connection::Notifier &notifier)
@@ -736,24 +859,22 @@ int SqliteConnection::SetEncryptAgo(const RdbStoreConfig::CryptoParam &cryptoPar
         }
     }
 
-    auto errCode = ExecuteSql(std::string(GlobalExpr::CODEC_HMAC_ALGO_PREFIX) +
-                              SqliteUtils::HmacAlgoDescription(cryptoParam.hmacAlgo) +
-                              std::string(GlobalExpr::ALGO_SUFFIX));
+    auto errCode =
+        ExecuteSql(std::string(GlobalExpr::CODEC_HMAC_ALGO_PREFIX) +
+                   SqliteUtils::HmacAlgoDescription(cryptoParam.hmacAlgo) + std::string(GlobalExpr::ALGO_SUFFIX));
     if (errCode != E_OK) {
         LOG_ERROR("set codec hmac algo failed, err = %{public}d", errCode);
         return errCode;
     }
 
     errCode = ExecuteSql(std::string(GlobalExpr::CODEC_KDF_ALGO_PREFIX) +
-                         SqliteUtils::KdfAlgoDescription(cryptoParam.kdfAlgo) +
-                         std::string(GlobalExpr::ALGO_SUFFIX));
+                         SqliteUtils::KdfAlgoDescription(cryptoParam.kdfAlgo) + std::string(GlobalExpr::ALGO_SUFFIX));
     if (errCode != E_OK) {
         LOG_ERROR("set codec kdf algo failed, err = %{public}d", errCode);
         return errCode;
     }
 
-    errCode = ExecuteSql(
-        std::string(GlobalExpr::CODEC_PAGE_SIZE_PREFIX) + std::to_string(cryptoParam.cryptoPageSize));
+    errCode = ExecuteSql(std::string(GlobalExpr::CODEC_PAGE_SIZE_PREFIX) + std::to_string(cryptoParam.cryptoPageSize));
     if (errCode != E_OK) {
         LOG_ERROR("set codec page size failed, err = %{public}d", errCode);
         return errCode;
@@ -803,8 +924,8 @@ int SqliteConnection::Rekey(const RdbStoreConfig::CryptoParam &cryptoParam)
         return E_ERROR;
     }
     errCode = ExecuteSql(std::string(GlobalExpr::REKEY_HMAC_ALGO) +
-                              SqliteUtils::HmacAlgoDescription(config_.GetCryptoParam().hmacAlgo) +
-                              std::string(GlobalExpr::ALGO_SUFFIX));
+                         SqliteUtils::HmacAlgoDescription(config_.GetCryptoParam().hmacAlgo) +
+                         std::string(GlobalExpr::ALGO_SUFFIX));
     if (errCode != E_OK) {
         key.assign(key.size(), 0);
         LOG_ERROR("set codec hmac algo failed, err = %{public}d", errCode);
@@ -904,8 +1025,10 @@ int PrepareGenerateKey(const RdbStoreConfig &config, const RdbStoreConfig::Crypt
     if (errCode != E_OK) {
         config.ResetEncryptKey(oldKey);
         config.SetEncryptStatus(oldEncryptStatus);
+        oldKey.assign(oldKey.size(), 0);
         return errCode;
     }
+    oldKey.assign(oldKey.size(), 0);
     return E_OK;
 }
 
@@ -1007,8 +1130,9 @@ int SqliteConnection::SetEncrypt(const RdbStoreConfig &config)
             errCode = SetEncryptKey(newKey, config);
             if (errCode != E_OK) {
                 Reportor::ReportFault(RdbFaultDbFileEvent(RdbFaultType::FT_OPEN, E_SET_NEW_ENCRYPT_FAIL, config,
-                    "LOG:new key SetEncryptKey errcode= "+ std::to_string(errCode) +
-                    ",iter=" + std::to_string(config.GetIter()), true));
+                    "LOG:new key SetEncryptKey errcode= " + std::to_string(errCode) +
+                        ",iter=" + std::to_string(config.GetIter()),
+                    true));
             }
         }
         newKey.assign(newKey.size(), 0);
@@ -1020,7 +1144,8 @@ int SqliteConnection::SetEncrypt(const RdbStoreConfig &config)
                 bool sameKey = (key == config.GetEncryptKey()) || (newKey == config.GetEncryptKey());
                 Reportor::ReportFault(RdbFaultDbFileEvent(RdbFaultType::FT_OPEN, E_SET_SERVICE_ENCRYPT_FAIL, config,
                     "LOG:service key SetEncryptKey errcode=" + std::to_string(errCode) +
-                    ",iter=" + std::to_string(config.GetIter()) + ",samekey=" + std::to_string(sameKey), true));
+                        ",iter=" + std::to_string(config.GetIter()) + ",samekey=" + std::to_string(sameKey),
+                    true));
             }
             return errCode;
         }
@@ -1095,9 +1220,9 @@ int SqliteConnection::RegDefaultFunctions(sqlite3 *dbHandle)
     auto [funcs, funcCount] = SqliteFunctionRegistry::GetFunctions();
 
     for (size_t i = 0; i < funcCount; i++) {
-        const SqliteFunction& func = funcs[i];
-        int errCode = sqlite3_create_function_v2(dbHandle, func.name, func.numArgs,
-            SQLITE_UTF8 | SQLITE_DETERMINISTIC, nullptr, func.function, nullptr, nullptr, nullptr);
+        const SqliteFunction &func = funcs[i];
+        int errCode = sqlite3_create_function_v2(dbHandle, func.name, func.numArgs, SQLITE_UTF8 | SQLITE_DETERMINISTIC,
+            nullptr, func.function, nullptr, nullptr, nullptr);
         if (errCode != SQLITE_OK) {
             LOG_ERROR("register function %{public}s failed, errCode=0x%{public}x, errno=%{public}d", func.name,
                 errCode, errno);
@@ -1132,8 +1257,8 @@ int SqliteConnection::SetJournalMode(const RdbStoreConfig &config)
         if (errorCode != E_OK) {
             LOG_ERROR("SqliteConnection SetJournalMode: fail to set journal mode err=%{public}d", errorCode);
             Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_OPEN, E_DFX_SET_JOURNAL_FAIL, config_.GetBundleName(),
-                "PRAGMA journal_mode set fail: " +  std::to_string(errCode) + "," + std::to_string(errno) + "," +
-                config.GetJournalMode()));
+                "PRAGMA journal_mode set fail: " + std::to_string(errCode) + "," + std::to_string(errno) + "," +
+                    config.GetJournalMode()));
             return errorCode;
         }
 
@@ -1312,8 +1437,8 @@ int32_t SqliteConnection::SetTokenizer(Tokenizer tokenizer)
     }
     err = sqlite3_load_extension(dbHandle_, "libcustomtokenizer.z.so", nullptr, nullptr);
     if (err != SQLITE_OK) {
-        LOG_ERROR("load error. err=%{public}d, errno=%{public}d, errmsg:%{public}s", err, errno,
-            sqlite3_errmsg(dbHandle_));
+        LOG_ERROR(
+            "load error. err=%{public}d, errno=%{public}d, errmsg:%{public}s", err, errno, sqlite3_errmsg(dbHandle_));
     }
     int ret = sqlite3_db_config(
         dbHandle_, SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION, SqliteUtils::DISABLE_LOAD_EXTENSION, nullptr);
@@ -1325,15 +1450,11 @@ int32_t SqliteConnection::SetTokenizer(Tokenizer tokenizer)
 
 int SqliteConnection::CleanDirtyData(const std::string &table, uint64_t cursor)
 {
-    if (table.empty()) {
-        LOG_ERROR("table is empty");
-        return E_INVALID_ARGS;
-    }
     uint64_t tmpCursor = cursor == UINT64_MAX ? 0 : cursor;
     auto status = DropLogicDeletedData(dbHandle_, table, tmpCursor);
     LOG_INFO("status:%{public}d, table:%{public}s, cursor:%{public}" PRIu64 "", status,
         SqliteUtils::Anonymous(table).c_str(), cursor);
-    return status == DistributedDB::DBStatus::OK ? E_OK : E_ERROR;
+    return SqliteUtils::ConvertDBStatusNative(status);
 }
 
 int SqliteConnection::TryCheckPoint(bool timeout)
@@ -1348,13 +1469,14 @@ int SqliteConnection::TryCheckPoint(bool timeout)
             if (rc == E_SQLITE_CORRUPT) {
                 RdbStoreConfig slaveConfig(slaveConnection_->config_.GetPath());
                 DeleteCorruptSlave(slaveConfig.GetPath());
-                Reportor::ReportCorrupted(Reportor::Create(slaveConfig,
-                    SQLiteError::ErrNo(rc), "ErrorType: slaveCheckPoint"));
                 LOG_ERROR("slave CheckPoint failed err:%{public}d, errno:%{public}d", rc, errno);
             }
         }
     });
-    std::string walName = sqlite3_filename_wal(sqlite3_db_filename(dbHandle_, "main"));
+    auto [walErr, walName] = GetWalName();
+    if (walErr != E_OK) {
+        return E_ERROR;
+    }
     ssize_t size = SqliteUtils::GetFileSize(walName);
     if (size < 0) {
         LOG_ERROR("Invalid size for WAL:%{public}s size:%{public}zd", SqliteUtils::Anonymous(walName).c_str(), size);
@@ -1369,7 +1491,7 @@ int SqliteConnection::TryCheckPoint(bool timeout)
         return E_INNER_WARNING;
     }
 
-    (void)sqlite3_busy_timeout(dbHandle_, CHECKPOINT_TIME);
+    (void)sqlite3_busy_timeout(dbHandle_, isSlave_ && isSupportBinlog_ ? 0 : CHECKPOINT_TIME);
     int errCode = sqlite3_wal_checkpoint_v2(dbHandle_, nullptr, SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
     (void)sqlite3_busy_timeout(dbHandle_, DEFAULT_BUSY_TIMEOUT_MS);
     if (errCode != SQLITE_OK) {
@@ -1388,13 +1510,15 @@ int SqliteConnection::LimitWalSize()
         return E_OK;
     }
 
-    std::string walName = sqlite3_filename_wal(sqlite3_db_filename(dbHandle_, "main"));
+    auto [walErr, walName] = GetWalName();
+    if (walErr != E_OK) {
+        return walErr;
+    }
     ssize_t fileSize = SqliteUtils::GetFileSize(walName);
     if (fileSize < 0 || fileSize > config_.GetWalLimitSize()) {
         std::stringstream ss;
         ss << "The WAL file size exceeds the limit,name=" << SqliteUtils::Anonymous(walName).c_str()
-            << ",file size=" << fileSize
-            << ",limit size=" << config_.GetWalLimitSize();
+           << ",file size=" << fileSize << ",limit size=" << config_.GetWalLimitSize();
         LOG_ERROR("%{public}s", ss.str().c_str());
         Reportor::ReportFault(RdbFaultDbFileEvent(RdbFaultType::FT_OPEN, E_WAL_SIZE_OVER_LIMIT, config_, ss.str()));
         return E_WAL_SIZE_OVER_LIMIT;
@@ -1445,6 +1569,9 @@ int32_t SqliteConnection::Backup(const std::string &databasePath, const std::vec
                 return errCode;
             }
             slaveConnection_ = conn;
+            if (config_.GetHaMode() == HAMode::MANUAL_TRIGGER) {
+                (void)SqliteUtils::MigrateBinlogFolder(config_);
+            }
         }
         return ExchangeSlaverToMaster(false, verifyDb, slaveStatus);
     }
@@ -1472,9 +1599,9 @@ int32_t SqliteConnection::Backup(const std::string &databasePath, const std::vec
 
 int32_t SqliteConnection::Restore(
     const std::string &databasePath, const std::vector<uint8_t> &destEncryptKey,
-    std::shared_ptr<SlaveStatus> slaveStatus)
+    std::shared_ptr<SlaveStatus> slaveStatus, const bool isForceRestore)
 {
-    return ExchangeSlaverToMaster(true, true, slaveStatus);
+    return ExchangeSlaverToMaster(true, true, slaveStatus, isForceRestore);
 };
 
 int SqliteConnection::LoadExtension(const RdbStoreConfig &config, sqlite3 *dbHandle)
@@ -1531,10 +1658,12 @@ int SqliteConnection::SetServiceKey(const RdbStoreConfig &config, int32_t errCod
     param.type_ = config.GetDistributedType();
     param.isEncrypt_ = config.IsEncrypt();
     param.isAutoClean_ = config.GetAutoClean();
+    param.isAutoCleanDevice_ = config.GetAutoCleanDevice();
     param.isSearchable_ = config.IsSearchable();
     param.haMode_ = config.GetHaMode();
     param.password_ = {};
     param.subUser_ = config.GetSubUser();
+    param.isLocalOnly_ = config.IsLocalOnly();
     std::vector<std::vector<uint8_t>> keys;
     auto [svcErr, service] = DistributedRdb::RdbManager::GetInstance().GetRdbService(param);
     if (svcErr != E_OK || service == nullptr) {
@@ -1558,43 +1687,78 @@ int SqliteConnection::SetServiceKey(const RdbStoreConfig &config, int32_t errCod
     return errCode;
 }
 
-int SqliteConnection::ExchangeSlaverToMaster(bool isRestore, bool verifyDb, std::shared_ptr<SlaveStatus> curStatus)
+int SqliteConnection::ExchangeSlaverToMaster(bool isRestore, bool verifyDb, std::shared_ptr<SlaveStatus> curStatus,
+    const bool isForceRestore)
 {
     bool isNeedSetAcl = SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID) ||
-                        SqliteUtils::HasAccessAcl(SqliteUtils::GetSlavePath(config_.GetPath()), SERVICE_GID);
+                        SqliteUtils::HasAccessAcl(SqliteUtils::GetSlavePath(config_), SERVICE_GID);
     *curStatus = SlaveStatus::BACKING_UP;
-    int err = verifyDb ? ExchangeVerify(isRestore) : E_OK;
+    int err = verifyDb ? ExchangeVerify(isRestore, isForceRestore) : E_OK;
     if (err != E_OK) {
+        if (isRestore) {
+            RdbStoreConfig slaveCfg(SqliteUtils::GetSlavePath(config_));
+            auto event = Reportor::Create(slaveCfg, E_DFX_MASTER_SLAVE_BOTH_ABNORMAL,
+                "master corrupt and slave corrupt on restore", false, true);
+            event.subCaseDesc = RdbSubCase::BOTH_FAIL;
+            Reportor::ReportCorruptedOnce(event);
+        }
+        ReleaseTempSlaveConnection();
         *curStatus = SlaveStatus::UNDEFINED;
         return err;
     }
-
+    if (isRestore && verifyDb && isForceRestore) {
+        (void)SqliteNativeCorruptedBackup(curStatus);
+    }
     err = SqliteNativeBackup(isRestore, curStatus, isNeedSetAcl);
     if (err != E_OK) {
+        ReleaseTempSlaveConnection();
         return err;
     }
-    if (!isRestore && IsSupportBinlog(config_) && config_.GetHaMode() != HAMode::SINGLE) {
-        LOG_INFO("reset binlog start");
-        sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
-        SetBinlog();
-        err = sqlite3_clean_binlog(dbHandle_, BinlogFileCleanModeE::BINLOG_FILE_CLEAN_ALL_MODE);
-        if (err != SQLITE_OK) {
-            sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
-            SqliteUtils::SetSlaveInvalid(config_.GetPath());
-        }
-        if (isNeedSetAcl) {
-            std::string binlogDir = config_.GetPath() + SUFFIX_BINLOG;
-            bool setBinlog = SqliteUtils::SetDbDirGid(binlogDir, SERVICE_GID, true);
-            if (!setBinlog) {
-                LOG_ERROR("SetBinlog fail, bundleName is %{public}s, store is %{public}s.",
-                    config_.GetBundleName().c_str(), SqliteUtils::Anonymous(config_.GetName()).c_str());
-            }
-        }
-        LOG_INFO("reset binlog finished, %{public}d", err);
+    if (isRestore && isForceRestore) {
+        SqliteUtils::SetSlaveValid(config_.GetPath());
+    }
+    if (!isRestore && SqliteUtils::IsSupportBinlog(config_) && config_.GetHaMode() != HAMode::SINGLE) {
+        (void)ResetBinlog(isNeedSetAcl);
     }
     return E_OK;
 }
 
+int SqliteConnection::ResetBinlog(bool isNeedSetAcl)
+{
+    LOG_INFO("reset binlog start");
+    sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
+    SetBinlog();
+    int err = SQLITE_OK;
+    if (IsRowForSearch()) {
+        err = sqlite3_clean_binlog(dbHandle_, BinlogFileCleanModeE::BINLOG_FILE_CLEAN_DONATED_MODE);
+        if (err != SQLITE_OK) {
+            LOG_WARN("clean donated data failed:%{public}d", err);
+            return err;
+        }
+        err = sqlite3_reset_hwm_binlog(dbHandle_, BinlogReadModeE::BINLOG_REPLAY_MODE);
+        if (err != SQLITE_OK) {
+            LOG_WARN("reset hwm binlog failed:%{public}d", err);
+            return err;
+        }
+    } else {
+        err = sqlite3_clean_binlog(dbHandle_, BinlogFileCleanModeE::BINLOG_FILE_CLEAN_ALL_MODE);
+        if (err != SQLITE_OK) {
+            LOG_ERROR("clean all data failed:%{public}d", err);
+            sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
+            Reportor::ReportSlaveInconsistent(config_, "slave backup verify failed");
+            SqliteUtils::SetSlaveInvalid(config_.GetPath(), SqliteUtils::SlaveInvalidReason::BACKUP_VERIFY_FAILED);
+        }
+    }
+    if (isNeedSetAcl) {
+        std::string binlogDir = SqliteUtils::GetBinlogFolderPath(config_);
+        if (!SqliteUtils::SetDbDirGid(binlogDir, SERVICE_GID, true)) {
+            LOG_ERROR("SetBinlog fail, bundleName is %{public}s, store is %{public}s.",
+                config_.GetBundleName().c_str(), SqliteUtils::Anonymous(config_.GetName()).c_str());
+        }
+    }
+    LOG_INFO("reset binlog finished, %{public}d", err);
+    return err;
+}
 
 int SqliteConnection::SqliteBackupStep(bool isRestore, sqlite3_backup *pBackup, std::shared_ptr<SlaveStatus> curStatus)
 {
@@ -1646,11 +1810,59 @@ int SqliteConnection::SqliteNativeBackup(bool isRestore, std::shared_ptr<SlaveSt
                 DeleteCorruptSlave(slaveConfig.GetPath());
             }
             *curStatus = SlaveStatus::BACKUP_INTERRUPT;
-            Reportor::ReportCorrupted(Reportor::Create(slaveConfig, SQLiteError::ErrNo(rc), "ErrorType: slaveBackup"));
         }
         return rc == E_CANCEL ? E_CANCEL : SQLiteError::ErrNo(rc);
     }
     return SqliteBackupCheckpoint(isRestore, curStatus);
+}
+
+int SqliteConnection::SqliteNativeCorruptedBackup(std::shared_ptr<SlaveStatus> curStatus)
+{
+    LOG_INFO("[CorruptedBackup]native backup start");
+    std::string backupPath = SqliteUtils::GetMasterBackupPath(config_.GetPath());
+    if (access(backupPath.c_str(), F_OK) == 0) {
+        LOG_INFO("[CorruptedBackup]backup exists, skip, %{public}s", SqliteUtils::Anonymous(backupPath).c_str());
+        return E_OK;
+    }
+    RdbStoreConfig slaveCfg = GetSlaveRdbStoreConfig(config_);
+    slaveCfg.SetPath(backupPath);
+    slaveCfg.SetName(SqliteUtils::GetMasterBackupPath(config_.GetName()));
+
+    auto [err, slaveConn] = CreateSlaveConnection(slaveCfg, SlaveOpenPolicy::FORCE_OPEN);
+    if (err != E_OK) {
+        return err;
+    }
+
+    sqlite3 *dbFrom = dbHandle_;
+    sqlite3 *dbTo =  slaveConn->dbHandle_;
+    sqlite3_backup *pBackup = sqlite3_backup_init(dbTo, "main", dbFrom, "main");
+    if (pBackup == nullptr) {
+        LOG_WARN("[CorruptedBackup]slave backup init failed");
+        *curStatus = SlaveStatus::UNDEFINED;
+        return E_OK;
+    }
+
+    int rc = SQLITE_OK;
+    do {
+        rc = sqlite3_backup_step(pBackup, BACKUP_ALL_STEP);
+        LOG_INFO("[CorruptedBackup]backup slave process cur/total:%{public}d/%{public}d, rs:%{public}d,%{public}d",
+            sqlite3_backup_pagecount(pBackup) - sqlite3_backup_remaining(pBackup), sqlite3_backup_pagecount(pBackup),
+            rc, 0);
+    } while (sqlite3_backup_pagecount(pBackup) != 0 && (rc == SQLITE_OK || rc == SQLITE_BUSY || rc == SQLITE_LOCKED));
+    (void)sqlite3_backup_finish(pBackup);
+    if (rc != SQLITE_DONE) {
+        LOG_ERROR("[CorruptedBackup]backup slave err:%{public}d", rc);
+        return SQLiteError::ErrNo(rc);
+    }
+    return E_OK;
+}
+
+void SqliteConnection::ReleaseTempSlaveConnection()
+{
+    if (isReleaseTempSlaveConn_) {
+        slaveConnection_ = nullptr;
+        isReleaseTempSlaveConn_ = false;
+    }
 }
 
 ExchangeStrategy SqliteConnection::GenerateExchangeStrategy(std::shared_ptr<SlaveStatus> status, bool isRelpay)
@@ -1659,38 +1871,41 @@ ExchangeStrategy SqliteConnection::GenerateExchangeStrategy(std::shared_ptr<Slav
         config_.GetHaMode() == HAMode::SINGLE || *status == SlaveStatus::BACKING_UP) {
         return ExchangeStrategy::NOT_HANDLE;
     }
-    const std::string querySql = "SELECT COUNT(*) FROM sqlite_master WHERE type='table';";
-    const std::string qIndexSql = "SELECT COUNT(*) FROM sqlite_master WHERE type='index';";
-    auto [mRet, mObj] = ExecuteForValue(querySql);
-    auto [mIdxRet, mIdxObj] = ExecuteForValue(qIndexSql);
-    if (mRet == E_SQLITE_CORRUPT || mIdxRet == E_SQLITE_CORRUPT) {
-        LOG_WARN("main abnormal, err:%{public}d", mRet);
-        return ExchangeStrategy::RESTORE;
-    }
-    int64_t mCount = static_cast<int64_t>(mObj);
-    int64_t mIdxCount = static_cast<int64_t>(mIdxObj);
     // trigger mode only does restore, not backup
     if (config_.GetHaMode() == HAMode::MANUAL_TRIGGER) {
-        return mCount == 0 ? ExchangeStrategy::RESTORE : ExchangeStrategy::NOT_HANDLE;
+        return ExchangeCompareInTrigger(false);
     }
     if (*status == SlaveStatus::DB_CLOSING) {
         return ExchangeStrategy::NOT_HANDLE;
     }
+    // Allow binlog replay in non-open-database scenarios.
+    if (SqliteUtils::IsSupportBinlog(config_) && isRelpay) {
+        SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, false);
+    }
+    auto sCountRes = slaveConnection_->ExecuteForValue(QUERY_TABLE_COUNT_SQL);
+    auto sIdxCountRes = slaveConnection_->ExecuteForValue(QUERY_INDEX_COUNT_SQL);
+    auto [mRet, mObj] = ExecuteForValue(QUERY_TABLE_COUNT_SQL);
+    auto [mIdxRet, mIdxObj] = ExecuteForValue(QUERY_INDEX_COUNT_SQL);
+    // The main database is corrupt; attempt to restore from the slave.
+    if (mRet == E_SQLITE_CORRUPT || mIdxRet == E_SQLITE_CORRUPT) {
+        LOG_WARN("main abnormal, err:%{public}d", mRet);
+        return ExchangeStrategy::RESTORE;
+    }
+    // The previous backup was interrupted; back up again to recover.
     if (*status == SlaveStatus::BACKUP_INTERRUPT) {
         return ExchangeStrategy::BACKUP;
     }
-    if (IsSupportBinlog(config_)) {
-        if (isRelpay || (mCount == 0 && !SqliteUtils::IsUseAsyncRestore(config_, config_.GetPath(),
-            SqliteUtils::GetSlavePath(config_.GetPath())))) {
-            SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, false);
-        } else if (mCount == 0) {
-            LOG_INFO("main empty");
-            return ExchangeStrategy::RESTORE;
-        } else {
-            return ExchangeStrategy::PENDING_BACKUP;
-        }
+    int64_t mCount = static_cast<int64_t>(mObj);
+    int64_t mIdxCount = static_cast<int64_t>(mIdxObj);
+    if (mCount == 0) {
+        return ExchangeCompareWithMainEmpty(isRelpay, sCountRes);
     }
-    return CompareWithSlave(mCount, mIdxCount);
+
+    // Decide whether to back up; defer the comparison to the async path.
+    if (SqliteUtils::IsSupportBinlog(config_) && !isRelpay) {
+        return ExchangeStrategy::PENDING_BACKUP;
+    }
+    return CompareWithSlave(mCount, mIdxCount, sCountRes, sIdxCountRes);
 }
 
 int SqliteConnection::SetKnowledgeSchema(const DistributedRdb::RdbKnowledgeSchema &schema)
@@ -1702,10 +1917,9 @@ int SqliteConnection::SetKnowledgeSchema(const DistributedRdb::RdbKnowledgeSchem
         for (const auto &item : table.knowledgeFields) {
             sourceSchema.knowledgeColNames.insert(item.columnName);
         }
-        sourceSchema.extendColNames = std::set<std::string>(table.referenceFields.begin(),
-            table.referenceFields.end());
+        sourceSchema.extendColNames = std::set<std::string>(table.referenceFields.begin(), table.referenceFields.end());
 
-        std::set<std::string> fieldsNeedExist = {table.commonAttribute.timeAttribute.baseTimeField};
+        std::set<std::string> fieldsNeedExist = { table.commonAttribute.timeAttribute.baseTimeField };
         fieldsNeedExist.insert(table.commonAttribute.timeAttribute.sourceFields.begin(),
             table.commonAttribute.timeAttribute.sourceFields.end());
         fieldsNeedExist.insert(table.commonAttribute.timeAttribute.extendFields.begin(),
@@ -1716,13 +1930,13 @@ int SqliteConnection::SetKnowledgeSchema(const DistributedRdb::RdbKnowledgeSchem
         fieldsNeedExist.erase("");
 
         sourceSchema.columnsToVerify = {
-            {"processSequence", {table.processSequence.columnName}},
-            {"fieldsNeedExist", fieldsNeedExist},
+            { "processSequence", { table.processSequence.columnName } },
+            { "fieldsNeedExist", fieldsNeedExist },
         };
 
         status = SetKnowledgeSourceSchema(dbHandle_, sourceSchema);
         if (status != DistributedDB::DBStatus::OK) {
-            return E_ERROR;
+            return SqliteUtils::ConvertDBStatusNative(status);
         }
     }
     return E_OK;
@@ -1736,6 +1950,74 @@ int SqliteConnection::CleanDirtyLog(const std::string &table, uint64_t cursor)
     }
     auto status = CleanDeletedData(dbHandle_, table, cursor);
     return status == DistributedDB::DBStatus::OK ? E_OK : E_ERROR;
+}
+
+int SqliteConnection::ArchiveSyncedData(const std::string &table, uint64_t cursor)
+{
+    if (table.empty()) {
+        LOG_ERROR("table is empty");
+        return E_INVALID_ARGS;
+    }
+    auto status = ::ArchiveSyncedData(dbHandle_, table, cursor);
+    LOG_INFO("status:%{public}d, table:%{public}s, cursor:%{public}" PRIu64 "", status,
+        SqliteUtils::Anonymous(table).c_str(), cursor);
+    return SqliteUtils::ConvertDBStatusNative(status);
+}
+
+int SqliteConnection::DeleteSyncedData(const std::string &table,
+    const std::vector<std::vector<PRIKey>> &keys)
+{
+    if (table.empty()) {
+        LOG_ERROR("table is empty");
+        return E_INVALID_ARGS;
+    }
+    // convert PRIKey to DistributedDB::Type for the distributed db interface
+    std::vector<std::vector<DistributedDB::Type>> dbKeys;
+    dbKeys.reserve(keys.size());
+    for (const auto &keyRow : keys) {
+        std::vector<DistributedDB::Type> dbKeyRow;
+        dbKeyRow.reserve(keyRow.size());
+        for (const auto &pk : keyRow) {
+            if (std::holds_alternative<std::monostate>(pk)) {
+                dbKeyRow.emplace_back(DistributedDB::Nil());
+            } else if (std::holds_alternative<int64_t>(pk)) {
+                dbKeyRow.emplace_back(std::get<int64_t>(pk));
+            } else if (std::holds_alternative<double>(pk)) {
+                dbKeyRow.emplace_back(std::get<double>(pk));
+            } else if (std::holds_alternative<std::string>(pk)) {
+                dbKeyRow.emplace_back(std::get<std::string>(pk));
+            }
+        }
+        dbKeys.push_back(std::move(dbKeyRow));
+    }
+    auto status = ::DeleteSyncedData(dbHandle_, table, dbKeys);
+    LOG_INFO("status:%{public}d, table:%{public}s, keys size:%{public}zu", status,
+        SqliteUtils::Anonymous(table).c_str(), keys.size());
+    return SqliteUtils::ConvertDBStatusNative(status);
+}
+
+int SqliteConnection::SetMatrixFileInfo(const DistributedRdb::MatrixFileInfo &fileInfo)
+{
+    DistributedDB::MatrixFileInfo info = {
+        .matrixFilePath = fileInfo.matrixFilePath,
+        .matrixTables = fileInfo.matrixTables,
+        .fullSyncOffset = fileInfo.fullSyncOffset
+    };
+    auto status = SetTrackerMatrixInfo(dbHandle_, info);
+    return SqliteUtils::ConvertDBStatusNative(status);
+}
+
+int SqliteConnection::UpdateTrackerMatrix(const DistributedRdb::RdbChangedData &changedData, bool isFull)
+{
+    std::vector<std::string> changedTables;
+    for (const auto& pair : changedData.tableData) {
+        if (pair.second.isTrackedDataChange) {
+            changedTables.emplace_back(pair.first);
+        }
+    }
+    DistributedDB::MatrixFileUpdateConfig fileConfig = {.isFullSync = isFull};
+    auto status = UpdateMatrixFile(dbHandle_, changedTables, fileConfig);
+    return SqliteUtils::ConvertDBStatusNative(status);
 }
 
 int32_t SqliteConnection::Repair(const RdbStoreConfig &config)
@@ -1753,7 +2035,7 @@ int32_t SqliteConnection::Repair(const RdbStoreConfig &config)
         return ret;
     }
     connection->slaveConnection_ = conn;
-    if (IsSupportBinlog(config)) {
+    if (SqliteUtils::IsSupportBinlog(config)) {
         SqliteConnection::ReplayBinlog(config.GetPath(), conn, false);
     }
     ret = connection->VerifySlaveIntegrity();
@@ -1770,7 +2052,7 @@ int32_t SqliteConnection::Repair(const RdbStoreConfig &config)
     std::shared_ptr<SlaveStatus> curStatus = std::make_shared<SlaveStatus>(SlaveStatus::UNDEFINED);
     ret = connection->ExchangeSlaverToMaster(true, false, curStatus);
     if (ret != E_OK) {
-        auto slavePath = SqliteUtils::GetSlavePath(config.GetPath());
+        auto slavePath = SqliteUtils::GetSlavePath(config);
         LOG_ERROR("repair failed, [%{public}s]->[%{public}s], err:%{public}d",
             SqliteUtils::Anonymous(slavePath).c_str(), SqliteUtils::Anonymous(config.GetName()).c_str(), ret);
     } else {
@@ -1779,15 +2061,18 @@ int32_t SqliteConnection::Repair(const RdbStoreConfig &config)
     return ret;
 }
 
-int SqliteConnection::ExchangeVerify(bool isRestore)
+int SqliteConnection::ExchangeVerify(bool isRestore, const bool isForceRestore)
 {
     if (isRestore) {
         SqliteConnection::ReplayBinlog(config_);
-        int err = VerifySlaveIntegrity();
+        int err = VerifySlaveIntegrity(isForceRestore);
         if (err != E_OK) {
             return err;
         }
         if (IsDbVersionBelowSlave()) {
+            return E_OK;
+        }
+        if (isForceRestore) {
             return E_OK;
         }
         if (SqliteUtils::IsSlaveInvalid(config_.GetPath())) {
@@ -1800,8 +2085,8 @@ int SqliteConnection::ExchangeVerify(bool isRestore)
         return E_ALREADY_CLOSED;
     }
     if (access(config_.GetPath().c_str(), F_OK) != 0) {
-        LOG_WARN("main no exist, isR:%{public}d, %{public}s", isRestore,
-            SqliteUtils::Anonymous(config_.GetName()).c_str());
+        LOG_WARN(
+            "main no exist, isR:%{public}d, %{public}s", isRestore, SqliteUtils::Anonymous(config_.GetName()).c_str());
         return E_DB_NOT_EXIST;
     }
     auto [cRet, cObj] = ExecuteForValue(INTEGRITIES[1]); // 1 is quick_check
@@ -1837,11 +2122,12 @@ std::pair<int32_t, std::shared_ptr<SqliteConnection>> SqliteConnection::InnerCre
             return result;
         }
         conn->slaveConnection_ = slaveConn;
+        (void)SqliteUtils::MigrateBinlogFolder(config);
         conn->SetBinlog();
-        if (!IsSupportBinlog(config)) {
-            auto binlogFolder = GetBinlogFolderPath(config.GetPath());
+        if (!SqliteUtils::IsSupportBinlog(config)) {
+            auto binlogFolder = SqliteUtils::GetBinlogFolderPath(config);
             if (access(binlogFolder.c_str(), F_OK) == 0) {
-                SqliteUtils::SetSlaveInvalid(config.GetPath());
+                SqliteUtils::SetSlaveInvalid(config.GetPath(), SqliteUtils::SlaveInvalidReason::STALE_BINLOG);
                 size_t num = SqliteUtils::DeleteFolder(binlogFolder);
                 Delete(slaveCfg.GetPath());
                 LOG_INFO("binlog files found, %{public}zu deleted", num);
@@ -1851,16 +2137,17 @@ std::pair<int32_t, std::shared_ptr<SqliteConnection>> SqliteConnection::InnerCre
     return result;
 }
 
-int SqliteConnection::VerifySlaveIntegrity()
+int SqliteConnection::VerifySlaveIntegrity(const bool isForceRestore)
 {
-    if (slaveConnection_ == nullptr) {
-        return E_ALREADY_CLOSED;
+    int ret = VerifyOrCreateTempSlaveConnection(isForceRestore);
+    if (ret != E_OK) {
+        return ret;
     }
 
     RdbStoreConfig slaveCfg = GetSlaveRdbStoreConfig(config_);
     std::map<std::string, DebugInfo> bugInfo = Connection::Collect(slaveCfg);
-    LOG_INFO("%{public}s", SqliteUtils::FormatDebugInfoBrief(bugInfo,
-        SqliteUtils::Anonymous(slaveCfg.GetName())).c_str());
+    LOG_INFO(
+        "%{public}s", SqliteUtils::FormatDebugInfoBrief(bugInfo, SqliteUtils::Anonymous(slaveCfg.GetName())).c_str());
 
     if (SqliteUtils::IsSlaveInterrupted(config_.GetPath())) {
         return E_SQLITE_CORRUPT;
@@ -1883,7 +2170,7 @@ int SqliteConnection::VerifySlaveIntegrity()
         }
     }
     ssize_t slaveSize = 0;
-    if (IsSupportBinlog(config_)) {
+    if (SqliteUtils::IsSupportBinlog(config_)) {
         slaveSize = SqliteUtils::GetDecompressedSize(slaveCfg.GetPath());
     }
     if (slaveSize == 0 && bugInfo.find(FILE_SUFFIXES[DB_INDEX].debug_) != bugInfo.end()) {
@@ -1897,8 +2184,30 @@ int SqliteConnection::VerifySlaveIntegrity()
     if (err == E_OK && (static_cast<std::string>(obj) != "ok")) {
         LOG_ERROR("slave corrupt, ret:%{public}s, cRet:%{public}d, %{public}d", static_cast<std::string>(obj).c_str(),
             err, errno);
-        SqliteUtils::SetSlaveInvalid(config_.GetPath());
+        auto event = Reportor::Create(slaveCfg, E_DFX_MASTER_SLAVE_BOTH_ABNORMAL, "Slave Check", false, true);
+        event.subCaseDesc = RdbSubCase::BOTH_FAIL;
+        Reportor::ReportCorruptedOnce(event);
+        SqliteUtils::SetSlaveInvalid(config_.GetPath(), SqliteUtils::SlaveInvalidReason::VERIFY_FAILED);
         return E_SQLITE_CORRUPT;
+    }
+    return E_OK;
+}
+
+int SqliteConnection::VerifyOrCreateTempSlaveConnection(const bool isForceRestore)
+{
+    if (isForceRestore && slaveConnection_ == nullptr) {
+        auto [err, slaveConn] = CreateSlaveConnection(GetSlaveRdbStoreConfig(config_),
+            SlaveOpenPolicy::FORCE_OPEN);
+        if (err != E_OK) {
+            LOG_ERROR("slave %{public}d when verify integrity", err);
+            return err;
+        }
+        if (slaveConnection_ == nullptr) {
+            slaveConnection_ = slaveConn;
+            isReleaseTempSlaveConn_ = true;
+        }
+    } else if (slaveConnection_ == nullptr) {
+        return E_ALREADY_CLOSED;
     }
     return E_OK;
 }
@@ -1937,7 +2246,15 @@ void SqliteConnection::BinlogOnErrFunc(void *pCtx, int errNo, char *errMsg, cons
     }
     std::string dbPathStr(dbPath);
     LOG_WARN("binlog failed, mark invalid %{public}s", SqliteUtils::Anonymous(dbPathStr).c_str());
-    SqliteUtils::SetSlaveInvalid(dbPathStr);
+    RdbStoreConfig cfg(dbPathStr);
+    auto event = Reportor::Create(cfg, E_DFX_MASTER_SLAVE_BOTH_ABNORMAL,
+        "slave binlog replay failed", false, true);
+    event.subCaseDesc = RdbSubCase::NON_FIRST_PAGE;
+    auto pool = TaskExecutor::GetInstance().GetExecutor();
+    if (pool != nullptr) {
+        pool->Execute([event]() { Reportor::ReportCorruptedOnce(event); });
+    }
+    SqliteUtils::SetSlaveInvalid(dbPathStr, SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
 }
 
 int SqliteConnection::BinlogOpenHandle(const std::string &dbPath, sqlite3 *&dbHandle, bool isMemoryRdb)
@@ -1949,8 +2266,8 @@ int SqliteConnection::BinlogOpenHandle(const std::string &dbPath, sqlite3 *&dbHa
     sqlite3 *db = nullptr;
     int err = sqlite3_open_v2(dbPath.c_str(), &db, static_cast<int>(openFileFlags), nullptr);
     if (err != SQLITE_OK) {
-        LOG_ERROR("open binlog handle error. rc=%{public}d, errno=%{public}d, p=%{public}s",
-            err, errno, SqliteUtils::Anonymous(dbPath).c_str());
+        LOG_ERROR("open binlog handle error. rc=%{public}d, errno=%{public}d, p=%{public}s", err, errno,
+            SqliteUtils::Anonymous(dbPath).c_str());
         sqlite3_close_v2(db);
         return E_INVALID_FILE_PATH;
     }
@@ -1972,22 +2289,23 @@ int SqliteConnection::CheckPathExist(const std::string &dbPath)
 {
     bool isDbFileExist = access(dbPath.c_str(), F_OK) == 0;
     if (!isDbFileExist) {
-        LOG_ERROR("db %{public}s not exist errno is %{public}d",
-            SqliteUtils::Anonymous(dbPath).c_str(), errno);
+        LOG_ERROR("db %{public}s not exist errno is %{public}d", SqliteUtils::Anonymous(dbPath).c_str(), errno);
         return E_DB_NOT_EXIST;
     }
     return E_OK;
 }
 
-void SqliteConnection::BinlogSetConfig(sqlite3 *dbHandle)
+void SqliteConnection::BinlogSetConfig(
+    sqlite3 *dbHandle, Sqlite3BinlogMode binlogMode, const std::string &binlogDirPath)
 {
     Sqlite3BinlogConfig binLogConfig = {
-        .mode = Sqlite3BinlogMode::ROW,
+        .mode = binlogMode,
         .fullCallbackThreshold = BINLOG_FILE_NUMS_LIMIT,
         .maxFileSize = BINLOG_FILE_SIZE_LIMIT,
         .xErrorCallback = &BinlogOnErrFunc,
         .xLogFullCallback = nullptr,
         .callbackCtx = nullptr,
+        .binlogDirPath = binlogDirPath.empty() ? nullptr : binlogDirPath.c_str(),
     };
 
     int err = sqlite3_db_config(dbHandle, SQLITE_DBCONFIG_ENABLE_BINLOG, &binLogConfig);
@@ -2043,6 +2361,10 @@ void SqliteConnection::BinlogOnFullFunc(void *pCtx, unsigned short currentCount,
         LOG_WARN("replica invalid, skip binlog replay. count:%{public}" PRIu16, currentCount);
         return;
     }
+    if (SqliteUtils::IsSlaveInterrupted(dbPath)) {
+        LOG_WARN("replica incomplete, skip binlog replay. count:%{public}" PRIu16, currentCount);
+        return;
+    }
     auto replayCallback = GetReplayCallback(dbPath);
     if (replayCallback != nullptr) {
         replayCallback();
@@ -2059,16 +2381,18 @@ void SqliteConnection::Interrupt()
 
 int SqliteConnection::SetBinlog()
 {
-    if (!IsSupportBinlog(config_)) {
+    if (!SqliteUtils::IsSupportBinlog(config_)) {
         return E_OK;
     }
+    const std::string &replicaPath = config_.GetReplicaPath();
     Sqlite3BinlogConfig binLogConfig = {
-        .mode = Sqlite3BinlogMode::ROW,
+        .mode = GetBinlogMode(config_),
         .fullCallbackThreshold = BINLOG_FILE_NUMS_LIMIT,
         .maxFileSize = BINLOG_FILE_SIZE_LIMIT,
         .xErrorCallback = &BinlogOnErrFunc,
         .xLogFullCallback = &BinlogOnFullFunc,
         .callbackCtx = nullptr,
+        .binlogDirPath = replicaPath.empty() ? nullptr : replicaPath.c_str(),
     };
 
     LOG_INFO("binlog: open %{public}s", SqliteUtils::Anonymous(config_.GetPath()).c_str());
@@ -2095,8 +2419,8 @@ int SqliteConnection::ReplayBinlogSqlite(sqlite3 *dbFrom, sqlite3 *slaveDb, cons
     return errCode;
 }
 
-void SqliteConnection::ReplayBinlog(const std::string &dbPath,
-    std::shared_ptr<SqliteConnection> slaveConn, bool isNeedClean)
+void SqliteConnection::ReplayBinlog(
+    const std::string &dbPath, std::shared_ptr<SqliteConnection> slaveConn, bool isNeedClean)
 {
     auto errCode = SqliteConnection::CheckPathExist(dbPath);
     if (errCode != E_OK) {
@@ -2108,9 +2432,10 @@ void SqliteConnection::ReplayBinlog(const std::string &dbPath,
         return;
     }
     if (slaveConn->config_.GetHaMode() == HAMode::MANUAL_TRIGGER &&
-        (SqliteUtils::GetFileCount(GetBinlogFolderPath(dbPath)) > BINLOG_FILE_REPLAY_LIMIT)) {
+        (SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(slaveConn->config_)) > BINLOG_FILE_REPLAY_LIMIT)) {
         LOG_WARN("binlog file count over limit: %{public}s", SqliteUtils::Anonymous(dbPath).c_str());
-        SqliteUtils::SetSlaveInvalid(dbPath);
+        Reportor::ReportSlaveInconsistent(slaveConn->config_, "slave binlog replay over limit");
+        SqliteUtils::SetSlaveInvalid(dbPath, SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
         return;
     }
     sqlite3 *dbFrom = nullptr;
@@ -2118,7 +2443,8 @@ void SqliteConnection::ReplayBinlog(const std::string &dbPath,
     if (errCode != E_OK) {
         return;
     }
-    SqliteConnection::BinlogSetConfig(dbFrom);
+    SqliteConnection::BinlogSetConfig(
+        dbFrom, GetBinlogMode(slaveConn->config_), slaveConn->config_.GetReplicaPath());
     errCode = SqliteConnection::ReplayBinlogSqlite(dbFrom, slaveConn->dbHandle_, slaveConn->config_);
     if (errCode != E_OK) {
         LOG_WARN("async replay err:%{public}d", errCode);
@@ -2132,7 +2458,7 @@ void SqliteConnection::ReplayBinlog(const std::string &dbPath,
 
 void SqliteConnection::ReplayBinlog(const RdbStoreConfig &config, bool chkBinlogCount)
 {
-    if (!IsSupportBinlog(config)) {
+    if (!SqliteUtils::IsSupportBinlog(config)) {
         return;
     }
     if (slaveConnection_ == nullptr) {
@@ -2144,9 +2470,10 @@ void SqliteConnection::ReplayBinlog(const RdbStoreConfig &config, bool chkBinlog
         return;
     }
     if (chkBinlogCount && slaveConnection_->config_.GetHaMode() == HAMode::MANUAL_TRIGGER &&
-        (SqliteUtils::GetFileCount(GetBinlogFolderPath(config.GetPath())) > BINLOG_FILE_REPLAY_LIMIT)) {
+        (SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(config)) > BINLOG_FILE_REPLAY_LIMIT)) {
         LOG_WARN("binlog file count over limit: %{public}s", SqliteUtils::Anonymous(config.GetPath()).c_str());
-        SqliteUtils::SetSlaveInvalid(config.GetPath());
+        Reportor::ReportSlaveInconsistent(config, "slave binlog over limit");
+        SqliteUtils::SetSlaveInvalid(config.GetPath(), SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
         return;
     }
     int err = SqliteConnection::ReplayBinlogSqlite(dbHandle_, slaveConnection_->dbHandle_, config);
@@ -2164,27 +2491,6 @@ void SqliteConnection::SetIsSupportBinlog(bool isSupport)
     isSupportBinlog_ = isSupport;
 }
 
-bool SqliteConnection::IsSupportBinlog(const RdbStoreConfig &config)
-{
-#if !defined(CROSS_PLATFORM)
-    if (sqlite3_is_support_binlog == nullptr) {
-        return false;
-    }
-    if (sqlite3_is_support_binlog(config.GetName().c_str()) != SQLITE_OK) {
-        return false;
-    }
-    return !config.IsEncrypt() && !config.IsMemoryRdb();
-#else
-    return false;
-#endif
-}
-
-std::string SqliteConnection::GetBinlogFolderPath(const std::string &dbPath)
-{
-    std::string suffix(BINLOG_FOLDER_SUFFIX);
-    return dbPath + suffix;
-}
-
 int SqliteConnection::SqliteBackupCheckpoint(bool isRestore, std::shared_ptr<SlaveStatus> curStatus)
 {
     int rc = isRestore ? TryCheckPoint(true) : slaveConnection_->TryCheckPoint(true);
@@ -2192,7 +2498,6 @@ int SqliteConnection::SqliteBackupCheckpoint(bool isRestore, std::shared_ptr<Sla
         RdbStoreConfig slaveConfig(slaveConnection_->config_.GetPath());
         DeleteCorruptSlave(slaveConfig.GetPath());
         *curStatus = SlaveStatus::BACKUP_INTERRUPT;
-        Reportor::ReportCorrupted(Reportor::Create(slaveConfig, SQLiteError::ErrNo(rc), "ErrorType: slaveCheckPoint"));
         LOG_ERROR("CheckPoint failed, remove slave, err:%{public}d, isRestore:%{public}d", rc, isRestore);
         return rc;
     }
@@ -2209,12 +2514,11 @@ int SqliteConnection::SqliteBackupCheckpoint(bool isRestore, std::shared_ptr<Sla
     return E_OK;
 }
 
-ExchangeStrategy SqliteConnection::CompareWithSlave(int64_t mCount, int64_t mIdxCount)
+ExchangeStrategy SqliteConnection::CompareWithSlave(int64_t mCount, int64_t mIdxCount,
+    const std::pair<int, ValueObject> &sCountRes, const std::pair<int, ValueObject> &sIdxCountRes)
 {
-    const std::string querySql = "SELECT COUNT(*) FROM sqlite_master WHERE type='table';";
-    const std::string qIndexSql = "SELECT COUNT(*) FROM sqlite_master WHERE type='index';";
-    auto [sRet, sObj] = slaveConnection_->ExecuteForValue(querySql);
-    auto [sInxRet, sInxObj] = slaveConnection_->ExecuteForValue(qIndexSql);
+    const auto &[sRet, sObj] = sCountRes;
+    const auto &[sInxRet, sInxObj] = sIdxCountRes;
     if (sRet == E_SQLITE_CORRUPT || sInxRet == E_SQLITE_CORRUPT) {
         LOG_WARN("slave db abnormal, need backup, err:%{public}d", sRet);
         return ExchangeStrategy::BACKUP;
@@ -2225,12 +2529,13 @@ ExchangeStrategy SqliteConnection::CompareWithSlave(int64_t mCount, int64_t mIdx
         LOG_INFO("equal, main:%{public}" PRId64 ",slave:%{public}" PRId64, mCount, sCount);
         return ExchangeStrategy::NOT_HANDLE;
     }
-    if (mCount == 0) {
-        LOG_INFO("main empty, main:%{public}" PRId64 ",slave:%{public}" PRId64, mCount, sCount);
-        return ExchangeStrategy::RESTORE;
-    }
     LOG_INFO("backup, main:[%{public}" PRId64 ",%{public}" PRId64 "], slave:[%{public}" PRId64 ",%{public}" PRId64 "]",
         mCount, mIdxCount, sCount, sIdxCount);
+    if (mCount != sCount || mIdxCount != sIdxCount) {
+        std::string diffDetail = "mCount=" + std::to_string(mCount) + ",sCount=" + std::to_string(sCount) +
+            ",mIdx=" + std::to_string(mIdxCount) + ",sIdx=" + std::to_string(sIdxCount);
+        Reportor::ReportSlaveInconsistent(config_, diffDetail);
+    }
     return ExchangeStrategy::BACKUP;
 }
 
@@ -2238,12 +2543,28 @@ void SqliteConnection::DeleteCorruptSlave(const std::string &path)
 {
     LOG_WARN("slave corrupt, rebuild:%{public}s, handle:%{public}d", SqliteUtils::Anonymous(path).c_str(),
         dbHandle_ != nullptr);
+    Reportor::ReportSlaveInconsistent(config_, "slave exchange failed, delete corrupt slave");
+    if (IsRowForSearch()) {
+        if (dbHandle_ != nullptr) {
+            int err = sqlite3_clean_binlog(dbHandle_, BinlogFileCleanModeE::BINLOG_FILE_CLEAN_DONATED_MODE);
+            if (err != SQLITE_OK) {
+                LOG_WARN("clean donated failed:%{public}d", err);
+            } else {
+                err = sqlite3_reset_hwm_binlog(dbHandle_, BinlogReadModeE::BINLOG_REPLAY_MODE);
+                LOG_INFO("reset hwm binlog:%{public}d", err);
+            }
+        }
+        slaveConnection_ = nullptr;
+        (void)Delete(path);
+        SqliteUtils::SetSlaveInvalid(config_.GetPath(), SqliteUtils::SlaveInvalidReason::EXCHANGE_FAILED);
+        return;
+    }
     if (dbHandle_ != nullptr) {
         sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
     }
     slaveConnection_ = nullptr;
     (void)Delete(path);
-    size_t num = SqliteUtils::DeleteFolder(GetBinlogFolderPath(config_.GetPath()), false);
+    size_t num = SqliteUtils::DeleteFolder(SqliteUtils::GetBinlogFolderPath(config_), false);
     LOG_INFO("deleted %{public}zu binlog related items", num);
 }
 
@@ -2262,6 +2583,325 @@ int32_t SqliteConnection::OpenSSLCleanUp()
 {
     Clean(true);
     return E_OK;
+}
+
+Sqlite3BinlogMode SqliteConnection::GetBinlogMode(const RdbStoreConfig &config)
+{
+    if (config.GetHaMode() == HAMode::MANUAL_TRIGGER && config.IsSearchable()) {
+        return Sqlite3BinlogMode::ROW_FOR_SEARCH;
+    }
+    return Sqlite3BinlogMode::ROW;
+}
+
+ExchangeStrategy SqliteConnection::ExchangeCompareInTrigger(bool isReplayed)
+{
+    auto [sRet, sObj] = slaveConnection_->ExecuteForValue(QUERY_USER_TABLE_COUNT_SQL);
+    // The slave database is corrupt; cannot restore from it.
+    if (sRet == E_SQLITE_CORRUPT) {
+        LOG_WARN("[trigger]slave db abnormal, not handle, err:%{public}d", sRet);
+        return ExchangeStrategy::NOT_HANDLE;
+    }
+    auto [mRet, mObj] = ExecuteForValue(QUERY_USER_TABLE_COUNT_SQL);
+    auto [mIdxRet, mIdxObj] = ExecuteForValue(QUERY_INDEX_COUNT_SQL);
+    // The main database is corrupt; attempt to restore from the slave.
+    if (mRet == E_SQLITE_CORRUPT || mIdxRet == E_SQLITE_CORRUPT) {
+        LOG_WARN("[trigger]main abnormal, err:%{public}d", mRet);
+        return ExchangeStrategy::RESTORE;
+    }
+    int64_t sCount = static_cast<int64_t>(sObj);
+    int64_t mCount = static_cast<int64_t>(mObj);
+    int64_t mIdxCount = static_cast<int64_t>(mIdxObj);
+    // The main database is not empty; no restore is needed.
+    if (mCount != 0) {
+        return ExchangeStrategy::NOT_HANDLE;
+    }
+    // The main database is empty but the slave has data; attempt to restore.
+    if (sCount > 0) {
+        LOG_WARN("[trigger]main empty, main:[%{public}" PRId64 ",%{public}" PRId64 "], slave:"
+            "%{public}" PRId64, mCount, mIdxCount, sCount);
+        return ExchangeStrategy::RESTORE;
+    }
+    // Binlog has already been replayed; no further comparison is needed.
+    if (isReplayed) {
+        return ExchangeStrategy::NOT_HANDLE;
+    }
+    // Recovery scenario: both main and slave are empty but the binlog still has pending
+    // entries; replay the binlog and re-compare to decide whether to restore.
+    if (SqliteUtils::IsSupportBinlog(config_)) {
+        SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, false);
+        return ExchangeCompareInTrigger(true);
+    }
+    return ExchangeStrategy::NOT_HANDLE;
+}
+
+ExchangeStrategy SqliteConnection::ExchangeCompareWithMainEmpty(bool isReplayed,
+    const std::pair<int, ValueObject> &sCountRes)
+{
+    // The main database is empty but the slave has data; attempt to restore.
+    const auto &[scRet, scObj] = sCountRes;
+    int64_t sCount = static_cast<int64_t>(scObj);
+    if (scRet != E_SQLITE_CORRUPT && sCount > 0) {
+        LOG_INFO("main empty, slave:%{public}" PRId64, sCount);
+        return ExchangeStrategy::RESTORE;
+    }
+    // Both main and slave are empty and the binlog has already been replayed; nothing to do.
+    if (isReplayed) {
+        return ExchangeStrategy::NOT_HANDLE;
+    }
+    // Recovery scenario: both main and slave are empty but the binlog still has pending
+    // entries; replay the binlog and re-compare to decide whether to restore
+    // (skipped when async restore is in use, since the slave count stays stale until it finishes).
+    if (SqliteUtils::IsSupportBinlog(config_) && !SqliteUtils::IsUseAsyncRestore(config_, config_.GetPath(),
+        SqliteUtils::GetSlavePath(config_))) {
+        SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, false);
+        auto [sRet, sObj] = slaveConnection_->ExecuteForValue(QUERY_TABLE_COUNT_SQL);
+        auto [mRet, mObj] = ExecuteForValue(QUERY_TABLE_COUNT_SQL);
+        sCount = static_cast<int64_t>(sObj);
+        int64_t mCount = static_cast<int64_t>(mObj);
+        if (sRet != E_SQLITE_CORRUPT && mCount == 0 && sCount > 0) {
+            LOG_INFO("main empty, slave:%{public}" PRId64, sCount);
+            return ExchangeStrategy::RESTORE;
+        }
+    }
+    return ExchangeStrategy::NOT_HANDLE;
+}
+
+bool SqliteConnection::IsRowForSearch()
+{
+    return GetBinlogMode(config_) == Sqlite3BinlogMode::ROW_FOR_SEARCH;
+}
+
+std::pair<int, std::string> SqliteConnection::GetWalName()
+{
+    if (dbHandle_ == nullptr) {
+        LOG_ERROR("Failed to get database filename: dbHandle_ is null");
+        return { E_ERROR, "" };
+    }
+    const char *dbFile = sqlite3_db_filename(dbHandle_, "main");
+    if (dbFile == nullptr) {
+        LOG_ERROR("Failed to get database filename");
+        return { E_ERROR, "" };
+    }
+    const char *walFile = sqlite3_filename_wal(dbFile);
+    if (walFile == nullptr) {
+        LOG_ERROR("No WAL file for database");
+        return { E_ERROR, "" };
+    }
+    return { E_OK, walFile };
+}
+
+std::pair<int, RdbFileInfo> SqliteConnection::StatToFileInfo(const std::string &path)
+{
+    RdbFileInfo fi{};
+    auto [err, info] = SqliteUtils::Stat(path);
+    if (err != E_OK) {
+        return { err, fi };
+    }
+    fi.size = static_cast<int64_t>(info.size_);
+    fi.ctime = info.ctime_.sec_ * SqliteUtils::MSEC_PER_SEC + info.ctime_.nsec_ / SqliteUtils::NSEC_PER_MSEC;
+    fi.atime = info.atime_.sec_ * SqliteUtils::MSEC_PER_SEC + info.atime_.nsec_ / SqliteUtils::NSEC_PER_MSEC;
+    fi.mtime = info.mtime_.sec_ * SqliteUtils::MSEC_PER_SEC + info.mtime_.nsec_ / SqliteUtils::NSEC_PER_MSEC;
+    return { E_OK, fi };
+}
+
+std::pair<int, TableInfo> SqliteConnection::CountTable(const std::string &table)
+{
+    TableInfo ti{};
+    size_t dot = table.find('.');
+    std::string schema = (dot != std::string::npos) ? "\"" + table.substr(0, dot) + "\"." : "";
+    std::string name = (dot != std::string::npos) ? table.substr(dot + 1) : table;
+
+    // One statement: type check (EXISTS type='table') + row count via CASE.
+    // Caller's IsValidTableName guarantees only [a-zA-Z0-9_] so no escaping needed.
+    // -1 sentinel = not a regular table (view/index/missing).
+    std::string sql = "SELECT CASE WHEN "
+        "EXISTS(SELECT 1 FROM " + schema + "sqlite_master WHERE type='table' AND name=?) "
+        "THEN (SELECT COUNT(*) FROM " + schema + "\"" + name + "\") ELSE -1 END";
+    auto [err, obj] = ExecuteForValue(sql, { ValueObject(name) });
+    if (err != E_OK) {
+        // SQLite compiles all CASE subqueries at prepare time; a non-existent
+        // table causes ExecuteForValue to fail. Set -1 sentinel so callers
+        // see the same result as the ELSE branch would produce.
+        ti.count = -1; // sentinel: not a regular table (view/index/missing)
+        return { err, ti };
+    }
+    auto val = std::get_if<int64_t>(&obj.value);
+    if (val == nullptr || *val < 0) {
+        ti.count = -1; // sentinel: not a regular table (view/index/missing)
+        return { E_ERROR, ti };
+    }
+    ti.count = *val;
+    return { E_OK, ti };
+}
+
+int64_t SqliteConnection::QueryUserVersion()
+{
+    auto [err, obj] = ExecuteForValue("PRAGMA user_version");
+    if (err != E_OK) {
+        return 0;
+    }
+    auto val = std::get_if<int64_t>(&obj.value);
+    return (val != nullptr) ? *val : 0;
+}
+
+int SqliteConnection::CollectInitialFileInfo(PrimaryAndReplicaInfo &info)
+{
+    std::string primaryDbPath = config_.GetPath();
+    auto [primaryWalErr, primaryWalPath] = GetWalName();
+    std::string replicaDbPath = SqliteUtils::GetSlavePath(config_);
+
+    auto [dbErr, dbInfo] = StatToFileInfo(primaryDbPath);
+    if (dbErr != E_OK) {
+        LOG_ERROR("CollectInitialFileInfo: primary db stat failed, err: %{public}d", dbErr);
+        return dbErr;
+    }
+    info.primaryInfo.dbInfo = dbInfo;
+
+    auto [walErr, walInfo] = StatToFileInfo(primaryWalPath);
+    if (walErr == E_OK) {
+        info.primaryInfo.walInfo = walInfo;
+    }
+
+    auto [rDbErr, rDbInfo] = StatToFileInfo(replicaDbPath);
+    if (rDbErr == E_OK) {
+        info.replicaInfo.dbInfo = rDbInfo;
+    }
+
+    if (slaveConnection_ != nullptr) {
+        auto [replicaWalErr, replicaWalPath] = slaveConnection_->GetWalName();
+        auto [rWalErr, rWalInfo] = StatToFileInfo(replicaWalPath);
+        if (rWalErr == E_OK) {
+            info.replicaInfo.walInfo = rWalInfo;
+        }
+    }
+
+    info.binlogInfo = SqliteUtils::CaptureBinlogInfo(config_);
+    return E_OK;
+}
+
+int SqliteConnection::TryReplayBinlog(PrimaryAndReplicaInfo &info)
+{
+    sqlite3 *replicaHandle = (slaveConnection_ != nullptr) ? slaveConnection_->dbHandle_ : nullptr;
+    if (!SqliteUtils::IsSupportBinlog(config_) || replicaHandle == nullptr || dbHandle_ == nullptr) {
+        return E_OK;
+    }
+    if (!info.binlogInfo.exist) {
+        return E_OK;
+    }
+    int replayErr = ReplayBinlogSqlite(dbHandle_, replicaHandle, config_);
+    if (replayErr != E_OK) {
+        LOG_ERROR("replay failed: %{public}s, err: %{public}d",
+            SqliteUtils::Anonymous(config_.GetPath()).c_str(), replayErr);
+        return replayErr;
+    }
+    return E_OK;
+}
+
+int SqliteConnection::CheckpointDatabases(PrimaryAndReplicaInfo &info)
+{
+    if (dbHandle_ != nullptr && isWriter_) {
+        int ckptErr = sqlite3_wal_checkpoint_v2(dbHandle_, nullptr, SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
+        if (ckptErr != SQLITE_OK) {
+            LOG_ERROR("primary checkpoint failed err: %{public}d", ckptErr);
+            return SQLiteError::ErrNo(ckptErr);
+        }
+    }
+    if (slaveConnection_ != nullptr && slaveConnection_->dbHandle_ != nullptr) {
+        int ckptErr = sqlite3_wal_checkpoint_v2(slaveConnection_->dbHandle_, nullptr,
+            SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
+        if (ckptErr != SQLITE_OK) {
+            LOG_ERROR("replica checkpoint failed err: %{public}d", ckptErr);
+            return SQLiteError::ErrNo(ckptErr);
+        }
+    }
+    return E_OK;
+}
+
+int SqliteConnection::RefreshSizesAfterCheckpoint(PrimaryAndReplicaInfo &info)
+{
+    std::string primaryDbPath = config_.GetPath();
+    auto [dbErr, dbInfo] = StatToFileInfo(primaryDbPath);
+    if (dbErr != E_OK) {
+        LOG_ERROR("RefreshSizesAfterCheckpoint: primary db stat failed, err: %{public}d", dbErr);
+        return dbErr;
+    }
+    info.primaryInfo.dbInfo.size = dbInfo.size;
+
+    std::string primaryWalPath = GetWalName().second;
+    auto [walErr, walInfo] = StatToFileInfo(primaryWalPath);
+    if (walErr == E_OK) {
+        info.primaryInfo.walInfo.size = walInfo.size;
+    }
+
+    if (slaveConnection_ != nullptr) {
+        std::string replicaDbPath = SqliteUtils::GetSlavePath(config_);
+        auto [rDbErr, rDbInfo] = StatToFileInfo(replicaDbPath);
+        if (rDbErr == E_OK) {
+            info.replicaInfo.dbInfo.size = rDbInfo.size;
+        }
+        std::string replicaWalPath = slaveConnection_->GetWalName().second;
+        auto [rWalErr, rWalInfo] = StatToFileInfo(replicaWalPath);
+        if (rWalErr == E_OK) {
+            info.replicaInfo.walInfo.size = rWalInfo.size;
+        }
+    }
+    return E_OK;
+}
+
+int SqliteConnection::CollectVersionsAndTables(PrimaryAndReplicaInfo &info, const std::vector<std::string> &tableNames)
+{
+    info.primaryInfo.userVersion = QueryUserVersion();
+    if (slaveConnection_ != nullptr) {
+        info.replicaInfo.userVersion = slaveConnection_->QueryUserVersion();
+    }
+
+    for (const auto &tableName : tableNames) {
+        if (tableName.empty()) {
+            continue;
+        }
+        if (!RdbSqlUtils::IsValidTableName(tableName)) {
+            return E_INVALID_ARGS;
+        }
+        auto [pErr, pTable] = CountTable(tableName);
+        info.primaryInfo.tables[tableName] = std::move(pTable);
+        if (slaveConnection_ != nullptr) {
+            auto [rErr, rTable] = slaveConnection_->CountTable(tableName);
+            info.replicaInfo.tables[tableName] = std::move(rTable);
+        }
+    }
+    return E_OK;
+}
+
+std::pair<int, PrimaryAndReplicaInfo> SqliteConnection::GetPrimaryAndReplicaInfo(
+    const std::vector<std::string> &tableNames)
+{
+    PrimaryAndReplicaInfo info{};
+
+    int err = CollectInitialFileInfo(info);
+    if (err != E_OK) {
+        return { err, std::move(info) };
+    }
+
+    err = TryReplayBinlog(info);
+    if (err != E_OK) {
+        LOG_ERROR("GetPrimaryAndReplicaInfo: binlog replay failed, err: %{public}d", err);
+        return { err, std::move(info) };
+    }
+
+    err = CheckpointDatabases(info);
+    if (err != E_OK) {
+        LOG_ERROR("GetPrimaryAndReplicaInfo: checkpoint failed, err: %{public}d", err);
+        return { err, std::move(info) };
+    }
+
+    err = RefreshSizesAfterCheckpoint(info);
+    if (err != E_OK) {
+        LOG_ERROR("GetPrimaryAndReplicaInfo: refresh sizes failed, err: %{public}d", err);
+        return { err, std::move(info) };
+    }
+
+    err = CollectVersionsAndTables(info, tableNames);
+    return { err, std::move(info) };
 }
 } // namespace NativeRdb
 } // namespace OHOS

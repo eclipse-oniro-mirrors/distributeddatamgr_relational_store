@@ -400,6 +400,8 @@ int32_t RdbStoreConfig::GenerateEncryptedKey() const
 
     auto name = bundleName_;
     if (name.empty()) {
+        RdbFaultHiViewReporter::ReportFault(RdbFaultDbFileEvent(RdbFaultType::FT_OPEN, E_ROOT_KEY_FAULT, *this,
+            "bundleName is not configured, fallback to path-based name"));
         name = std::string(path_).substr(0, path_.rfind("/") + 1);
     }
     using KeyFileType = RdbSecurityManager::KeyFileType;
@@ -469,6 +471,16 @@ bool RdbStoreConfig::GetAutoClean() const
     return isAutoClean_;
 }
 
+void RdbStoreConfig::SetAutoCleanDevice(bool isAutoCleanDevice)
+{
+    isAutoCleanDevice_ = isAutoCleanDevice;
+}
+
+bool RdbStoreConfig::GetAutoCleanDevice() const
+{
+    return isAutoCleanDevice_;
+}
+
 void RdbStoreConfig::SetIsVector(bool isVector)
 {
     isVector_ = isVector;
@@ -500,6 +512,26 @@ std::string RdbStoreConfig::GetVisitorDir() const
     return visitorDir_;
 }
 
+void RdbStoreConfig::SetServerPath(const std::string &serverPath)
+{
+    serverPath_ = serverPath;
+}
+
+std::string RdbStoreConfig::GetServerPath() const
+{
+    return serverPath_;
+}
+
+void RdbStoreConfig::SetReplicaPath(const std::string &replicaPath)
+{
+    replicaPath_ = replicaPath;
+}
+
+std::string RdbStoreConfig::GetReplicaPath() const
+{
+    return replicaPath_;
+}
+
 bool RdbStoreConfig::IsSearchable() const
 {
     return isSearchable_;
@@ -508,6 +540,19 @@ bool RdbStoreConfig::IsSearchable() const
 void RdbStoreConfig::SetSearchable(bool isSearchable)
 {
     isSearchable_ = isSearchable;
+}
+
+SilentAccessibleStatus RdbStoreConfig::GetSilentAccessibleStatus() const
+{
+    if (!isSilentAccessible_.has_value()) {
+        return SilentAccessibleStatus::UNKNOWN;
+    }
+    return isSilentAccessible_.value() ? SilentAccessibleStatus::SUPPORT : SilentAccessibleStatus::NOSUPPORT;
+}
+
+void RdbStoreConfig::SetSilentAccessible(bool isSilentAccessible)
+{
+    isSilentAccessible_ = isSilentAccessible;
 }
 
 int RdbStoreConfig::GetWriteTime() const
@@ -573,6 +618,26 @@ void RdbStoreConfig::SetAllowRebuild(bool allowRebuild)
 bool RdbStoreConfig::GetAllowRebuild() const
 {
     return allowRebuilt_;
+}
+
+bool RdbStoreConfig::IsLocalOnly() const
+{
+    return isLocalOnly_;
+}
+
+void RdbStoreConfig::SetLocalOnly(bool isLocalOnly)
+{
+    isLocalOnly_ = isLocalOnly;
+}
+
+bool RdbStoreConfig::IsAuditEnabled() const
+{
+    return isAuditEnabled_;
+}
+
+void RdbStoreConfig::SetAuditEnabled(bool isAuditEnabled)
+{
+    isAuditEnabled_ = isAuditEnabled;
 }
 
 void RdbStoreConfig::SetIntegrityCheck(IntegrityCheck checkType)
@@ -795,6 +860,8 @@ std::string RdbStoreConfig::ToString() const
     oss << " haMode:" << haMode_ << ",";
     oss << " pluginLibs size:" << pluginLibs_.size() << ",";
     oss << " area:" << area_ << ",";
+    oss << " serverPath:" << SqliteUtils::Anonymous(serverPath_) << ",";
+    oss << " replicaPath:" << SqliteUtils::Anonymous(replicaPath_) << ",";
     return oss.str();
 }
 
@@ -819,6 +886,10 @@ std::string RdbStoreConfig::FormatCfg(const RdbStoreConfig &first, const RdbStor
     oss << " haMode:" << first.haMode_ << "->" << second.haMode_ << ",";
     oss << " pluginLibs size:" << first.pluginLibs_.size() << "->" << second.pluginLibs_.size() << ",";
     oss << " area:" << first.area_ << "->" << second.area_ << ",";
+    oss << " serverPath:" << SqliteUtils::Anonymous(first.serverPath_) << "->"
+        << SqliteUtils::Anonymous(second.serverPath_) << ",";
+    oss << " replicaPath:" << SqliteUtils::Anonymous(first.replicaPath_) << "->"
+        << SqliteUtils::Anonymous(second.replicaPath_) << ",";
     return oss.str();
 }
 

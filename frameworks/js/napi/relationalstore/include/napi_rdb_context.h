@@ -23,10 +23,10 @@
 #include "napi_async_call.h"
 #include "napi_rdb_js_utils.h"
 #include "napi_rdb_predicates.h"
+#include "napi_sync_observer.h"
 #include "rdb_store.h"
 #include "transaction.h"
 #include "values_buckets.h"
-#include "napi_sync_observer.h"
 
 namespace OHOS {
 namespace RelationalStoreJsKit {
@@ -48,6 +48,7 @@ struct NapiRdbStoreData {
 
 struct RdbStoreContextBase : public ContextBase {
     std::shared_ptr<NativeRdb::RdbStore> StealRdbStore();
+    void SetError(std::shared_ptr<Error> err) override;
     std::shared_ptr<NativeRdb::RdbStore> rdbStore = nullptr;
 };
 
@@ -89,7 +90,7 @@ struct RdbStoreContext : public RdbStoreContextBase {
     uint32_t expiredTime = 0;
     NativeRdb::RdbStoreConfig::CryptoParam cryptoParam;
     std::shared_ptr<NapiRdbStoreData> napiRdbStoreData = nullptr;
-
+    DistributedRdb::CloudSyncConfig cloudSyncConfig;
     RdbStoreContext()
         : predicatesProxy(nullptr), int64Output(0), intOutput(0), enumArg(-1),
           distributedType(DistributedRdb::DistributedTableType::DISTRIBUTED_DEVICE),
@@ -135,6 +136,8 @@ int ParseCloudSyncModeArg(const napi_env env, const napi_value arg, std::shared_
 int ParseCallback(const napi_env env, const napi_value arg, std::shared_ptr<RdbStoreContext> context);
 
 int ParseCloudSyncCallback(const napi_env env, const napi_value arg, std::shared_ptr<RdbStoreContext> context);
+
+int ParseCloudSyncConfig(const napi_env env, const napi_value arg, std::shared_ptr<RdbStoreContext> context);
 
 int ParsePredicates(const napi_env env, const napi_value arg, std::shared_ptr<RdbStoreContext> context);
 

@@ -15,6 +15,7 @@
 import("//build/config/features.gni")
 import("//build/test.gni")
 import("//foundation/distributeddatamgr/relational_store/relational_store.gni")
+import("//foundation/distributeddatamgr/relational_store/relational_store_deps.gni")
 
 ##############################fuzztest##########################################
 ohos_fuzztest("CloudNotifierStubFuzzTest") {
@@ -32,14 +33,19 @@ ohos_fuzztest("CloudNotifierStubFuzzTest") {
     "-Wno-unused-variable",
     "-fno-omit-frame-pointer",
     "-Werror=vla",
+    "-fno-lto",
   ]
+
+  cflags_cc = [ "-fno-lto" ]
+
+  ldflags = [ "-fno-lto" ]
 
   fuzz_config_file =
       "${relational_store_base_path}/test/native/clouddata/fuzztest/cloudnotifierstub_fuzzer"
 
   sources = [
     "${cloud_data_native_path}/src/cloud_notifier_stub.cpp",
-    "${relational_store_native_path}/rdb/src/rdb_types_util.cpp",
+    "${cloud_data_native_path}/src/cloud_types_util.cpp",
     "cloudnotifierstub_fuzzer.cpp"
   ]
 
@@ -47,10 +53,14 @@ ohos_fuzztest("CloudNotifierStubFuzzTest") {
 
   external_deps = [
     "c_utils:utils",
-    "hilog:libhilog",
-    "ipc:ipc_core",
-    "kv_store:datamgr_common",
   ]
+  external_deps += external_deps_hilog
+  external_deps += external_deps_ipc_core
+  external_deps += external_deps_datamgr_common
+
+  deps += deps_hilog
+  deps += deps_ipc_core
+  deps += deps_datamgr_common
 }
 
 ###############################################################################

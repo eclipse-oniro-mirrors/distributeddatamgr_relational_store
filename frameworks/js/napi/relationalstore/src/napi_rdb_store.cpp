@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022-2025 Huawei Device Co., Ltd.
+ * Copyright (c) 2022-2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -15,49 +15,45 @@
 
 #define LOG_TAG "NapiRdbStore"
 #include "napi_rdb_store.h"
+
 #include <algorithm>
 #include <cinttypes>
 #include <cstdint>
+#include <regex>
 #include <string>
 #include <vector>
 
-#include "js_df_manager.h"
 #include "js_native_api.h"
 #include "js_native_api_types.h"
 #include "js_utils.h"
 #include "logger.h"
+#include "napi_lite_result_set.h"
 #include "napi_rdb_context.h"
 #include "napi_rdb_error.h"
+#include "napi_rdb_histogram_reporter.h"
 #include "napi_rdb_js_utils.h"
 #include "napi_rdb_log_observer.h"
 #include "napi_rdb_statistics_observer.h"
 #include "napi_rdb_store_observer.h"
 #include "napi_rdb_trace.h"
-#include "napi_lite_result_set.h"
 #include "napi_result_set.h"
 #include "napi_transaction.h"
 #include "rdb_errno.h"
+#include "rdb_perfStat.h"
 #include "rdb_sql_log.h"
 #include "rdb_sql_statistic.h"
-#include "rdb_perfStat.h"
-#include "securec.h"
 #include "rdb_types.h"
-
-#if !defined(WINDOWS_PLATFORM) && !defined(MAC_PLATFORM) && !defined(ANDROID_PLATFORM) && !defined(IOS_PLATFORM)
-#include "rdb_utils.h"
-using namespace OHOS::DataShare;
-#endif
+#include "securec.h"
 
 using namespace OHOS::Rdb;
 using namespace OHOS::AppDataMgrJsKit;
 using namespace OHOS::AppDataMgrJsKit::JSUtils;
 using namespace OHOS::DistributedRdb;
 
-#if !defined(WINDOWS_PLATFORM) && !defined(MAC_PLATFORM) && !defined(ANDROID_PLATFORM) && !defined(IOS_PLATFORM)
+#if !defined(CROSS_PLATFORM)
 using OHOS::DistributedRdb::SubscribeMode;
 using OHOS::DistributedRdb::SubscribeOption;
 using OHOS::DistributedRdb::SyncOption;
-
 using OHOS::DistributedRdb::Details;
 using OHOS::DistributedRdb::SyncResult;
 #endif
@@ -66,15 +62,15 @@ using OHOS::DistributedRdb::SyncResult;
 
 namespace OHOS {
 namespace RelationalStoreJsKit {
+struct PredicatesProxy;
 
-#if !defined(WINDOWS_PLATFORM) && !defined(MAC_PLATFORM) && !defined(ANDROID_PLATFORM) && !defined(IOS_PLATFORM)
-struct PredicatesProxy {
-    std::shared_ptr<DataShareAbsPredicates> predicates_;
-};
-#endif
+static constexpr int TABLE_DONATION_MAX = 10;
+
 #define ASSERT_RETURN_SET_ERROR(assertion, paramError) \
     CHECK_RETURN_CORE(assertion, SetError(paramError), ERR)
-RdbStoreProxy::RdbStoreProxy() : napiRdbStoreData_(std::make_shared<NapiRdbStoreData>()) {}
+RdbStoreProxy::RdbStoreProxy() : napiRdbStoreData_(std::make_shared<NapiRdbStoreData>())
+{
+}
 
 RdbStoreProxy::~RdbStoreProxy()
 {
@@ -223,8 +219,8 @@ void RdbStoreProxy::AddSyncFunctions(std::vector<napi_property_descriptor> &prop
     properties.push_back(DECLARE_NAPI_FUNCTION_WITH_DATA("updateSync", Update, SYNC));
     properties.push_back(DECLARE_NAPI_FUNCTION_WITH_DATA("insertSync", Insert, SYNC));
     properties.push_back(DECLARE_NAPI_FUNCTION_WITH_DATA("batchInsertSync", BatchInsert, SYNC));
-    properties.push_back(DECLARE_NAPI_FUNCTION_WITH_DATA("batchInsertWithConflictResolutionSync",
-        BatchInsertWithConflictResolution, SYNC));
+    properties.push_back(DECLARE_NAPI_FUNCTION_WITH_DATA(
+        "batchInsertWithConflictResolutionSync", BatchInsertWithConflictResolution, SYNC));
     properties.push_back(DECLARE_NAPI_FUNCTION_WITH_DATA("querySqlSync", QueryByStep, SYNC));
     properties.push_back(DECLARE_NAPI_FUNCTION_WITH_DATA("executeSync", Execute, SYNC));
     properties.push_back(DECLARE_NAPI_FUNCTION_WITH_DATA("querySync", QueryByStep, SYNC));
@@ -251,15 +247,6 @@ napi_value RdbStoreProxy::Initialize(napi_env env, napi_callback_info info)
             LOG_ERROR("data is nullptr.");
             return;
         }
-        auto tid = JSDFManager::GetInstance().GetFreedTid(data);
-        if (tid != 0) {
-            LOG_ERROR("(T:%{public}d) freed! data:0x%016" PRIXPTR, tid, uintptr_t(data) & LOWER_24_BITS_MASK);
-        }
-        if (data != hint) {
-            LOG_ERROR("RdbStoreProxy memory corrupted! data:0x%016" PRIXPTR "hint:0x%016" PRIXPTR,
-                uintptr_t(data) & LOWER_24_BITS_MASK, uintptr_t(hint) & LOWER_24_BITS_MASK);
-            return;
-        }
         RdbStoreProxy *proxy = reinterpret_cast<RdbStoreProxy *>(data);
         proxy->UnregisterAll(proxy->GetInstance(), proxy->StealNapiRdbStoreData());
         proxy->SetInstance(nullptr);
@@ -275,7 +262,6 @@ napi_value RdbStoreProxy::Initialize(napi_env env, napi_callback_info info)
         finalize(env, proxy, proxy);
         return nullptr;
     }
-    JSDFManager::GetInstance().AddNewInfo(proxy);
     return self;
 }
 
@@ -350,8 +336,12 @@ napi_value RdbStoreProxy::Insert(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
         auto rdbStore = std::move(context->rdbStore);
-        return rdbStore->InsertWithConflictResolution(
+        int errCode = rdbStore->InsertWithConflictResolution(
             context->int64Output, context->tableName, context->valuesBucket, context->conflictResolution);
+        if (errCode != E_OK) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
+        return errCode;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_create_int64(env, context->int64Output, &result);
@@ -366,6 +356,7 @@ napi_value RdbStoreProxy::Insert(napi_env env, napi_callback_info info)
 napi_value RdbStoreProxy::BatchInsert(napi_env env, napi_callback_info info)
 {
     auto context = std::make_shared<RdbStoreContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         CHECK_RETURN_SET_E(argc == 2, std::make_shared<ParamNumError>("2 or 3"));
         CHECK_RETURN(OK == ParserThis(env, self, context));
@@ -379,6 +370,9 @@ napi_value RdbStoreProxy::BatchInsert(napi_env env, napi_callback_info info)
         auto rdbStore = std::move(context->rdbStore);
         auto [ret, output] = rdbStore->BatchInsert(context->tableName, context->sharedValuesBuckets);
         context->int64Output = output;
+        if (ret != E_OK) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
         return ret;
     };
     auto output = [context](napi_env env, napi_value &result) {
@@ -386,6 +380,7 @@ napi_value RdbStoreProxy::BatchInsert(napi_env env, napi_callback_info info)
         CHECK_RETURN_SET_E(status == napi_ok, std::make_shared<InnerError>(E_ERROR));
     };
     context->SetAction(env, info, input, exec, output);
+    context->FinishHistogram("Arkdata.Rdb.RdbStore.batchInsert", "Arkdata.Rdb.RdbStore.batchInsertSync");
 
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
@@ -394,6 +389,7 @@ napi_value RdbStoreProxy::BatchInsert(napi_env env, napi_callback_info info)
 napi_value RdbStoreProxy::BatchInsertWithConflictResolution(napi_env env, napi_callback_info info)
 {
     auto context = std::make_shared<RdbStoreContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         CHECK_RETURN_SET_E(argc == 3, std::make_shared<ParamNumError>("3"));
         CHECK_RETURN(OK == ParserThis(env, self, context));
@@ -413,6 +409,9 @@ napi_value RdbStoreProxy::BatchInsertWithConflictResolution(napi_env env, napi_c
         auto [ret, output] =
             rdbStore->BatchInsert(context->tableName, context->sharedValuesBuckets, context->conflictResolution);
         context->int64Output = output;
+        if (ret != E_OK) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
         return ret;
     };
     auto output = [context](napi_env env, napi_value &result) {
@@ -420,24 +419,16 @@ napi_value RdbStoreProxy::BatchInsertWithConflictResolution(napi_env env, napi_c
         CHECK_RETURN_SET_E(status == napi_ok, std::make_shared<InnerError>(E_ERROR));
     };
     context->SetAction(env, info, input, exec, output);
+    context->FinishHistogram("Arkdata.Rdb.RdbStore.batchInsertWithConflictResolution",
+        "Arkdata.Rdb.RdbStore.batchInsertWithConflictResolutionSync");
+
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
 }
 
-int ParseDataSharePredicates(const napi_env env, const napi_value arg, std::shared_ptr<RdbStoreContext> context)
+__attribute__((weak)) int ParseDataSharePredicates(const napi_env env, const napi_value arg,
+    std::shared_ptr<RdbStoreContext> context)
 {
-#if !defined(WINDOWS_PLATFORM) && !defined(MAC_PLATFORM) && !defined(ANDROID_PLATFORM) && !defined(IOS_PLATFORM)
-    RdbStoreProxy *obj = reinterpret_cast<RdbStoreProxy *>(context->boundObj);
-    CHECK_RETURN_SET(obj->IsSystemAppCalled(), std::make_shared<NonSystemError>());
-    PredicatesProxy *proxy = nullptr;
-    napi_status status = napi_unwrap(env, arg, reinterpret_cast<void **>(&proxy));
-    bool checked = (status == napi_ok) && (proxy != nullptr) && (proxy->predicates_ != nullptr);
-    CHECK_RETURN_SET(checked, std::make_shared<ParamError>("predicates", "an DataShare Predicates."));
-
-    std::shared_ptr<DataShareAbsPredicates> dsPredicates = proxy->predicates_;
-    RdbPredicates rdbPredicates = RdbDataShareAdapter::RdbUtils::ToPredicates(*dsPredicates, context->tableName);
-    context->rdbPredicates = std::make_shared<RdbPredicates>(rdbPredicates);
-#endif
     return OK;
 }
 
@@ -457,7 +448,11 @@ napi_value RdbStoreProxy::Delete(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr && context->rdbPredicates != nullptr);
         auto rdbStore = std::move(context->rdbStore);
-        return rdbStore->Delete(context->intOutput, *(context->rdbPredicates));
+        int errCode = rdbStore->Delete(context->intOutput, *(context->rdbPredicates));
+        if (errCode != E_OK) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
+        return errCode;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_create_int64(env, context->intOutput, &result);
@@ -494,9 +489,13 @@ napi_value RdbStoreProxy::Update(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr && context->rdbPredicates != nullptr);
         auto rdbStore = std::move(context->rdbStore);
-        return rdbStore->UpdateWithConflictResolution(context->intOutput, context->tableName, context->valuesBucket,
-            context->rdbPredicates->GetWhereClause(), context->rdbPredicates->GetBindArgs(),
+        int errCode = rdbStore->UpdateWithConflictResolution(context->intOutput, context->tableName,
+            context->valuesBucket, context->rdbPredicates->GetWhereClause(), context->rdbPredicates->GetBindArgs(),
             context->conflictResolution);
+        if (errCode != E_OK) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
+        return errCode;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_create_int64(env, context->intOutput, &result);
@@ -547,7 +546,7 @@ napi_value RdbStoreProxy::Query(napi_env env, napi_callback_info info)
     return ASYNC_CALL(env, context);
 }
 
-#if !defined(WINDOWS_PLATFORM) && !defined(MAC_PLATFORM) && !defined(ANDROID_PLATFORM) && !defined(IOS_PLATFORM)
+#if !defined(CROSS_PLATFORM)
 napi_value RdbStoreProxy::RemoteQuery(napi_env env, napi_callback_info info)
 {
     auto context = std::make_shared<RdbStoreContext>();
@@ -584,6 +583,7 @@ napi_value RdbStoreProxy::QuerySql(napi_env env, napi_callback_info info)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto context = std::make_shared<RdbStoreContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         CHECK_RETURN_SET_E(argc == 1 || argc == 2, std::make_shared<ParamNumError>("1 to 3"));
         CHECK_RETURN(OK == ParserThis(env, self, context));
@@ -611,6 +611,7 @@ napi_value RdbStoreProxy::QuerySql(napi_env env, napi_callback_info info)
         CHECK_RETURN_SET_E(result != nullptr, std::make_shared<InnerError>(E_ERROR));
     };
     context->SetAction(env, info, input, exec, output);
+    context->FinishHistogram("Arkdata.Rdb.RdbStore.querySql", "Arkdata.Rdb.RdbStore.querySqlSync");
 
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
@@ -631,8 +632,13 @@ napi_value RdbStoreProxy::ExecuteSql(napi_env env, napi_callback_info info)
         }
     };
     auto exec = [context]() -> int {
-        CHECK_RETURN_ERR(context->rdbStore != nullptr);
-        return context->StealRdbStore()->ExecuteSql(context->sql, context->bindArgs);
+        auto rdbStore = context->StealRdbStore();
+        CHECK_RETURN_ERR(rdbStore != nullptr);
+        int errCode = rdbStore->ExecuteSql(context->sql, context->bindArgs);
+        if (errCode != E_OK) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
+        return errCode;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_get_undefined(env, &result);
@@ -671,10 +677,12 @@ napi_value RdbStoreProxy::Execute(napi_env env, napi_callback_info info)
     };
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
+        auto rdbStore = std::move(context->rdbStore);
         auto status = E_ERROR;
-        std::tie(status, context->sqlExeOutput) =
-            context->rdbStore->Execute(context->sql, context->bindArgs, context->txId);
-        context->rdbStore = nullptr;
+        std::tie(status, context->sqlExeOutput) = rdbStore->Execute(context->sql, context->bindArgs, context->txId);
+        if (status != E_OK) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
         return status;
     };
     auto output = [context](napi_env env, napi_value &result) {
@@ -691,6 +699,7 @@ napi_value RdbStoreProxy::Replace(napi_env env, napi_callback_info info)
 {
     REPORT();
     auto context = std::make_shared<RdbStoreContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         CHECK_RETURN_SET_E(argc == 2, std::make_shared<ParamNumError>("2 or 3"));
         CHECK_RETURN(OK == ParserThis(env, self, context));
@@ -708,6 +717,7 @@ napi_value RdbStoreProxy::Replace(napi_env env, napi_callback_info info)
         CHECK_RETURN_SET_E(status == napi_ok, std::make_shared<InnerError>(E_ERROR));
     };
     context->SetAction(env, info, input, exec, output);
+    context->FinishHistogram("Arkdata.Rdb.RdbStore.replace", "Arkdata.Rdb.RdbStore.replaceSync");
 
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
@@ -861,7 +871,8 @@ napi_value RdbStoreProxy::BeginTransaction(napi_env env, napi_callback_info info
     RDB_NAPI_ASSERT(
         env, rdbStoreProxy->GetInstance() != nullptr, std::make_shared<InnerError>(NativeRdb::E_ALREADY_CLOSED));
     int errCode = rdbStoreProxy->GetInstance()->BeginTransaction();
-    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+    RDB_NAPI_ASSERT(
+        env, errCode == E_OK, std::make_shared<InnerError>(errCode, rdbStoreProxy->GetInstance()->GetLastErrorMsg()));
     LOG_DEBUG("RdbStoreProxy::BeginTransaction end, errCode is:%{public}d", errCode);
     return nullptr;
 }
@@ -900,7 +911,8 @@ napi_value RdbStoreProxy::RollBack(napi_env env, napi_callback_info info)
     RDB_NAPI_ASSERT(
         env, rdbStoreProxy->GetInstance() != nullptr, std::make_shared<InnerError>(NativeRdb::E_ALREADY_CLOSED));
     int errCode = rdbStoreProxy->GetInstance()->RollBack();
-    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+    RDB_NAPI_ASSERT(
+        env, errCode == E_OK, std::make_shared<InnerError>(errCode, rdbStoreProxy->GetInstance()->GetLastErrorMsg()));
     LOG_DEBUG("RdbStoreProxy::RollBack end, errCode is:%{public}d", errCode);
     return nullptr;
 }
@@ -942,7 +954,8 @@ napi_value RdbStoreProxy::Commit(napi_env env, napi_callback_info info)
     RDB_NAPI_ASSERT(env, OK == ParserThis(env, thisObj, context), context->error);
     if (argc == 0) {
         int errCode = context->rdbStore->Commit();
-        RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+        RDB_NAPI_ASSERT(
+            env, errCode == E_OK, std::make_shared<InnerError>(errCode, context->rdbStore->GetLastErrorMsg()));
         LOG_DEBUG("RdbStoreProxy::Commit end, errCode is:%{public}d.", errCode);
         return nullptr;
     }
@@ -1005,6 +1018,7 @@ napi_value RdbStoreProxy::QueryWithoutRowCount(napi_env env, napi_callback_info 
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto context = std::make_shared<RdbStoreContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         CHECK_RETURN_SET_E(argc == 1 || argc == 2, std::make_shared<ParamNumError>("1 or 2"));
         CHECK_RETURN(OK == ParserThis(env, self, context));
@@ -1016,8 +1030,11 @@ napi_value RdbStoreProxy::QueryWithoutRowCount(napi_env env, napi_callback_info 
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
         auto rdbStore = std::move(context->rdbStore);
-        DistributedRdb::QueryOptions options{.preCount = false, .isGotoNextRowReturnLastError = true};
+        DistributedRdb::QueryOptions options{ .preCount = false, .isGotoNextRowReturnLastError = true };
         context->resultSet = rdbStore->QueryByStep(*(context->rdbPredicates), context->columns, options);
+        if (context->resultSet == nullptr) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
         return (context->resultSet != nullptr) ? E_OK : E_ERROR;
     };
     auto output = [context](napi_env env, napi_value &result) {
@@ -1025,6 +1042,9 @@ napi_value RdbStoreProxy::QueryWithoutRowCount(napi_env env, napi_callback_info 
         CHECK_RETURN_SET_E(result != nullptr, std::make_shared<InnerErrorExt>(E_ERROR));
     };
     context->InitAction(env, info, input, exec, output);
+    context->FinishHistogram(
+        "Arkdata.Rdb.RdbStore.queryWithoutRowCount", "Arkdata.Rdb.RdbStore.queryWithoutRowCountSync");
+
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
 }
@@ -1033,11 +1053,12 @@ napi_value RdbStoreProxy::QuerySqlWithoutRowCount(napi_env env, napi_callback_in
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto context = std::make_shared<RdbStoreContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         CHECK_RETURN_SET_E(argc == 1 || argc == 2, std::make_shared<ParamNumError>("1 or 2"));
         CHECK_RETURN(OK == ParserThis(env, self, context));
-        CHECK_RETURN_SET_E(napi_ok == Convert2Value(env, argv[0], context->sql),
-            std::make_shared<ParamError>("sql", "not null"));
+        CHECK_RETURN_SET_E(
+            napi_ok == Convert2Value(env, argv[0], context->sql), std::make_shared<ParamError>("sql", "not null"));
         // 401 is reported only when the parameter type is incorrect.
         CHECK_RETURN_SET_E(!context->sql.empty(),
             std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS_NEW, "sql cannot be empty"));
@@ -1048,8 +1069,11 @@ napi_value RdbStoreProxy::QuerySqlWithoutRowCount(napi_env env, napi_callback_in
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
         auto rdbStore = std::move(context->rdbStore);
-        DistributedRdb::QueryOptions options{.preCount = false, .isGotoNextRowReturnLastError = true};
+        DistributedRdb::QueryOptions options{ .preCount = false, .isGotoNextRowReturnLastError = true };
         context->resultSet = rdbStore->QueryByStep(context->sql, context->bindArgs, options);
+        if (context->resultSet == nullptr) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
         return (context->resultSet != nullptr) ? E_OK : E_ERROR;
     };
     auto output = [context](napi_env env, napi_value &result) {
@@ -1057,6 +1081,9 @@ napi_value RdbStoreProxy::QuerySqlWithoutRowCount(napi_env env, napi_callback_in
         CHECK_RETURN_SET_E(result != nullptr, std::make_shared<InnerErrorExt>(E_ERROR));
     };
     context->InitAction(env, info, input, exec, output);
+    context->FinishHistogram(
+        "Arkdata.Rdb.RdbStore.querySqlWithoutRowCount", "Arkdata.Rdb.RdbStore.querySqlWithoutRowCountSync");
+
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
 }
@@ -1176,7 +1203,11 @@ napi_value RdbStoreProxy::RekeyEx(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
         auto rdbStore = std::move(context->rdbStore);
-        return rdbStore->RekeyEx(context->cryptoParam);
+        int errCode = rdbStore->RekeyEx(context->cryptoParam);
+        if (errCode != E_OK) {
+            context->errorMsg_ = rdbStore->GetLastErrorMsg();
+        }
+        return errCode;
     };
 
     auto output = [context](napi_env env, napi_value &result) {
@@ -1297,6 +1328,86 @@ napi_value RdbStoreProxy::OffEvent(napi_env env, napi_callback_info info)
     return proxy->UnRegisteredObserver(env, option, argc == 3 ? argv[2] : nullptr);
 }
 
+napi_value RdbStoreProxy::OnRemote(napi_env env, size_t argc, napi_value *argv)
+{
+    // argc must be greater than or equal to 2 to be valid
+    RDB_NAPI_ASSERT(env, argc >= 2 && argv != nullptr,
+        std::make_shared<ParamError>(" argc is less than 2 or argv is nullptr"));
+    napi_valuetype type = napi_undefined;
+    int32_t mode = SubscribeMode::SUBSCRIBE_MODE_MAX;
+    napi_get_value_int32(env, argv[0], &mode);
+    bool valid = (mode >= 0 && mode < SubscribeMode::SUBSCRIBE_MODE_MAX);
+    RDB_NAPI_ASSERT(env, valid, std::make_shared<ParamError>("type", "SubscribeType"));
+
+    napi_typeof(env, argv[1], &type);
+    RDB_NAPI_ASSERT(env, type == napi_function, std::make_shared<ParamError>("observer", "function"));
+
+    bool result = std::any_of(napiRdbStoreData_->observers_[mode].begin(), napiRdbStoreData_->observers_[mode].end(),
+        [argv](const auto &observer) { return *observer == argv[1]; });
+    if (result) {
+        LOG_INFO("Duplicate subscribe.");
+        return nullptr;
+    }
+    SubscribeOption option;
+    option.mode = static_cast<SubscribeMode>(mode);
+    option.event = "dataChange";
+    auto uvQueue = std::make_shared<UvQueue>(env);
+    auto observer = std::make_shared<NapiRdbStoreObserver>(argv[1], uvQueue, mode);
+    int errCode = E_OK;
+    if (option.mode == SubscribeMode::LOCAL_DETAIL) {
+        errCode = GetInstance()->SubscribeObserver(option, observer);
+    } else {
+        errCode = GetInstance()->Subscribe(option, observer);
+    }
+    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode, GetInstance()->GetLastErrorMsg()));
+    napiRdbStoreData_->observers_[mode].push_back(observer);
+    LOG_INFO("Subscribe success.");
+    return nullptr;
+}
+
+napi_value RdbStoreProxy::OffRemote(napi_env env, size_t argc, napi_value *argv)
+{
+    napi_valuetype type = napi_undefined;
+    napi_typeof(env, argv[0], &type);
+    RDB_NAPI_ASSERT(env, type == napi_number, std::make_shared<ParamError>("type", "SubscribeType"));
+
+    int32_t mode = SubscribeMode::SUBSCRIBE_MODE_MAX;
+    napi_get_value_int32(env, argv[0], &mode);
+    bool valid = (mode >= 0 && mode < SubscribeMode::SUBSCRIBE_MODE_MAX);
+    RDB_NAPI_ASSERT(env, valid, std::make_shared<ParamError>("type", "SubscribeType"));
+
+    bool isNotNull = argc >= 2 && !JSUtils::IsNull(env, argv[1]);
+    if (isNotNull) {
+        napi_typeof(env, argv[1], &type);
+        RDB_NAPI_ASSERT(env, type == napi_function, std::make_shared<ParamError>("observer", "function"));
+    }
+
+    SubscribeOption option;
+    option.mode = static_cast<SubscribeMode>(mode);
+    option.event = "dataChange";
+    for (auto it = napiRdbStoreData_->observers_[mode].begin(); it != napiRdbStoreData_->observers_[mode].end();) {
+        if (*it == nullptr) {
+            it = napiRdbStoreData_->observers_[mode].erase(it);
+            continue;
+        }
+        if (isNotNull && !(**it == argv[1])) {
+            ++it;
+            continue;
+        }
+        int errCode = E_OK;
+        if (option.mode == SubscribeMode::LOCAL_DETAIL) {
+            errCode = GetInstance()->UnsubscribeObserver(option, *it);
+        } else {
+            errCode = GetInstance()->UnSubscribe(option, *it);
+        }
+        RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode, GetInstance()->GetLastErrorMsg()));
+        (*it)->Clear();
+        it = napiRdbStoreData_->observers_[mode].erase(it);
+        LOG_DEBUG("Observer unsubscribe success");
+    }
+    return nullptr;
+}
+
 napi_value RdbStoreProxy::OnStatistics(napi_env env, size_t argc, napi_value *argv)
 {
     napi_valuetype type = napi_undefined;
@@ -1310,7 +1421,7 @@ napi_value RdbStoreProxy::OnStatistics(napi_env env, size_t argc, napi_value *ar
     }
     auto observer = std::make_shared<NapiStatisticsObserver>(env, argv[0], queue_);
     int errCode = DistributedRdb::SqlStatistic::Subscribe(observer);
-    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode, GetInstance()->GetLastErrorMsg()));
     napiRdbStoreData_->statisticses_.push_back(std::move(observer));
     LOG_INFO("Statistics subscribe success.");
     return nullptr;
@@ -1335,7 +1446,7 @@ napi_value RdbStoreProxy::OffStatistics(napi_env env, size_t argc, napi_value *a
             continue;
         }
         int errCode = DistributedRdb::SqlStatistic::Unsubscribe(*it);
-        RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+        RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode, GetInstance()->GetLastErrorMsg()));
         (*it)->Clear();
         it = napiRdbStoreData_->statisticses_.erase(it);
     }
@@ -1412,7 +1523,7 @@ napi_value RdbStoreProxy::OnErrorLog(napi_env env, size_t argc, napi_value *argv
     auto observer = std::make_shared<NapiLogObserver>(env, argv[0], queue_);
     std::string dbPath = this->GetInstance()->GetPath();
     int errCode = NativeRdb::SqlLog::Subscribe(dbPath, observer);
-    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode, GetInstance()->GetLastErrorMsg()));
     napiRdbStoreData_->logObservers_.push_back(std::move(observer));
     LOG_DEBUG("sqliteErrorOccurred subscribe success.");
     return nullptr;
@@ -1441,7 +1552,7 @@ napi_value RdbStoreProxy::OffErrorLog(napi_env env, size_t argc, napi_value *arg
         }
         std::string dbPath = this->GetInstance()->GetPath();
         int errCode = NativeRdb::SqlLog::Unsubscribe(dbPath, *it);
-        RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+        RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode, GetInstance()->GetLastErrorMsg()));
         (*it)->Clear();
         it = napiRdbStoreData_->logObservers_.erase(it);
     }
@@ -1465,7 +1576,7 @@ napi_value RdbStoreProxy::RegisteredObserver(
     auto uvQueue = std::make_shared<UvQueue>(env);
     auto localObserver = std::make_shared<NapiRdbStoreObserver>(callback, uvQueue);
     int errCode = GetInstance()->Subscribe(option, localObserver);
-    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode, GetInstance()->GetLastErrorMsg()));
     observers[option.event].push_back(localObserver);
     LOG_INFO("Subscribe success event: %{public}s", option.event.c_str());
     return nullptr;
@@ -1495,12 +1606,13 @@ napi_value RdbStoreProxy::UnRegisteredObserver(
         if (list.empty()) {
             observers.erase(option.event);
         }
+        LOG_INFO("Unsubscribe success, event: %{public}s", option.event.c_str());
     } else {
         int errCode = GetInstance()->UnSubscribe(option, nullptr);
         RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
         observers.erase(option.event);
+        LOG_INFO("SubEvent op = off_all, kit = ArkData, event = %{public}s", option.event.c_str());
     }
-    LOG_INFO("Unsubscribe success, event: %{public}s", option.event.c_str());
     return nullptr;
 }
 
@@ -1509,13 +1621,18 @@ void RdbStoreProxy::AddDistributedFunctions(std::vector<napi_property_descriptor
 {
     properties.push_back(DECLARE_NAPI_FUNCTION("remoteQuery", RemoteQuery));
     properties.push_back(DECLARE_NAPI_FUNCTION("setDistributedTables", SetDistributedTables));
+    properties.push_back(DECLARE_NAPI_FUNCTION("requestFullDataDonation", RequestFullDataDonation));
     properties.push_back(DECLARE_NAPI_FUNCTION("retainDeviceData", RetainDeviceData));
     properties.push_back(DECLARE_NAPI_FUNCTION("updateDistributedInfo", UpdateDistributedInfo));
     properties.push_back(DECLARE_NAPI_FUNCTION("obtainDistributedTableName", ObtainDistributedTableName));
     properties.push_back(DECLARE_NAPI_FUNCTION("sync", Sync));
+    properties.push_back(DECLARE_NAPI_FUNCTION("syncEx", SyncEx));
     properties.push_back(DECLARE_NAPI_FUNCTION("cloudSync", CloudSync));
+    properties.push_back(DECLARE_NAPI_FUNCTION("cloudSyncEx", CloudSync));
+    properties.push_back(DECLARE_NAPI_FUNCTION("stopCloudSync", StopCloudSync));
     properties.push_back(DECLARE_NAPI_FUNCTION("getModifyTime", GetModifyTime));
     properties.push_back(DECLARE_NAPI_FUNCTION("cleanDirtyData", CleanDirtyData));
+    properties.push_back(DECLARE_NAPI_FUNCTION("cleanDeviceDirtyData", CleanDeviceDirtyData));
     properties.push_back(DECLARE_NAPI_FUNCTION("emit", Notify));
     properties.push_back(DECLARE_NAPI_FUNCTION("querySharingResource", QuerySharingResource));
     properties.push_back(DECLARE_NAPI_FUNCTION("lockRow", LockRow));
@@ -1545,6 +1662,46 @@ napi_value RdbStoreProxy::SetDistributedTables(napi_env env, napi_callback_info 
         CHECK_RETURN_SET_E(status == napi_ok, std::make_shared<InnerError>(E_ERROR));
     };
     context->SetAction(env, info, input, exec, output);
+
+    CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
+    return ASYNC_CALL(env, context);
+}
+
+struct RequestFullDataDonationContext : public EnhancedContext {
+    int32_t Parse(napi_env env, size_t argc, napi_value *argv, napi_value self)
+    {
+        ASSERT_RETURN_SET_ERROR(argc == 1, std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS));
+        RdbStoreProxy *obj = GetNativeInstance(env, self);
+        ASSERT_RETURN_SET_ERROR(obj != nullptr, std::make_shared<ParamError>("RdbStore", "not nullptr."));
+        ASSERT_RETURN_SET_ERROR(obj->IsSystemAppCalled(), std::make_shared<InnerErrorExt>(NativeRdb::E_NON_SYSTEM_APP));
+        ASSERT_RETURN_SET_ERROR(
+            obj->GetInstance() != nullptr, std::make_shared<InnerError>(NativeRdb::E_ALREADY_CLOSED));
+        rdbStore = obj->GetInstance();
+        auto status = JSUtils::Convert2Value(env, argv[0], tablesNames);
+        ASSERT_RETURN_SET_ERROR(status == napi_ok, std::make_shared<InnerError>(E_PARAM_ERROR));
+        ASSERT_RETURN_SET_ERROR(!tablesNames.empty() && tablesNames.size() <= TABLE_DONATION_MAX,
+            std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS));
+        return OK;
+    }
+    std::shared_ptr<NativeRdb::RdbStore> rdbStore = nullptr;
+    std::vector<std::string> tablesNames;
+};
+
+napi_value RdbStoreProxy::RequestFullDataDonation(napi_env env, napi_callback_info info)
+{
+    auto context = std::make_shared<RequestFullDataDonationContext>();
+    auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
+        CHECK_RETURN(OK == context->Parse(env, argc, argv, self));
+    };
+    auto exec = [context]() -> int {
+        CHECK_RETURN_ERR(context->rdbStore != nullptr);
+        return context->rdbStore->RequestFullDataDonation(context->tablesNames);
+    };
+    auto output = [context](napi_env env, napi_value &result) {
+        napi_status status = napi_get_undefined(env, &result);
+        CHECK_RETURN_SET_E(status == napi_ok, std::make_shared<InnerErrorExt>(E_ERROR));
+    };
+    context->InitAction(env, info, input, exec, output);
 
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
@@ -1693,34 +1850,127 @@ napi_value RdbStoreProxy::Sync(napi_env env, napi_callback_info info)
     napi_value promise = nullptr;
     auto defer = context->defer_;
     auto callback = context->callback_;
-    context->callback_ = nullptr;
     if (callback == nullptr) {
         napi_status status = napi_create_promise(env, &defer, &promise);
         RDB_NAPI_ASSERT_BASE(env, status == napi_ok,
             std::make_shared<InnerError>("failed(" + std::to_string(status) + ") to create promise"), nullptr);
     } else {
-        napi_get_undefined(env, &promise);
+        napi_status undefStatus = napi_get_undefined(env, &promise);
+        RDB_NAPI_ASSERT_BASE(env, undefStatus == napi_ok,
+            std::make_shared<InnerError>("failed(" + std::to_string(undefStatus) + ") to get undefined"), nullptr);
     }
+    RDB_NAPI_ASSERT_BASE(env,
+        context->predicatesProxy != nullptr && context->predicatesProxy->GetPredicates() != nullptr,
+        std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS), nullptr);
     auto predicates = *context->predicatesProxy->GetPredicates();
     auto exec = [queue, defer, callback, predicates, rdbStore = context->StealRdbStore(),
                     enumArg = context->enumArg]() mutable {
-        SyncOption option{ static_cast<DistributedRdb::SyncMode>(enumArg), false };
+        SyncOption option{ static_cast<DistributedRdb::SyncMode>(enumArg), false, false };
         auto ret = rdbStore->Sync(option, predicates, [queue, defer, callback](const SyncResult &result) {
             auto args = [result](napi_env env, int &argc, napi_value *argv) {
                 argv[1] = JSUtils::Convert2JSValue(env, result);
             };
-            callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnComplete") :
-                queue->AsyncPromise({ defer }, args, "DistributedSync::OnComplete");
+            callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnComplete")
+                     : queue->AsyncPromise({ defer }, args, "DistributedSync::OnComplete");
         });
         if (ret != NativeRdb::E_OK) {
             auto args = [ret](napi_env env, int &argc, napi_value *argv) mutable {
                 SetBusinessError(env, std::make_shared<InnerError>(ret), &argv[0]);
             };
-            callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnError") :
-                queue->AsyncPromise({ defer }, args, "DistributedSync::OnError");
+            callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnError")
+                     : queue->AsyncPromise({ defer }, args, "DistributedSync::OnError");
         }
     };
-    queue->Execute(std::move(exec), "DistributedSync::Execute");
+    if (queue->Execute(std::move(exec), "DistributedSync::Execute")) {
+        context->callback_ = nullptr;
+    }
+    context = nullptr;
+    return promise;
+}
+
+struct RdbStoreSyncExContext : public EnhancedContext {
+    int32_t Parse(napi_env env, size_t argc, napi_value *argv, napi_value self)
+    {
+        ASSERT_RETURN_SET_ERROR(argc == 2, std::make_shared<ParamNumError>("2"));
+        RdbStoreProxy *obj = GetNativeInstance(env, self);
+        ASSERT_RETURN_SET_ERROR(obj != nullptr, std::make_shared<ParamError>("RdbStore", "not nullptr."));
+        ASSERT_RETURN_SET_ERROR(
+            obj->GetInstance() != nullptr, std::make_shared<InnerError>(NativeRdb::E_ALREADY_CLOSED));
+        boundObj = obj;
+        rdbStore = obj->GetInstance();
+        auto status = JSUtils::Convert2ValueExt(env, argv[0], syncMode);
+        ASSERT_RETURN_SET_ERROR(
+            status == napi_ok && (syncMode == static_cast<uint32_t>(DistributedRdb::SyncMode::PUSH) ||
+                                     syncMode == static_cast<uint32_t>(DistributedRdb::SyncMode::PULL)),
+            std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS, "syncmode is invalid args"));
+        RdbPredicatesProxy *predicatesProxy = nullptr;
+        status = napi_unwrap(env, argv[1], reinterpret_cast<void **>(&predicatesProxy));
+        ASSERT_RETURN_SET_ERROR(status == napi_ok && predicatesProxy != nullptr,
+            std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS, "predicates is nullptr"));
+        rdbPredicates = predicatesProxy->GetPredicates();
+        ASSERT_RETURN_SET_ERROR(rdbPredicates != nullptr,
+            std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS, "RdbPredicates is nullptr"));
+        return OK;
+    }
+
+    std::shared_ptr<NativeRdb::RdbStore> StealRdbStore()
+    {
+        auto rdb = std::move(rdbStore);
+        rdbStore = nullptr;
+        return rdb;
+    }
+
+    std::shared_ptr<NativeRdb::RdbStore> rdbStore = nullptr;
+    std::shared_ptr<NativeRdb::RdbPredicates> rdbPredicates = nullptr;
+    uint32_t syncMode;
+};
+
+napi_value RdbStoreProxy::SyncEx(napi_env env, napi_callback_info info)
+{
+    auto context = std::make_shared<RdbStoreSyncExContext>();
+    auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
+        context->Parse(env, argc, argv, self);
+    };
+    context->InitAction(env, info, std::move(input), nullptr, nullptr);
+    CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
+    RdbStoreProxy *obj = reinterpret_cast<RdbStoreProxy *>(context->boundObj);
+    auto queue = obj->queue_;
+    napi_value promise = nullptr;
+    auto defer = context->defer_;
+    auto callback = context->callback_;
+    if (callback == nullptr) {
+        napi_status status = napi_create_promise(env, &defer, &promise);
+        RDB_NAPI_ASSERT_BASE(env, status == napi_ok,
+            std::make_shared<InnerError>("failed(" + std::to_string(status) + ") to create promise"), nullptr);
+    } else {
+        napi_status undefStatus = napi_get_undefined(env, &promise);
+        RDB_NAPI_ASSERT_BASE(env, undefStatus == napi_ok,
+            std::make_shared<InnerError>("failed(" + std::to_string(undefStatus) + ") to get undefined"), nullptr);
+    }
+
+    auto predicates = *context->rdbPredicates;
+    auto syncCallback = [queue, defer, callback](const SyncResultEx &result) {
+        auto args = [result](napi_env env, int &argc, napi_value *argv) {
+            argv[1] = JSUtils::Convert2JSValue(env, result);
+        };
+        callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnCompleteEx")
+                 : queue->AsyncPromise({ defer }, args, "DistributedSync::OnCompleteEx");
+    };
+    auto exec = [queue, defer, callback, predicates, rdbStore = context->StealRdbStore(), enumArg = context->syncMode,
+                    syncCallback]() mutable {
+        SyncOption option{ static_cast<DistributedRdb::SyncMode>(enumArg), false, true };
+        auto ret = rdbStore->SyncEx(option, predicates, syncCallback);
+        if (ret != NativeRdb::E_OK) {
+            auto args = [ret](napi_env env, int &argc, napi_value *argv) mutable {
+                SetBusinessError(env, std::make_shared<InnerErrorExt>(ret), &argv[0]);
+            };
+            callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnErrorEx")
+                     : queue->AsyncPromise({ defer }, args, "DistributedSync::OnErrorEx");
+        }
+    };
+    if (queue->Execute(std::move(exec), "DistributedSyncEx::Execute")) {
+        context->callback_ = nullptr;
+    }
     context = nullptr;
     return promise;
 }
@@ -1736,32 +1986,50 @@ void RdbStoreProxy::SetBusinessError(napi_env env, std::shared_ptr<Error> error,
     }
 }
 
+void ParseNotObjectParams(napi_env env, size_t argc, napi_value *argv, std::shared_ptr<RdbStoreContext> context)
+{
+    // The number of parameters should be in range (1, 5)
+    CHECK_RETURN_SET_E(argc > 1 && argc < 5, std::make_shared<ParamNumError>("2 - 4"));
+    JSUtils::Convert2ValueExt(env, argv[0], context->syncMode);
+    CHECK_RETURN(OK == ParseCloudSyncModeArg(env, argv[0], context));
+    uint32_t index = 1;
+    bool isArray = false;
+    napi_is_array(env, argv[index], &isArray);
+    if (isArray) {
+        CHECK_RETURN(OK == ParseTablesName(env, argv[index], context));
+        index++;
+    } else {
+        auto status = napi_unwrap(env, argv[index], reinterpret_cast<void **>(&context->predicatesProxy));
+        if (status == napi_ok && context->predicatesProxy != nullptr) {
+            RdbStoreProxy *obj = reinterpret_cast<RdbStoreProxy *>(context->boundObj);
+            CHECK_RETURN_SET_E(obj != nullptr && obj->IsSystemAppCalled(), std::make_shared<NonSystemError>());
+            context->rdbPredicates = context->predicatesProxy->GetPredicates();
+            index++;
+        }
+    }
+    CHECK_RETURN(OK == ParseCloudSyncCallback(env, argv[index++], context));
+    CHECK_RETURN_SET_E(index == argc - 1 || index == argc, std::make_shared<ParamNumError>("2 - 4"));
+    if (index == argc - 1) {
+        CHECK_RETURN(OK == ParseCallback(env, argv[index], context));
+    }
+}
+
 InputAction GetCloudSyncInput(std::shared_ptr<RdbStoreContext> context)
 {
     return [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         // The number of parameters should be in range (1, 5)
         CHECK_RETURN_SET_E(argc > 1 && argc < 5, std::make_shared<ParamNumError>("2 - 4"));
         CHECK_RETURN(OK == ParserThis(env, self, context));
-        CHECK_RETURN(OK == ParseCloudSyncModeArg(env, argv[0], context));
-        uint32_t index = 1;
-        bool isArray = false;
-        napi_is_array(env, argv[index], &isArray);
-        if (isArray) {
-            CHECK_RETURN(OK == ParseTablesName(env, argv[index], context));
-            index++;
+        napi_valuetype arg0Type = napi_undefined;
+        napi_typeof(env, argv[0], &arg0Type);
+
+        if (arg0Type == napi_object) {
+            // The number of parameters should be 2
+            CHECK_RETURN_SET_E(argc == 2, std::make_shared<ParamNumError>("2"));
+            CHECK_RETURN(OK == ParseCloudSyncConfig(env, argv[0], context));
+            CHECK_RETURN(OK == ParseCloudSyncCallback(env, argv[1], context));
         } else {
-            auto status = napi_unwrap(env, argv[index], reinterpret_cast<void **>(&context->predicatesProxy));
-            if (status == napi_ok && context->predicatesProxy != nullptr) {
-                RdbStoreProxy *obj = reinterpret_cast<RdbStoreProxy *>(context->boundObj);
-                CHECK_RETURN_SET_E(obj != nullptr && obj->IsSystemAppCalled(), std::make_shared<NonSystemError>());
-                context->rdbPredicates = context->predicatesProxy->GetPredicates();
-                index++;
-            }
-        }
-        CHECK_RETURN(OK == ParseCloudSyncCallback(env, argv[index++], context));
-        CHECK_RETURN_SET_E(index == argc - 1 || index == argc, std::make_shared<ParamNumError>("2 - 4"));
-        if (index == argc - 1) {
-            CHECK_RETURN(OK == ParseCallback(env, argv[index], context));
+            ParseNotObjectParams(env, argc, argv, context);
         }
     };
 }
@@ -1775,6 +2043,8 @@ napi_value RdbStoreProxy::CloudSync(napi_env env, napi_callback_info info)
         auto *obj = reinterpret_cast<RdbStoreProxy *>(context->boundObj);
         SyncOption option;
         option.mode = static_cast<DistributedRdb::SyncMode>(context->syncMode);
+        option.isDownloadOnly = context->cloudSyncConfig.isDownloadOnly;
+        option.isEnablePredicate = context->cloudSyncConfig.isEnablePredicate;
         option.isBlock = false;
         CHECK_RETURN_ERR(obj != nullptr && context->rdbStore != nullptr);
         auto rdbStore = context->StealRdbStore();
@@ -1783,10 +2053,13 @@ napi_value RdbStoreProxy::CloudSync(napi_env env, napi_callback_info info)
                 return;
             }
             bool repeat = !details.empty() && details.begin()->second.progress != DistributedRdb::SYNC_FINISH;
-            queue->AsyncCallInOrder({ callback, repeat }, [details](napi_env env, int &argc, napi_value *argv) -> void {
-                argc = 1;
-                argv[0] = details.empty() ? nullptr : JSUtils::Convert2JSValue(env, details.begin()->second);
-            }, {}, "CloudSync");
+            queue->AsyncCallInOrder(
+                { callback, repeat },
+                [details](napi_env env, int &argc, napi_value *argv) -> void {
+                    argc = 1;
+                    argv[0] = details.empty() ? nullptr : JSUtils::Convert2JSValue(env, details.begin()->second);
+                },
+                {}, "CloudSync");
         };
         if (context->rdbPredicates == nullptr) {
             context->execCode_ = rdbStore->Sync(option, context->tablesNames, async);
@@ -1804,6 +2077,26 @@ napi_value RdbStoreProxy::CloudSync(napi_env env, napi_callback_info info)
         CHECK_RETURN_SET_E(status == napi_ok, std::make_shared<InnerError>(E_ERROR));
     };
     context->SetAll(env, info, input, exec, output);
+    CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
+    return ASYNC_CALL(env, context);
+}
+
+napi_value RdbStoreProxy::StopCloudSync(napi_env env, napi_callback_info info)
+{
+    auto context = std::make_shared<RdbStoreContext>();
+    auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
+        CHECK_RETURN(OK == ParserThis(env, self, context));
+    };
+    auto exec = [context]() -> int {
+        LOG_DEBUG("RdbStoreProxy::StopCloudSync Async.");
+        CHECK_RETURN_ERR(context->rdbStore != nullptr);
+        return context->StealRdbStore()->StopCloudSync();
+    };
+    auto output = [context](napi_env env, napi_value &result) {
+        auto status = napi_get_undefined(env, &result);
+        CHECK_RETURN_SET_E(status == napi_ok, std::make_shared<InnerError>(E_ERROR));
+    };
+    context->SetAction(env, info, input, exec, output);
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
 }
@@ -1865,84 +2158,67 @@ napi_value RdbStoreProxy::CleanDirtyData(napi_env env, napi_callback_info info)
     return ASYNC_CALL(env, context);
 }
 
-napi_value RdbStoreProxy::OnRemote(napi_env env, size_t argc, napi_value *argv)
+struct CleanDeviceDirtyDataContext : public EnhancedContext {
+    bool IsValidTableName(const std::string &table)
+    {
+        // table name length max is 256
+        if (table.empty() || table.length() > 256) {
+            return false;
+        }
+        std::regex validName("^[a-zA-Z0-9_]*$");
+        return std::regex_match(table, validName);
+    }
+    int32_t Parse(napi_env env, size_t argc, napi_value *argv, napi_value self)
+    {
+        ASSERT_RETURN_SET_ERROR(argc < 3 && argc > 0, std::make_shared<ParamNumError>("1 - 2"));
+        RdbStoreProxy *obj = GetNativeInstance(env, self);
+        ASSERT_RETURN_SET_ERROR(obj != nullptr, std::make_shared<ParamNumError>("RdbStore must be not nullptr."));
+        ASSERT_RETURN_SET_ERROR(obj->IsSystemAppCalled(), std::make_shared<InnerErrorExt>(NativeRdb::E_NON_SYSTEM_APP));
+        rdbStore = obj->GetInstance();
+        ASSERT_RETURN_SET_ERROR(rdbStore != nullptr, std::make_shared<InnerError>(NativeRdb::E_ALREADY_CLOSED));
+        tableName = JSUtils::Convert2String(env, argv[0]);
+        ASSERT_RETURN_SET_ERROR(IsValidTableName(tableName),
+            std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS, "Illegal tableName"));
+        // parse waitTime when the number of parameters is 2
+        if (argc == 2) {
+            int64_t cursorJsValue = 0;
+            auto status = JSUtils::Convert2ValueExt(env, argv[1], cursorJsValue);
+            ASSERT_RETURN_SET_ERROR(status == napi_ok && cursorJsValue > 0,
+                std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS, "Illegal cursor"));
+            cursor = static_cast<uint64_t>(cursorJsValue);
+        }
+        return OK;
+    }
+    std::shared_ptr<NativeRdb::RdbStore> StealRdbStore()
+    {
+        auto rdb = std::move(rdbStore);
+        rdbStore = nullptr;
+        return rdb;
+    }
+    std::shared_ptr<NativeRdb::RdbStore> rdbStore = nullptr;
+    uint64_t cursor = UINT64_MAX;
+    std::string tableName;
+};
+
+napi_value RdbStoreProxy::CleanDeviceDirtyData(napi_env env, napi_callback_info info)
 {
-    // argc must be greater than or equal to 2 to be valid
-    RDB_NAPI_ASSERT(env, argc >= 2 && argv != nullptr,
-        std::make_shared<ParamError>(" argc is less than 2 or argv is nullptr"));
-    napi_valuetype type = napi_undefined;
-    int32_t mode = SubscribeMode::SUBSCRIBE_MODE_MAX;
-    napi_get_value_int32(env, argv[0], &mode);
-    bool valid = (mode >= 0 && mode < SubscribeMode::SUBSCRIBE_MODE_MAX);
-    RDB_NAPI_ASSERT(env, valid, std::make_shared<ParamError>("type", "SubscribeType"));
+    auto context = std::make_shared<CleanDeviceDirtyDataContext>();
+    auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
+        context->Parse(env, argc, argv, self);
+    };
+    auto exec = [context]() -> int {
+        CHECK_RETURN_ERR(context->rdbStore != nullptr);
+        auto result = context->StealRdbStore()->CleanDeviceDirtyData(context->tableName, context->cursor);
+        return result != E_NOT_SUPPORT ? result : E_NOT_SUPPORT_NEW;
+    };
+    auto output = [context](napi_env env, napi_value &result) {
+        napi_status status = napi_get_undefined(env, &result);
+        CHECK_RETURN_SET_E(status == napi_ok, std::make_shared<InnerErrorExt>(E_ERROR));
+    };
+    context->InitAction(env, info, input, exec, output);
 
-    napi_typeof(env, argv[1], &type);
-    RDB_NAPI_ASSERT(env, type == napi_function, std::make_shared<ParamError>("observer", "function"));
-
-    bool result = std::any_of(napiRdbStoreData_->observers_[mode].begin(), napiRdbStoreData_->observers_[mode].end(),
-        [argv](const auto &observer) { return *observer == argv[1]; });
-    if (result) {
-        LOG_INFO("Duplicate subscribe.");
-        return nullptr;
-    }
-    SubscribeOption option;
-    option.mode = static_cast<SubscribeMode>(mode);
-    option.event = "dataChange";
-    auto uvQueue = std::make_shared<UvQueue>(env);
-    auto observer = std::make_shared<NapiRdbStoreObserver>(argv[1], uvQueue, mode);
-    int errCode = E_OK;
-    if (option.mode == SubscribeMode::LOCAL_DETAIL) {
-        errCode = GetInstance()->SubscribeObserver(option, observer);
-    } else {
-        errCode = GetInstance()->Subscribe(option, observer);
-    }
-    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
-    napiRdbStoreData_->observers_[mode].push_back(observer);
-    LOG_INFO("Subscribe success.");
-    return nullptr;
-}
-
-napi_value RdbStoreProxy::OffRemote(napi_env env, size_t argc, napi_value *argv)
-{
-    napi_valuetype type = napi_undefined;
-    napi_typeof(env, argv[0], &type);
-    RDB_NAPI_ASSERT(env, type == napi_number, std::make_shared<ParamError>("type", "SubscribeType"));
-
-    int32_t mode = SubscribeMode::SUBSCRIBE_MODE_MAX;
-    napi_get_value_int32(env, argv[0], &mode);
-    bool valid = (mode >= 0 && mode < SubscribeMode::SUBSCRIBE_MODE_MAX);
-    RDB_NAPI_ASSERT(env, valid, std::make_shared<ParamError>("type", "SubscribeType"));
-
-    bool isNotNull = argc >= 2 && !JSUtils::IsNull(env, argv[1]);
-    if (isNotNull) {
-        napi_typeof(env, argv[1], &type);
-        RDB_NAPI_ASSERT(env, type == napi_function, std::make_shared<ParamError>("observer", "function"));
-    }
-
-    SubscribeOption option;
-    option.mode = static_cast<SubscribeMode>(mode);
-    option.event = "dataChange";
-    for (auto it = napiRdbStoreData_->observers_[mode].begin(); it != napiRdbStoreData_->observers_[mode].end();) {
-        if (*it == nullptr) {
-            it = napiRdbStoreData_->observers_[mode].erase(it);
-            continue;
-        }
-        if (isNotNull && !(**it == argv[1])) {
-            ++it;
-            continue;
-        }
-        int errCode = E_OK;
-        if (option.mode == SubscribeMode::LOCAL_DETAIL) {
-            errCode = GetInstance()->UnsubscribeObserver(option, *it);
-        } else {
-            errCode = GetInstance()->UnSubscribe(option, *it);
-        }
-        RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
-        (*it)->Clear();
-        it = napiRdbStoreData_->observers_[mode].erase(it);
-        LOG_DEBUG("Observer unsubscribe success");
-    }
-    return nullptr;
+    CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
+    return ASYNC_CALL(env, context);
 }
 
 napi_value RdbStoreProxy::Notify(napi_env env, napi_callback_info info)
@@ -1956,7 +2232,8 @@ napi_value RdbStoreProxy::Notify(napi_env env, napi_callback_info info)
     RDB_NAPI_ASSERT(env, proxy != nullptr, std::make_shared<ParamError>("RdbStore", "valid"));
     RDB_NAPI_ASSERT(env, proxy->GetInstance() != nullptr, std::make_shared<InnerError>(NativeRdb::E_ALREADY_CLOSED));
     int errCode = proxy->GetInstance()->Notify(JSUtils::Convert2String(env, argv[0]));
-    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+    RDB_NAPI_ASSERT(
+        env, errCode == E_OK, std::make_shared<InnerError>(errCode, proxy->GetInstance()->GetLastErrorMsg()));
     return nullptr;
 }
 
@@ -2007,7 +2284,7 @@ napi_value RdbStoreProxy::RegisterSyncCallback(napi_env env, size_t argc, napi_v
     }
     auto observer = std::make_shared<SyncObserver>(env, argv[0], queue_);
     int errCode = GetInstance()->RegisterAutoSyncCallback(observer);
-    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+    RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode, GetInstance()->GetLastErrorMsg()));
     napiRdbStoreData_->syncObservers_.push_back(std::move(observer));
     LOG_INFO("Progress subscribe success.");
     return nullptr;
@@ -2033,7 +2310,7 @@ napi_value RdbStoreProxy::UnregisterSyncCallback(napi_env env, size_t argc, napi
         }
 
         int errCode = GetInstance()->UnregisterAutoSyncCallback(*it);
-        RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode));
+        RDB_NAPI_ASSERT(env, errCode == E_OK, std::make_shared<InnerError>(errCode, GetInstance()->GetLastErrorMsg()));
         (*it)->Clear();
         it = napiRdbStoreData_->syncObservers_.erase(it);
         LOG_DEBUG("Observer unsubscribe success.");
@@ -2083,13 +2360,14 @@ napi_value RdbStoreProxy::QueryLockedRow(napi_env env, napi_callback_info info)
         if (argc >= 2) {
             CHECK_RETURN(OK == ParseColumns(env, argv[1], context));
         }
+        CHECK_RETURN(context->rdbPredicates != nullptr);
+        context->rdbPredicates = std::make_shared<RdbPredicates>(*context->rdbPredicates);
+        context->rdbPredicates->BeginWrap()->EqualTo(AbsRdbPredicates::LOCK_STATUS, AbsRdbPredicates::LOCKED)->Or();
+        context->rdbPredicates->EqualTo(AbsRdbPredicates::LOCK_STATUS, AbsRdbPredicates::LOCK_CHANGED)->EndWrap();
     };
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr && context->rdbPredicates != nullptr);
-        context->rdbPredicates->BeginWrap()->EqualTo(AbsRdbPredicates::LOCK_STATUS, AbsRdbPredicates::LOCKED)->Or();
-        context->rdbPredicates->EqualTo(AbsRdbPredicates::LOCK_STATUS, AbsRdbPredicates::LOCK_CHANGED)->EndWrap();
-        context->resultSet = context->rdbStore->QueryByStep(*(context->rdbPredicates), context->columns);
-        context->rdbStore = nullptr;
+        context->resultSet = context->StealRdbStore()->QueryByStep(*(context->rdbPredicates), context->columns);
         return (context->resultSet != nullptr) ? E_OK : E_ERROR;
     };
     auto output = [context](napi_env env, napi_value &result) {
@@ -2182,6 +2460,7 @@ napi_value RdbStoreProxy::Close(napi_env env, napi_callback_info info)
 napi_value RdbStoreProxy::CreateTransaction(napi_env env, napi_callback_info info)
 {
     auto context = std::make_shared<CreateTransactionContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         CHECK_RETURN(OK == ParserThis(env, self, context));
         CHECK_RETURN(OK == ParseTransactionOptions(env, argc, argv, context));
@@ -2202,6 +2481,7 @@ napi_value RdbStoreProxy::CreateTransaction(napi_env env, napi_callback_info inf
         CHECK_RETURN_SET_E(result != nullptr, std::make_shared<InnerError>(E_ERROR));
     };
     context->SetAction(env, info, input, exec, output);
+    context->FinishHistogram("Arkdata.Rdb.RdbStore.createTransaction", "Arkdata.Rdb.RdbStore.createTransactionSync");
 
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
@@ -2210,8 +2490,8 @@ struct RdbContext : public RdbStoreContextBase {
     int ParsedInstance(napi_value self)
     {
         auto status = napi_unwrap(env_, self, reinterpret_cast<void **>(&boundObj));
-        ASSERT_RETURN_SET_ERROR(status == napi_ok && boundObj != nullptr,
-            std::make_shared<ParamError>("RdbStore", "not nullptr."));
+        ASSERT_RETURN_SET_ERROR(
+            status == napi_ok && boundObj != nullptr, std::make_shared<ParamError>("RdbStore", "not nullptr."));
         rdbStore = reinterpret_cast<RdbStoreProxy *>(boundObj)->GetInstance();
         ASSERT_RETURN_SET_ERROR(rdbStore != nullptr, std::make_shared<InnerErrorExt>(NativeRdb::E_ALREADY_CLOSED));
         return OK;
@@ -2224,8 +2504,8 @@ struct RdbBatchInsertWithReturningContext : public RdbContext {
         // the parameters are either 3 or 4.
         ASSERT_RETURN_SET_ERROR(argc == 3 || argc == 4, std::make_shared<ParamNumError>("3 or 4"));
         CHECK_RETURN_ERR(OK == ParsedInstance(self));
-        ASSERT_RETURN_SET_ERROR(JSUtils::Convert2Value(env, argv[0], tableName) == OK,
-            std::make_shared<ParamError>("table", "a string."));
+        ASSERT_RETURN_SET_ERROR(
+            JSUtils::Convert2Value(env, argv[0], tableName) == OK, std::make_shared<ParamError>("table", "a string."));
         ASSERT_RETURN_SET_ERROR(RdbSqlUtils::IsValidTableName(tableName),
             std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS_NEW, "Illegal table name"));
         auto err = ParseValuesBuckets(env, argv[1], valuesBuckets);
@@ -2233,8 +2513,7 @@ struct RdbBatchInsertWithReturningContext : public RdbContext {
         ASSERT_RETURN_SET_ERROR(!RdbSqlUtils::HasDuplicateAssets(valuesBuckets),
             std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS_NEW, "Duplicate assets are not allowed"));
         auto errCode = JSUtils::Convert2Value(env, argv[2], config);
-        ASSERT_RETURN_SET_ERROR(errCode == E_OK,
-            std::make_shared<ParamError>("Illegal ReturningConfig."));
+        ASSERT_RETURN_SET_ERROR(errCode == E_OK, std::make_shared<ParamError>("Illegal ReturningConfig."));
         config.columns = RdbSqlUtils::BatchTrim(config.columns);
         ASSERT_RETURN_SET_ERROR(RdbSqlUtils::IsValidFields(config.columns),
             std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS_NEW, "Illegal columns."));
@@ -2268,24 +2547,28 @@ struct RdbBatchInsertWithReturningContext : public RdbContext {
 napi_value RdbStoreProxy::BatchInsertWithReturning(napi_env env, napi_callback_info info)
 {
     auto context = std::make_shared<RdbBatchInsertWithReturningContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         context->Parse(env, argc, argv, self);
     };
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
-        auto result = context->StealRdbStore()->BatchInsert(context->tableName, context->valuesBuckets,
-            context->config, context->conflictResolution);
+        auto result = context->StealRdbStore()->BatchInsert(
+            context->tableName, context->valuesBuckets, context->config, context->conflictResolution);
         context->result = result.second;
         return result.first;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_value resultSet = LiteResultSetProxy::NewInstance(env, std::move(context->result.results));
         CHECK_RETURN_SET_E(resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ERROR));
-        JSUtils::ReturningResult tsResults = {context->result.changed, resultSet};
+        JSUtils::ReturningResult tsResults = { context->result.changed, resultSet };
         result = JSUtils::Convert2JSValue(env, tsResults);
         CHECK_RETURN_SET_E(result != nullptr, std::make_shared<InnerErrorExt>(E_ERROR));
     };
     context->InitAction(env, info, input, exec, output);
+    context->FinishHistogram(
+        "Arkdata.Rdb.RdbStore.batchInsertWithReturning", "Arkdata.Rdb.RdbStore.batchInsertWithReturningSync");
+
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
 }
@@ -2305,8 +2588,7 @@ struct RdbUpdateWithReturningContext : public RdbContext {
         ASSERT_RETURN_SET_ERROR(RdbSqlUtils::IsValidTableName(rdbPredicates->GetTableName()),
             std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS_NEW, "Illegal table name"));
         auto errCode = JSUtils::Convert2Value(env, argv[2], config);
-        ASSERT_RETURN_SET_ERROR(errCode == E_OK,
-            std::make_shared<ParamError>("Illegal ReturningConfig."));
+        ASSERT_RETURN_SET_ERROR(errCode == E_OK, std::make_shared<ParamError>("Illegal ReturningConfig."));
         config.columns = RdbSqlUtils::BatchTrim(config.columns);
         ASSERT_RETURN_SET_ERROR(RdbSqlUtils::IsValidFields(config.columns),
             std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS_NEW, "Illegal columns."));
@@ -2340,6 +2622,7 @@ struct RdbUpdateWithReturningContext : public RdbContext {
 napi_value RdbStoreProxy::UpdateWithReturning(napi_env env, napi_callback_info info)
 {
     auto context = std::make_shared<RdbUpdateWithReturningContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         context->Parse(env, argc, argv, self);
     };
@@ -2353,11 +2636,13 @@ napi_value RdbStoreProxy::UpdateWithReturning(napi_env env, napi_callback_info i
     auto output = [context](napi_env env, napi_value &result) {
         napi_value resultSet = LiteResultSetProxy::NewInstance(env, std::move(context->result.results));
         CHECK_RETURN_SET_E(resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ERROR));
-        JSUtils::ReturningResult tsResults = {context->result.changed, resultSet};
+        JSUtils::ReturningResult tsResults = { context->result.changed, resultSet };
         result = JSUtils::Convert2JSValue(env, tsResults);
         CHECK_RETURN_SET_E(result != nullptr, std::make_shared<InnerErrorExt>(E_ERROR));
     };
     context->InitAction(env, info, input, exec, output);
+    context->FinishHistogram(
+        "Arkdata.Rdb.RdbStore.updateWithReturning", "Arkdata.Rdb.RdbStore.updateWithReturningSync");
 
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);
@@ -2374,8 +2659,7 @@ struct RdbDeleteWithReturningContext : public RdbContext {
         ASSERT_RETURN_SET_ERROR(RdbSqlUtils::IsValidTableName(rdbPredicates->GetTableName()),
             std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS_NEW, "Illegal table name"));
         auto errCode = JSUtils::Convert2Value(env, argv[1], config);
-        ASSERT_RETURN_SET_ERROR(errCode == E_OK,
-            std::make_shared<ParamError>("Illegal ReturningConfig."));
+        ASSERT_RETURN_SET_ERROR(errCode == E_OK, std::make_shared<ParamError>("Illegal ReturningConfig."));
         config.columns = RdbSqlUtils::BatchTrim(config.columns);
         ASSERT_RETURN_SET_ERROR(RdbSqlUtils::IsValidFields(config.columns),
             std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS_NEW, "Illegal columns."));
@@ -2399,6 +2683,7 @@ struct RdbDeleteWithReturningContext : public RdbContext {
 napi_value RdbStoreProxy::DeleteWithReturning(napi_env env, napi_callback_info info)
 {
     auto context = std::make_shared<RdbDeleteWithReturningContext>();
+    context->histogram = std::make_unique<NativeRdb::HistogramReporter>("", HistogramType::TIME | HistogramType::ENUM);
     auto input = [context](napi_env env, size_t argc, napi_value *argv, napi_value self) {
         context->Parse(env, argc, argv, self);
     };
@@ -2411,11 +2696,13 @@ napi_value RdbStoreProxy::DeleteWithReturning(napi_env env, napi_callback_info i
     auto output = [context](napi_env env, napi_value &result) {
         napi_value resultSet = LiteResultSetProxy::NewInstance(env, std::move(context->result.results));
         CHECK_RETURN_SET_E(resultSet != nullptr, std::make_shared<InnerErrorExt>(E_ERROR));
-        JSUtils::ReturningResult tsResults = {context->result.changed, resultSet};
+        JSUtils::ReturningResult tsResults = { context->result.changed, resultSet };
         result = JSUtils::Convert2JSValue(env, tsResults);
         CHECK_RETURN_SET_E(result != nullptr, std::make_shared<InnerErrorExt>(E_ERROR));
     };
     context->InitAction(env, info, input, exec, output);
+    context->FinishHistogram(
+        "Arkdata.Rdb.RdbStore.deleteWithReturning", "Arkdata.Rdb.RdbStore.deleteWithReturningSync");
 
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
     return ASYNC_CALL(env, context);

@@ -20,7 +20,6 @@
 
 #include <vector>
 
-#include "iremote_object.h"
 #include "rdb_service.h"
 
 namespace OHOS {
@@ -33,7 +32,7 @@ public:
         (const RdbSyncerParam &param, const std::vector<std::string> &tables, const std::vector<Reference> &references,
             bool isRebuild, int32_t type),
         (override));
-    MOCK_METHOD(int32_t, RetainDeviceData,
+    MOCK_METHOD((std::pair<int32_t, int64_t>), RetainDeviceData,
         (const RdbSyncerParam &param, (const std::map<std::string, std::vector<std::string>> &retainDevices)),
         (override));
     MOCK_METHOD((std::pair<int32_t, std::vector<std::string>>), ObtainUuid,
@@ -55,7 +54,7 @@ public:
         (const RdbSyncerParam &param, const std::string &device, const std::string &sql,
             const std::vector<std::string> &selectionArgs),
         (override));
-    MOCK_METHOD(int32_t, InitNotifier, (const RdbSyncerParam &param, sptr<IRemoteObject> notifier), (override));
+    MOCK_METHOD(int32_t, InitNotifier, (const RdbSyncerParam &param, const sptr<IRemoteObject> &notifier), (override));
 
     MOCK_METHOD(int32_t, BeforeOpen, (RdbSyncerParam & param), (override));
 
@@ -63,6 +62,8 @@ public:
         (const RdbSyncerParam &param), (override));
 
     MOCK_METHOD(int32_t, AfterOpen, (const RdbSyncerParam &param), (override));
+
+    MOCK_METHOD(int32_t, RegisterMatrix, (const RdbSyncerParam &param, MatrixFileInfo &fileInfo), (override));
 
     MOCK_METHOD(int32_t, Delete, (const RdbSyncerParam &param), (override));
 
@@ -75,6 +76,8 @@ public:
         (override));
 
     MOCK_METHOD(int32_t, SetSearchable, (const RdbSyncerParam &param, bool isSearchable), (override));
+
+    MOCK_METHOD(int32_t, RequestFullDataDonation, (const RdbSyncerParam &param, bool isRebuild), (override));
 
     MOCK_METHOD(int32_t, Disable, (const RdbSyncerParam &param), (override));
 
@@ -95,6 +98,8 @@ public:
     MOCK_METHOD(int32_t, VerifyPromiseInfo, (const RdbSyncerParam &param), (override));
 
     MOCK_METHOD(int32_t, ReportStatistic, (const RdbSyncerParam &param, const RdbStatEvent &statEvent), (override));
+
+    MOCK_METHOD(int32_t, StopCloudSync, (const RdbSyncerParam &param), (override));
 };
 } // namespace DistributedRdb
 } // namespace OHOS

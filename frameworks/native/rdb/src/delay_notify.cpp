@@ -31,7 +31,7 @@ DelayNotify::~DelayNotify()
     if (delaySyncTaskId_ != TaskExecutor::INVALID_TASK_ID) {
         pool_->Remove(delaySyncTaskId_, true);
     }
-    if (task_ != nullptr && changedData_.tableData.size() > 0) {
+    if (task_ != nullptr && (changedData_.tableData.size() > 0 || isFull_)) {
         DistributedRdb::RdbNotifyConfig rdbNotifyConfig;
         rdbNotifyConfig.delay_ = 0;
         rdbNotifyConfig.isFull_ = isFull_;
@@ -48,7 +48,7 @@ void DelayNotify::UpdateNotify(const DistributedRdb::RdbChangedData &changedData
     {
         std::lock_guard<std::mutex> lock(mutex_);
         for (auto &[k, v] : changedData.tableData) {
-            if (!v.isTrackedDataChange && !v.isP2pSyncDataChange && !v.isKnowledgeDataChange) {
+            if (!v.isP2pSyncDataChange && !v.isKnowledgeDataChange) {
                 continue;
             }
             auto it = changedData_.tableData.find(k);

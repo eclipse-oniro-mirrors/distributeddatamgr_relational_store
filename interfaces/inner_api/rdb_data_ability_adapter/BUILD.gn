@@ -12,11 +12,17 @@
 # limitations under the License.
 import("//build/ohos.gni")
 import("//foundation/distributeddatamgr/relational_store/relational_store.gni")
+import(
+    "//foundation/distributeddatamgr/relational_store/relational_store_deps.gni")
 
 config("rdb_data_ability_adapter_config") {
   visibility = [ ":*" ]
   if (!is_mingw && !is_mac) {
-    cflags_cc = [ "-fvisibility=hidden" ]
+    cflags_cc = [
+      "-fvisibility=hidden",
+      "-fno-unwind-tables",
+      "-fno-asynchronous-unwind-tables",
+    ]
   }
   include_dirs = [
     "include",
@@ -32,6 +38,7 @@ config("rdb_data_ability_adapter_public_config") {
 
 ohos_shared_library("rdb_data_ability_adapter") {
   branch_protector_ret = "pac_ret"
+  branch_protector_frt = "bti"
   sanitize = {
     boundary_sanitize = true
     ubsan = true
@@ -40,30 +47,36 @@ ohos_shared_library("rdb_data_ability_adapter") {
     debug = false
   }
 
-  sources = [
-    "${relational_store_native_path}/rdb_data_ability_adapter/src/rdb_data_ability_utils.cpp",
-    "${relational_store_native_path}/rdb_data_ability_adapter/src/result_set_utils.cpp",
-  ]
-
   configs = [ ":rdb_data_ability_adapter_config" ]
+
+  ldflags = [ "-Wl,--exclude-libs,ALL" ]
+  version_script = "rdb_data_ability_adapter.versionscript"
 
   subsystem_name = "distributeddatamgr"
   part_name = "relational_store"
 
   deps = [
-    "${relational_store_innerapi_path}/dataability:native_dataability",
     "${relational_store_innerapi_path}/rdb:native_rdb",
   ]
+  deps += deps_ipc_single
 
   external_deps = [
     "c_utils:utils",
-    "data_share:datashare_common_lite",
-    "ipc:ipc_single",
     "json:nlohmann_json_static",
     "kv_store:datamgr_common",
   ]
+  external_deps += external_deps_ipc_single
 
   public_configs = [ ":rdb_data_ability_adapter_public_config" ]
 
   innerapi_tags = [ "platformsdk" ]
+  sources = []
+  if (relational_store_data_share_enabled) {
+    sources += [
+      "${relational_store_native_path}/rdb_data_ability_adapter/src/rdb_data_ability_utils.cpp",
+      "${relational_store_native_path}/rdb_data_ability_adapter/src/result_set_utils.cpp",
+    ]
+    deps += [ "${relational_store_innerapi_path}/dataability:native_dataability" ]
+    external_deps += [ "data_share:datashare_common_lite" ]
+  }
 }

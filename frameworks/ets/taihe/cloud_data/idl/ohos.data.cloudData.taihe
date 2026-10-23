@@ -15,6 +15,7 @@
 
 @!namespace("@ohos.data.cloudData", "cloudData")
 from ohos.data.commonType use ValueType;
+from ohos.data.relationalStore use CloudSyncConfig;
 from ohos.data.relationalStore use ProgressCode;
 from ohos.data.relationalStore use SyncMode;
 from ohos.data.relationalStore use ProgressDetails;
@@ -22,7 +23,7 @@ from ohos.data.relationalStore use ResultSet;
 
 @!sts_inject("""
 static { loadLibraryWithPermissionCheck("cloud_data_taihe.z", "@ohos.data.cloudData"); }
-export const DATA_CHANGE_EVENT_ID = 'cloud_data_change';
+export const DATA_CHANGE_EVENT_ID: string = 'cloud_data_change';
 """)
 
 enum SyncStatus: i32 {
@@ -77,9 +78,26 @@ struct SyncInfo {
     syncStatus: Optional<SyncStatus>;
 }
 
+struct BundleInfo {
+    bundleName: String;
+    storeId: Optional<String>;
+}
+
 struct ExtraData {
     eventId: String;
     extraData: String;
+}
+
+enum AutoSyncTriggerMode: i32 {
+    ACCOUNT_LOGIN = 0,
+    CLOUD_SWITCH_ON = 1,
+    NETWORK_RECOVER = 2,
+    CLOUD_DATA_CHANGE = 3,
+    USER_CHANGE = 4
+}
+
+struct AutoSyncTriggerInfo {
+    mode: AutoSyncTriggerMode;
 }
 
 @class
@@ -127,6 +145,10 @@ function QueryStatisticsImpl(accountId: String, bundleName: String, storeId: Opt
 function QueryLastSyncInfoImpl(accountId: String, bundleName: String, storeId: Optional<String>): @record Map<String, SyncInfo>;
 
 @static("Config")
+@gen_promise("batchQueryLastSyncInfo")
+function QueryLastSyncInfoBatchImpl(accountId: String, bundleInfos: Array<BundleInfo>): @record Map<String, @record Map<String, SyncInfo>>;
+
+@static("Config")
 @gen_promise("clear")
 @gen_async("clear")
 function ClearImpl(accountId: String, appActions: @record Map<String, ClearAction>): void;
@@ -147,6 +169,24 @@ function SetGlobalCloudStrategyImpl(strategy: StrategyType, param: Optional<Arra
 @gen_promise("cloudSync")
 function CloudSyncImpl(bundleName: String, storeId: String, mode: SyncMode, progress: (data: ProgressDetails)=> void): void;
 
+@static("Config")
+@gen_promise("cloudSyncEx")
+function CloudSyncWithConfigImpl(bundleInfo: BundleInfo, config: CloudSyncConfig, progress: (data: ProgressDetails)=> void): void;
+
+@static("Config")
+function OnSyncInfoChanged(bundleInfos: Array<BundleInfo>, progress: (data: @record Map<String, @record Map<String, SyncInfo>>)=> void): void;
+
+@static("Config")
+function OffSyncInfoChanged(bundleInfos: Array<BundleInfo>, progress: Optional<(data: @record Map<String, @record Map<String, SyncInfo>>)=> void>): void;
+
+@static("Config")
+@gen_promise("stopCloudSync")
+function StopCloudSyncImpl(bundleInfos: Array<BundleInfo>): void;
+
 @gen_promise("setCloudStrategy")
 function SetCloudStrategyImpl(strategy: StrategyType, param: Optional<Array<ValueType>>): void;
 
+function OnAutoSyncTrigger(observer: (data: AutoSyncTriggerInfo) => void): void;
+
+function OffAutoSyncTrigger(observer: Optional<(data: AutoSyncTriggerInfo) => void>): void;
+ 	 

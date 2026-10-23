@@ -19,6 +19,7 @@
 #include <map>
 #include <string>
 #include <sys/stat.h>
+#include <unordered_map>
 
 #include "rdb_types.h"
 #include "rdb_store_config.h"
@@ -52,13 +53,39 @@ public:
     static constexpr int DISABLE_LOAD_EXTENSION = 0;
     static constexpr int ENABLE_LOAD_EXTENSION = 1;
     static constexpr int MAX_LOAD_EXTENSION_COUNT = 16;
+    static constexpr int64_t MSEC_PER_SEC = 1000;
+    static constexpr int64_t NSEC_PER_MSEC = 1000000;
     static constexpr int PATH_DEPTH = 3;
     static constexpr const char *REP = "#_";
     static constexpr const char *SLAVE_FAILURE = "-slaveFailure";
     static constexpr const char *SLAVE_INTERRUPT = "-syncInterrupt";
     static constexpr const char *SLAVE_RESTORE = "-restoring";
-    static constexpr const char *BINLOG_LOCK_FILE_SUFFIX = "_binlog/binlog_default.readIndex";
+    static constexpr const char *DB_SUFFIX = ".db";
+    static constexpr const char *SLAVE_SUFFIX = "_slave.db";
+    static constexpr const char *BINLOG_FOLDER_SUFFIX = "_binlog";
+    static constexpr const char *BINLOG_LOCK_FILE_SUFFIX = "/binlog_default.readIndex";
     static constexpr ssize_t SLAVE_ASYNC_REPAIR_CHECK_LIMIT = 367001600; // 367001600 = 350 * 1024 * 1024
+
+    enum class SlaveInvalidReason : int32_t {
+        OPEN_FAILED = 0,
+        OPEN_WAL_OVER_LIMIT,
+        PREPARE_FAILED,
+        BIND_FAILED,
+        STEP_FAILED,
+        FINALIZE_FAILED,
+        BINLOG_REPLAY_FAILED,
+        VERIFY_FAILED,
+        BACKUP_VERIFY_FAILED,
+        EXCHANGE_FAILED,
+        STALE_BINLOG,
+        ASYNC_RESTORE,
+    };
+
+    static constexpr const char *SLAVE_INVALID_REASON_STR[] = {
+        "open_failed", "open_wal_over_limit", "prepare_failed", "bind_failed", "step_failed",
+        "finalize_failed", "binlog_replay_failed", "verify_failed", "backup_verify_failed",
+        "exchange_failed", "stale_binlog", "async_restore",
+    };
 
     static int GetSqlStatementType(const std::string &sql);
     static bool IsSupportSqlForExecute(int sqlType);
@@ -70,6 +97,7 @@ public:
     static bool DeleteFile(const std::string &filePath);
     static bool RenameFile(const std::string &srcFile, const std::string &destFile);
     static bool CopyFile(const std::string &srcFile, const std::string &destFile);
+    static bool AllocateFileSpace(const std::string &filePath, int64_t length, mode_t mode = 0666);
     static size_t DeleteFolder(const std::string &folderPath, bool removeSelf = true);
     static size_t GetFileCount(const std::string &folderPath);
     API_EXPORT static std::string Anonymous(const std::string &srcFile);
@@ -80,20 +108,31 @@ public:
     static bool IsSlaveDbName(const std::string &fileName);
     static bool DeleteFiles(const std::vector<std::string> &filePaths);
     static std::string GetSlavePath(const std::string &name);
+    static std::string GetSlavePath(const RdbStoreConfig &config);
+    static std::string GetBinlogFolderPath(const std::string &dbPath);
+    static std::string GetBinlogFolderPath(const RdbStoreConfig &config);
+    static bool IsValidReplicaPath(const std::string &replicaPath);
+    static bool MigrateBinlogFolder(const RdbStoreConfig &config);
+    static std::string GetMasterBackupPath(const std::string &name);
+    static int SetSlaveInvalid(const std::string &dbPath, SlaveInvalidReason reason);
     static int SetSlaveInvalid(const std::string &dbPath);
     static int SetSlaveInterrupted(const std::string &dbPath);
     static int SetSlaveRestoring(const std::string &dbPath, bool isRestore = true);
     static bool IsSlaveRestoring(const std::string &dbPath);
     static ssize_t GetDecompressedSize(const std::string &dbPath);
     static bool IsSlaveLarge(const std::string &dbPath);
+    static bool IsSupportBinlog(const RdbStoreConfig &config);
     static bool IsSlaveInvalid(const std::string &dbPath);
     static bool IsSlaveInterrupted(const std::string &dbPath);
+    static std::string ReadSlaveInvalidReason(const std::string &dbPath);
+    static uint32_t GetProcUmask();
     static void SetSlaveValid(const std::string &dbPath);
     static const char *HmacAlgoDescription(int32_t hmacAlgo);
     static const char *KdfAlgoDescription(int32_t kdfAlgo);
     static const char *EncryptAlgoDescription(int32_t encryptAlgo);
     static bool DeleteDirtyFiles(const std::string &backupFilePath);
     static std::pair<int32_t, DistributedRdb::RdbDebugInfo> Stat(const std::string &path);
+    static RdbBinlogInfo CaptureBinlogInfo(const RdbStoreConfig &config);
     static bool IsFileEmpty(const std::string &filePath);
     static bool IsFilesEmpty(const std::vector<std::string> &filePaths);
     static void WriteSqlToFile(const std::string &comparePath, const std::string &sql);
@@ -108,14 +147,17 @@ public:
     static std::string FormatDebugInfoBrief(const std::map<std::string, DebugInfo> &debugs, const std::string &header);
     static std::string FormatDfxInfo(const DfxInfo &dfxInfo);
     static std::string GetParentModes(const std::string &path, int pathDepth = PATH_DEPTH);
+    static std::pair<std::string, std::string> DiagnoseAccessFailure(const std::string &path);
     static std::string GetFileStatInfo(const DebugInfo &debugInfo);
     static bool HasDefaultAcl(const std::string &path, int32_t gid);
     static bool HasAccessAcl(const std::string &path, int32_t gid);
     static bool SetDbFileGid(const std::string &path, const std::vector<std::string> &files, int32_t gid);
-    static bool SetDbDirGid(const std::string &path, int32_t gid, bool isDefault = false);
+    static bool SetDbDirGid(
+        const std::string &path, int32_t gid, bool isDefault = false, const std::string &bundleName = "");
     static bool IsUseAsyncRestore(const RdbStoreConfig &config, const std::string &newPath,
         const std::string &backupPath);
     static int ConvertRdbStatusNative(int32_t status);
+    static int ConvertDBStatusNative(int32_t status);
 
 private:
     struct SqlType {
@@ -143,6 +185,7 @@ private:
     static constexpr size_t TYPE_SIZE = sizeof(SQL_TYPE_MAP) / sizeof(SqlType);
     static constexpr const char *ON_CONFLICT_CLAUSE[CONFLICT_CLAUSE_COUNT] = { "", " OR ROLLBACK", " OR ABORT",
         " OR FAIL", " OR IGNORE", " OR REPLACE" };
+    static const std::unordered_map<int32_t, int> STATUS_MAP;
 
     static std::string GetAnonymousName(const std::string &fileName);
     static std::string AnonymousDigits(const std::string &digits, bool fullyAnonymize);
