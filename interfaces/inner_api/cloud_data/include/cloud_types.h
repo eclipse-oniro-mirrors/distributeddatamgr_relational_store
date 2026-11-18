@@ -84,6 +84,7 @@ struct CloudSyncInfo {
     int64_t finishTime = 0;
     int32_t code = -1;
     int32_t syncStatus = SyncStatus::RUNNING;
+    std::string message = "";
 };
 
 using StatisticInfos = std::vector<StatisticInfo>;
