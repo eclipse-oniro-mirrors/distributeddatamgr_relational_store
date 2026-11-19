@@ -60,7 +60,7 @@
         }
       }
     ],
-    "requestPermissions": [
+    "reqPermissions": [
       {
         "name": "ohos.permission.CLOUDDATA_CONFIG"
       }
