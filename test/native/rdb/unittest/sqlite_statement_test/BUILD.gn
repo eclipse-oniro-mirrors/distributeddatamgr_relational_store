@@ -153,6 +153,7 @@ ohos_unittest("SqliteStatementTest") {
   external_deps += external_deps_distributeddata_inner
   external_deps += external_deps_distributeddb_client
   external_deps += external_deps_samgr
+  external_deps += external_deps_ipc_core
   external_deps += external_deps_bounds_checking_function
 
   deps = [
@@ -173,6 +174,7 @@ ohos_unittest("SqliteStatementTest") {
   deps += deps_distributeddata_inner
   deps += deps_distributeddb_client
   deps += deps_samgr
+  deps += deps_ipc_core
 
   external_deps += external_deps_access_token_libaccesstoken_sdk
   external_deps += external_deps_access_token_libtoken_setproc
