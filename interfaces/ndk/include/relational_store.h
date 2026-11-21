@@ -1350,7 +1350,21 @@ typedef enum Rdb_ProgressCode {
     /**
      * Means the cloud has no space for the asset.
      */
-    RDB_NO_SPACE_FOR_ASSET
+    RDB_NO_SPACE_FOR_ASSET,
+
+    /**
+     * @brief Means the thermal level is too high, auto cloud sync is stopped.
+     *
+     * @since 18
+     */
+    RDB_THERMAL_CONTROL,
+
+    /**
+     * @brief Means the local storage is insufficient for cloud sync.
+     *
+     * @since 18
+     */
+    RDB_LOCAL_STORAGE_INSUFFICIENT
 } Rdb_ProgressCode;
 
 /**

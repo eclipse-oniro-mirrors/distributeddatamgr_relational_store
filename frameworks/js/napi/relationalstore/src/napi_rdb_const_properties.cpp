@@ -121,6 +121,8 @@ static napi_value ExportProgressCode(napi_env env)
     SET_NAPI_PROPERTY(progressCode, "NO_SPACE_FOR_ASSET", int32_t(ProgressCode::NO_SPACE_FOR_ASSET));
     SET_NAPI_PROPERTY(progressCode, "BLOCKED_BY_NETWORK_STRATEGY", int32_t(ProgressCode::BLOCKED_BY_NETWORK_STRATEGY));
     SET_NAPI_PROPERTY(progressCode, "STOP_CLOUD_SYNC", int32_t(ProgressCode::STOP_CLOUD_SYNC));
+    SET_NAPI_PROPERTY(progressCode, "THERMAL_CONTROL", int32_t(ProgressCode::THERMAL_CONTROL));
+    SET_NAPI_PROPERTY(progressCode, "LOCAL_STORAGE_INSUFFICIENT", int32_t(ProgressCode::LOCAL_STORAGE_INSUFFICIENT));
     napi_object_freeze(env, progressCode);
     return progressCode;
 }

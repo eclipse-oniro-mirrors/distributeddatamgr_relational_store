@@ -266,6 +266,8 @@ enum ProgressCode {
     NO_SPACE_FOR_ASSET,
     BLOCKED_BY_NETWORK_STRATEGY,
     STOP_CLOUD_SYNC,
+    THERMAL_CONTROL,
+    LOCAL_STORAGE_INSUFFICIENT,
 };
 
 struct Statistic {
