@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-#include "richard_relation_fuzzer.h"
+#include "ohobjectslayer_fuzzer.h"
 
 #include <fuzzer/FuzzedDataProvider.h>
 
@@ -35,7 +35,18 @@
 
 namespace OHOS {
 namespace {
-constexpr char K_IDENTIFIER_ALPHABET[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
+constexpr char K_IDENTIFIER_ALPHABET[] =
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+    "'\" %;/*-+=<>!|&^~`?,.()[]{}:@#$\\";
+
+// Boundary values injected into identifiers with low probability so that the
+// escaping/compositing paths of predicate field and table names stay reachable.
+constexpr const char *K_IDENTIFIER_BOUNDARIES[] = {
+    "", " ", "'", "\"", "%", "_", "*", ";", "\\", "/*x*/", "--", "' OR 1=1 --",
+    "tbl%", "\\x80\\xff", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+};
+constexpr size_t K_IDENTIFIER_BOUNDARY_COUNT =
+    sizeof(K_IDENTIFIER_BOUNDARIES) / sizeof(K_IDENTIFIER_BOUNDARIES[0]);
 constexpr size_t K_SINGLE_VALUE_COUNT = 1;
 constexpr size_t K_PAIR_VALUE_COUNT = 2;
 
@@ -163,6 +174,10 @@ T ConsumeFromArray(FuzzedDataProvider &provider, const std::array<T, N> &values)
 
 std::string ConsumeIdentifier(FuzzedDataProvider &provider, size_t maxLength)
 {
+    const size_t pick = provider.ConsumeIntegralInRange<size_t>(0, K_IDENTIFIER_BOUNDARY_COUNT);
+    if (pick < K_IDENTIFIER_BOUNDARY_COUNT) {
+        return K_IDENTIFIER_BOUNDARIES[pick];
+    }
     const size_t alphabetLength = sizeof(K_IDENTIFIER_ALPHABET) - 1;
     const size_t length = provider.ConsumeIntegralInRange<size_t>(1, maxLength);
     std::string identifier;
@@ -1257,37 +1272,40 @@ void ConfigAndReturningScenario(FuzzedDataProvider &provider)
 
 } // namespace
 
-void RunAllStages(FuzzedDataProvider &provider)
+void RunSelectedStage(FuzzedDataProvider &provider)
 {
-    for (const FuzzStage stage : K_FUZZ_STAGES) {
-        switch (stage) {
-            case FuzzStage::ASSET:
-                AssetScenario(provider);
-                break;
-            case FuzzStage::DATA_VALUE:
-                DataValueScenario(provider);
-                break;
-            case FuzzStage::DATA_VALUES:
-                DataValuesScenario(provider);
-                break;
-            case FuzzStage::BUCKET:
-                BucketScenario(provider);
-                break;
-            case FuzzStage::V_BUCKETS:
-                VBucketsScenario(provider);
-                break;
-            case FuzzStage::PREDICATE:
-                PredicateScenario(provider);
-                break;
-            case FuzzStage::CRYPTO:
-                CryptoScenario(provider);
-                break;
-            case FuzzStage::CONFIG_AND_RETURNING:
-                ConfigAndReturningScenario(provider);
-                break;
-            default:
-                break;
-        }
+    // A single input (max_len = 1000 in project.xml) cannot cover all 8 stages:
+    // running them serially exhausts the input and leaves the trailing stages with
+    // degenerate parameters. So pick one stage per iteration from the leading byte,
+    // giving every stage the full parameter space.
+    const size_t index = provider.ConsumeIntegralInRange<size_t>(0, K_FUZZ_STAGES.size() - 1);
+    switch (K_FUZZ_STAGES[index]) {
+        case FuzzStage::ASSET:
+            AssetScenario(provider);
+            break;
+        case FuzzStage::DATA_VALUE:
+            DataValueScenario(provider);
+            break;
+        case FuzzStage::DATA_VALUES:
+            DataValuesScenario(provider);
+            break;
+        case FuzzStage::BUCKET:
+            BucketScenario(provider);
+            break;
+        case FuzzStage::V_BUCKETS:
+            VBucketsScenario(provider);
+            break;
+        case FuzzStage::PREDICATE:
+            PredicateScenario(provider);
+            break;
+        case FuzzStage::CRYPTO:
+            CryptoScenario(provider);
+            break;
+        case FuzzStage::CONFIG_AND_RETURNING:
+            ConfigAndReturningScenario(provider);
+            break;
+        default:
+            break;
     }
 }
 
@@ -1296,6 +1314,6 @@ void RunAllStages(FuzzedDataProvider &provider)
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     FuzzedDataProvider provider(data, size);
-    OHOS::RunAllStages(provider);
+    OHOS::RunSelectedStage(provider);
     return 0;
 }

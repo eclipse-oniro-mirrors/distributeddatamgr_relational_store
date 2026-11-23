@@ -226,8 +226,7 @@
                 "//foundation/distributeddatamgr/relational_store/test/ndk:fuzztest",
                 "//foundation/distributeddatamgr/relational_store/test/native:unittest",
                 "//foundation/distributeddatamgr/relational_store/test/native:fuzztest",
-                "//foundation/distributeddatamgr/relational_store/test/native:distributedtest",
-                "//foundation/distributeddatamgr/relational_store/test/fuzztest/richard_relation_fuzzer:fuzztest"
+                "//foundation/distributeddatamgr/relational_store/test/native:distributedtest"
             ]
         }
     }

@@ -103,6 +103,7 @@ group("fuzztest") {
     "fuzztest/ohdatavaluesbuckets_fuzzer:fuzztest",
     "fuzztest/ohdatavalues_fuzzer:fuzztest",
     "fuzztest/ohpredicates_fuzzer:fuzztest",
+    "fuzztest/ohobjectslayer_fuzzer:fuzztest",
     "fuzztest/ohrdbcryptoparam_fuzzer:fuzztest",
     "fuzztest/ohrdbtransaction_fuzzer:fuzztest",
     "fuzztest/relationalstore_fuzzer:fuzztest",

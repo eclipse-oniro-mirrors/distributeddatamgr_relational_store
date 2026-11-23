@@ -13,13 +13,13 @@
  * limitations under the License.
  */
 
-#ifndef RICHARD_RELATION_FUZZER_H
-#define RICHARD_RELATION_FUZZER_H
+#ifndef OHOBJECTSLAYER_FUZZER_H
+#define OHOBJECTSLAYER_FUZZER_H
 
 #include <cstddef>
 #include <cstdint>
 
-#define FUZZ_PROJECT_NAME "richard_relation_fuzzer"
+#define FUZZ_PROJECT_NAME "ohobjectslayer_fuzzer"
 
 namespace OHOS {
 constexpr size_t K_MAX_IDENTIFIER_LENGTH = 32;
@@ -119,4 +119,4 @@ enum class OrderKind : uint8_t {
 };
 } // namespace OHOS
 
-#endif // RICHARD_RELATION_FUZZER_H
+#endif // OHOBJECTSLAYER_FUZZER_H
