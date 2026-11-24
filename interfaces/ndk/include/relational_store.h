@@ -1357,14 +1357,14 @@ typedef enum Rdb_ProgressCode {
      *
      * @since 18
      */
-    RDB_THERMAL_CONTROL,
+    RDB_DEVICE_TEMPERATURE_TOO_HIGH,
 
     /**
      * @brief Means the local storage is insufficient for cloud sync.
      *
      * @since 18
      */
-    RDB_LOCAL_STORAGE_INSUFFICIENT
+    RDB_NO_LOCAL_SPACE_FOR_ASSET
 } Rdb_ProgressCode;
 
 /**
