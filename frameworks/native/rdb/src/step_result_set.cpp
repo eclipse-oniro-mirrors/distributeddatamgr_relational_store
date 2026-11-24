@@ -94,7 +94,7 @@ int StepResultSet::PrepareStep()
         return lastErr_;
     }
 
-    auto type = SqliteUtils::GetSqlStatementType(sql_);
+    auto type = SqliteUtils::GetSqlStatementType(sql_, conn_->GetDBType());
     if (type == SqliteUtils::STATEMENT_ERROR) {
         LOG_ERROR("invalid sql_ %{public}s!", SqliteUtils::SqlAnonymous(sql_).c_str());
         lastErr_ = E_INVALID_ARGS;
@@ -241,6 +241,7 @@ int StepResultSet::GoToNextRow()
         // The table is locked, retry
         if (retryCount > STEP_QUERY_RETRY_MAX_TIMES) {
             LOG_ERROR("Step in busy ret is %{public}d", errCode);
+            SetLastErrorMsg("Step query exceeded max retry times for busy or locked table");
             return E_STEP_RESULT_QUERY_EXCEEDED;
         } else {
             // Sleep to give the thread holding the lock a chance to finish

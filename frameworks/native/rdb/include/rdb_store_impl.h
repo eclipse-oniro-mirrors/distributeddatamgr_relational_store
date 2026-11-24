@@ -107,13 +107,16 @@ class RdbStoreImpl : public RdbStore {
 public:
     RdbStoreImpl(const RdbStoreConfig &config);
     ~RdbStoreImpl() override;
-    int32_t Init(int version, RdbOpenCallback &openCallback, bool isNeedSetAcl = false,
+    virtual int32_t Init(int version, RdbOpenCallback &openCallback, bool isNeedSetAcl = false,
         bool isSilentAccessible = false);
     std::pair<int, int64_t> Insert(
         const std::string &table, const Row &row, const InsertConfig &config = {}) override;
     std::pair<int, int64_t> BatchInsert(const std::string &table, const ValuesBuckets &rows) override;
+    // No default argument here (the base declaration has none either): with
+    // one, a two-argument qualified call would be ambiguous against the
+    // two-parameter overload above.
     std::pair<int32_t, Results> BatchInsert(const std::string &table, const RefRows &rows,
-        const BatchInsertConfig &config = {}) override;
+        const BatchInsertConfig &config) override;
     std::pair<int32_t, Results> Update(const Row &row, const AbsRdbPredicates &predicates,
         const UpdateConfig &config = {}) override;
     std::pair<int32_t, Results> Delete(
@@ -201,12 +204,16 @@ public:
     int ConfigLocale(const std::string &localeStr) override;
     int ArchiveSyncedData(const std::string &table, uint64_t cursor) override;
     int DeleteSyncedData(const std::string &table, const std::vector<std::vector<PRIKey>> &keys) override;
+    int SetScreenState(ScreenLockState state) override;
+    int SetDeviceHealthyState(DeviceHealthyState state) override;
+    int AddPolicy(const std::string &policy) override;
+    int RemovePolicy(const std::string &policyName) override;
     std::string GetLastErrorMsg() const override;
 
     // not virtual functions /
     const RdbStoreConfig &GetConfig();
     std::string GetName();
-    int32_t ExchangeSlaverToMaster(bool needMigrate = false);
+    int32_t ExchangeSlaverToMaster();
     void Close();
     int RestorePoolOnTimeout(std::shared_ptr<ConnectionPool> pool,
         const std::shared_ptr<DistributedRdb::RdbService> &service, const char *reason);
@@ -225,17 +232,32 @@ private:
     using Options = DistributedRdb::RdbService::Option;
     using Memo = DistributedRdb::PredicatesMemo;
     using ReportFunc = std::function<void(const DistributedRdb::RdbStatEvent &)>;
+
+protected:
+    // Exposed for the fault-injection decorator (RdbStoreDecorator), which
+    // carries the RdbStatReporter instrumentation moved out of the sink
+    // methods; the report function itself stays owned by the store.
+    std::shared_ptr<ReportFunc> GetReportFunc() const
+    {
+        return reportFunc_;
+    }
+
+    // Transaction-object factory used by CreateTransaction; the
+    // fault-injection decorator overrides it to construct the decorated
+    // transaction with the store's injector member.
+    virtual std::pair<int32_t, std::shared_ptr<Transaction>> CreateTransactionObj(
+        int32_t type, std::shared_ptr<Connection> conn);
+
+private:
     class CloudTables {
     public:
         int32_t AddTables(const std::vector<std::string> &tables);
         int32_t RmvTables(const std::vector<std::string> &tables);
-        bool Change(const std::string &table);
-        std::set<std::string> Steal();
+        bool Contains(const std::string &table);
 
     private:
         std::mutex mutex_;
         std::set<std::string> tables_;
-        std::set<std::string> changes_;
     };
     static void AfterOpen(const RdbParam &param, int32_t retry = 0,
         const std::shared_ptr<std::promise<void>> &promise = nullptr);
@@ -244,7 +266,8 @@ private:
         std::weak_ptr<ConnectionPool> connPool = {});
     int32_t ProcessOpenCallback(int version, RdbOpenCallback &openCallback);
     int32_t CreatePool(bool &created);
-    void MigrateReplicaIfNeeded(const std::shared_ptr<Connection> &conn, bool isResetBinlog);
+    bool DisableServiceForReplicaMigration();
+    void EnableServiceForReplicaMigration();
     static void RegisterDataChangeCallback(
         std::shared_ptr<DelayNotify> delayNotifier, std::weak_ptr<ConnectionPool> connPool, int retry);
     int InnerOpen();
@@ -260,7 +283,7 @@ private:
     int CheckAttach(const std::string &sql);
     std::pair<int32_t, Stmt> BeginExecuteSql(const std::string &sql);
     int GetDataBasePath(const std::string &databasePath, std::string &backupFilePath);
-    void DoCloudSync(const std::string &table);
+    void DoCloudSync();
     int32_t InitOwner(int version, RdbOpenCallback &openCallback);
     std::pair<int32_t, int64_t> ExecuteBatchInsert(const std::shared_ptr<ConnectionPool> &pool,
         const std::shared_ptr<Connection> &conn, const SqliteSqlBuilder::BatchRefSqls &executeSqlArgs,
@@ -316,6 +339,10 @@ private:
     std::pair<int32_t, std::shared_ptr<Connection>> GetConn(bool isRead);
     void InterruptHolders(const std::shared_ptr<ConnectionPool> &pool);
     void SetLastErrorMsg(const std::string &msg) const;
+    // After any write-path error, appends the fault-object context (database name
+    // and table name) to the stored lastErrMsg_; napi and Taihe both receive it
+    // via GetLastErrorMsg without any error-code specific branching.
+    void SetLastErrorContext(const std::string &table) const;
     std::pair<int32_t, Results> ExecuteForRow(const std::string &sql, const Values &args,
         const ReturningConfig &config = {}, const std::string &returningSql = "", int64_t timeoutMs = 0);
     int ExecuteForLastInsertedRowId(int64_t &outValue, const std::string &sql, const Values &args,
@@ -344,7 +371,10 @@ private:
         const bool isForceRestore = false);
     static bool IsKnowledgeDataChange(const DistributedRdb::RdbChangedData &rdbChangedData);
     static bool IsNotifyService(const DistributedRdb::RdbChangedData &rdbChangedData,
- 	    const DistributedRdb::RdbNotifyConfig &rdbNotifyConfig);
+ 	    const DistributedRdb::RdbNotifyConfig &rdbNotifyConfig,
+ 	    const std::shared_ptr<CloudTables> &cloudInfo);
+    static bool IsCloudTableChanged(const DistributedRdb::RdbChangedData &rdbChangedData,
+        const std::shared_ptr<CloudTables> &cloudInfo);
     static void ReplayCallbackImpl(const RdbStoreConfig &config, std::weak_ptr<ConnectionPool> pool = {});
     std::pair<int32_t, std::vector<std::string>> ConvertToUuids(const std::vector<std::string> &devices);
 
@@ -373,7 +403,7 @@ private:
     DistributedRdb::RdbStatEvent statEvent_;
     std::shared_ptr<ReportFunc> reportFunc_ = nullptr;
     std::string path_;
-    std::string name_;
+    const std::string name_;
     mutable std::shared_mutex poolMutex_;
     std::mutex mutex_;
     std::mutex initMutex_;

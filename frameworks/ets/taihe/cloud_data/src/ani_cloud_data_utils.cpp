@@ -157,7 +157,7 @@ std::pair<bool, map<string, SyncInfo>> ConvertSyncInfo(const QueryLastResults &i
         info.startTime = reinterpret_cast<uintptr_t>(aniStartTime);
         info.finishTime = reinterpret_cast<uintptr_t>(aniFinishTime);
         info.syncStatus = optional<TaiheSyncStatus>(std::in_place, TaiheSyncStatus::from_value(it.second.syncStatus));
-        info.message = it.second.message;
+        info.message = optional<string>(std::in_place, it.second.message);
         out.emplace(it.first, info);
     }
     return std::make_pair(true, out);

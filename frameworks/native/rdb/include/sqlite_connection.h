@@ -72,7 +72,6 @@ public:
     int CheckReplicaForRestore(const bool isForceRestore) override;
     bool IsWriter() const override;
     bool IsSlaveAvailable() const override;
-    void MigrateReplica(const std::string &staleSlavePath, bool isResetBinlog) override;
     int SubscribeTableChanges(const Notifier &notifier) override;
     int GetMaxVariable() const override;
     int32_t GetDBType() const override;
@@ -101,8 +100,24 @@ protected:
     int ExecuteSql(const std::string &sql, const std::vector<ValueObject> &bindArgs = std::vector<ValueObject>());
     int RegisterAlgo(const std::string &clstAlgoName, ClusterAlgoFunc func) override;
     std::string GetLastErrorMsg() const override;
+    static void CleanDonatedBinlogWithoutReplica(const std::string &dbPath);
 
 private:
+    template<typename T>
+    static DistributedRdb::RdbChangedData ConvertChangedData(const T &clientData)
+    {
+        DistributedRdb::RdbChangedData rdbChangedData;
+        for (auto &[key, val] : clientData.tableData) {
+            if (val.isTrackedDataChange || val.isP2pSyncDataChange || val.isKnowledgeDataChange ||
+                val.isCloudSyncDataChange) {
+                rdbChangedData.tableData[key].isTrackedDataChange = val.isTrackedDataChange;
+                rdbChangedData.tableData[key].isP2pSyncDataChange = val.isP2pSyncDataChange;
+                rdbChangedData.tableData[key].isKnowledgeDataChange = val.isKnowledgeDataChange;
+                rdbChangedData.tableData[key].isCloudSyncDataChange = val.isCloudSyncDataChange;
+            }
+        }
+        return rdbChangedData;
+    }
     struct Suffix {
         const char *suffix_ = nullptr;
         const char *debug_ = nullptr;
@@ -188,7 +203,8 @@ private:
     static void BinlogCloseHandle(sqlite3 *dbHandle);
     static int CheckPathExist(const std::string &dbPath);
     static int BinlogOpenHandle(const std::string &dbPath, sqlite3 *&dbHandle, bool isMemoryRdb);
-    static void BinlogSetConfig(sqlite3 *dbHandle, Sqlite3BinlogMode binlogMode, const std::string &binlogDirPath);
+    static void BinlogSetConfig(sqlite3 *dbHandle, Sqlite3BinlogMode binlogMode, const std::string &binlogDirPath,
+        uint32_t maxFileSize);
     static void BinlogOnFullFunc(void *pCtx, unsigned short currentCount, const char *dbPath);
     static int ReplayBinlogSqlite(sqlite3 *dbFrom, sqlite3 *slaveDb, const RdbStoreConfig &config);
     static void ReplayBinlog(const std::string &dbPath, std::shared_ptr<SqliteConnection> slaveConn, bool isNeedClean);
@@ -199,9 +215,15 @@ private:
     static CodecConfig ConvertCryptoParamToCodecConfig(const RdbStoreConfig::CryptoParam &param);
     static CodecConfig CreateCodecConfig();
     static Sqlite3BinlogMode GetBinlogMode(const RdbStoreConfig &config);
+    static void MigrateDefaultReplica(const RdbStoreConfig &config);
+    static bool MigrateBinlogFolder(const RdbStoreConfig &config);
+    static bool MigrateReplicaFiles(const RdbStoreConfig &config);
+    static void CheckpointReplicaBeforeMigration(const RdbStoreConfig &config, const std::string &replicaPath);
+    static void GrantReplicaDirAcl(const RdbStoreConfig &config, const std::string &customReplica);
     static constexpr SqliteConnection::Suffix FILE_SUFFIXES[] = { { "", "DB" }, { "-shm", "SHM" }, { "-wal", "WAL" },
         { "-dwr", "DWR" }, { "-journal", "JOURNAL" }, { "-slaveFailure", nullptr }, { "-syncInterrupt", nullptr },
-        { ".corruptedflg", nullptr }, { "-compare", nullptr }, { "-walcompress", nullptr },
+        { ".corruptedflg", nullptr }, { ".bothcorruptedflg", nullptr },
+        { "-compare", nullptr }, { "-walcompress", nullptr },
         { "-journalcompress", nullptr }, { "-shmcompress", nullptr }, { "-lockcompress", nullptr } };
     static constexpr int CHECKPOINT_TIME = 500;
     static constexpr int DEFAULT_BUSY_TIMEOUT_MS = 2000;
@@ -213,7 +235,6 @@ private:
     static constexpr ssize_t SLAVE_WAL_SIZE_LIMIT = 2147483647;       // 2147483647 = 2g - 1
     static constexpr ssize_t SLAVE_INTEGRITY_CHECK_LIMIT = 524288000; // 524288000 == 1024 * 1024 * 500
     static constexpr unsigned short BINLOG_FILE_NUMS_LIMIT = 2;
-    static constexpr uint32_t BINLOG_FILE_SIZE_LIMIT = 1024 * 1024 * 4; // 4194304 == 1024 * 1024 * 4
     static constexpr uint32_t NO_ITER = 0;
     static constexpr uint32_t DB_INDEX = 0;
     static constexpr uint32_t WAL_INDEX = 2;

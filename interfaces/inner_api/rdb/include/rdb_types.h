@@ -31,6 +31,7 @@
 #include "rdb_common.h"
 #include "rdb_errno.h"
 #include "values_buckets.h"
+#include "rdb_predicates_memo.h"
 
 namespace OHOS {
 namespace NativeRdb {
@@ -147,6 +148,7 @@ struct RdbSyncerParam {
     int32_t distributedTableMode_ = DEVICE_COLLABORATION;
     bool customSwitch_ = false;
     bool autoSyncSwitch_ = true;
+    bool autoSync_ = false;
     int32_t assetConflictPolicy_ = CONFLICT_POLICY_DEFAULT;
     std::string assetTempPath_ = {};
     bool assetDownloadOnDemand_ = false;
@@ -154,6 +156,7 @@ struct RdbSyncerParam {
     bool isLocalOnly_ = false;
     std::string replicaPath_ = "";
     bool dumpStackOnFileDeletion_ = false;
+    uint32_t binlogFileSize_ = 0;
     ~RdbSyncerParam()
     {
         password_.assign(password_.size(), 0);
@@ -266,8 +269,8 @@ enum ProgressCode {
     NO_SPACE_FOR_ASSET,
     BLOCKED_BY_NETWORK_STRATEGY,
     STOP_CLOUD_SYNC,
-    DEVICE_TEMPERATURE_TOO_HIGH,
     NO_LOCAL_SPACE_FOR_ASSET,
+    DEVICE_TEMPERATURE_TOO_HIGH,
 };
 
 struct Statistic {
@@ -325,77 +328,6 @@ using AsyncBriefEx = std::function<void(const BriefsEx &)>;
 
 using SyncResultEx = BriefsEx;
 using SyncCallbackEx = AsyncBriefEx;
-
-enum RdbPredicateOperator {
-    EQUAL_TO,
-    NOT_EQUAL_TO,
-    AND,
-    OR,
-    ORDER_BY,
-    LIMIT,
-    BEGIN_GROUP,
-    END_GROUP,
-    IN,
-    NOT_IN,
-    CONTAIN,
-    BEGIN_WITH,
-    END_WITH,
-    IS_NULL,
-    IS_NOT_NULL,
-    LIKE,
-    GLOB,
-    BETWEEN,
-    NOT_BETWEEN,
-    GREATER_THAN,
-    GREATER_THAN_OR_EQUAL,
-    LESS_THAN,
-    LESS_THAN_OR_EQUAL,
-    DISTINCT,
-    INDEXED_BY,
-    NOT_CONTAINS,
-    NOT_LIKE,
-    ASSETS_ONLY,
-    NOT_GLOB,
-    OPERATOR_MAX
-};
-using DataValue = std::variant<int64_t, std::string>;
-struct RdbPredicateOperation {
-    RdbPredicateOperator operator_;
-    std::string field_;
-    std::vector<DataValue> values_;
-};
-
-struct PredicatesMemo {
-    inline void AddOperation(const RdbPredicateOperator op, const std::string &field, const std::string &value)
-    {
-        operations_.push_back({ op, field, { value } });
-    }
-    inline void AddOperation(const RdbPredicateOperator op, const std::string &field, const int64_t &value)
-    {
-        operations_.push_back({ op, field, { value } });
-    }
-    inline void AddOperation(
-        const RdbPredicateOperator op, const std::string &field, const std::vector<std::string> &values)
-    {
-        std::vector<DataValue> values_;
-        values_.reserve(values.size());
-        std::copy(values.begin(), values.end(), std::back_inserter(values_));
-        operations_.push_back({ op, field, values_ });
-    }
-
-    inline void AddOperation(
-        const RdbPredicateOperator op, const std::string &field, const std::vector<int64_t> &values)
-    {
-        std::vector<DataValue> values_;
-        values_.reserve(values.size());
-        std::copy(values.begin(), values.end(), std::back_inserter(values_));
-        operations_.push_back({ op, field, values_ });
-    }
-
-    std::vector<std::string> tables_;
-    std::vector<std::string> devices_;
-    std::vector<RdbPredicateOperation> operations_;
-};
 
 struct Date {
     Date() {}
@@ -513,6 +445,7 @@ struct RdbChangeProperties {
     bool isTrackedDataChange = false;
     bool isP2pSyncDataChange = false;
     bool isKnowledgeDataChange = false;
+    bool isCloudSyncDataChange = false;
 };
 
 struct RdbChangedData {

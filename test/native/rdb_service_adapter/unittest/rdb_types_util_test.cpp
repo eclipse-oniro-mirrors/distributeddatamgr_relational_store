@@ -101,6 +101,45 @@ HWTEST_F(RdbTypesUtilTest, MarshallingSyncerParamDumpStack_002, TestSize.Level1)
 }
 
 /**
+ * @tc.name: MarshallingSyncerParamBinlogFileSize_001
+ * @tc.desc: Test Marshalling and Unmarshalling for RdbSyncerParam binlogFileSize field
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTypesUtilTest, MarshallingSyncerParamBinlogFileSize_001, TestSize.Level1)
+{
+    RdbSyncerParam param;
+    param.binlogFileSize_ = 64 * 1024;
+
+    MessageParcel data;
+    bool ret = ITypesUtil::Marshalling(param, data);
+    EXPECT_TRUE(ret);
+
+    RdbSyncerParam output;
+    ret = ITypesUtil::Unmarshalling(output, data);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(output.binlogFileSize_, param.binlogFileSize_);
+}
+
+/**
+ * @tc.name: MarshallingSyncerParamBinlogFileSize_002
+ * @tc.desc: Test default value of RdbSyncerParam binlogFileSize is 0
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTypesUtilTest, MarshallingSyncerParamBinlogFileSize_002, TestSize.Level1)
+{
+    RdbSyncerParam param;
+
+    MessageParcel data;
+    bool ret = ITypesUtil::Marshalling(param, data);
+    EXPECT_TRUE(ret);
+
+    RdbSyncerParam output;
+    ret = ITypesUtil::Unmarshalling(output, data);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(output.binlogFileSize_, 0u);
+}
+
+/**
  * @tc.name: MarshallingValueObject_001
  * @tc.desc: Test Marshalling and Unmarshalling for ValueObject with int value
  * @tc.type: FUNC
@@ -363,5 +402,89 @@ HWTEST_F(RdbTypesUtilTest, Values_Bucket_004, TestSize.Level1)
     valuesBucket.Clear();
     ITypesUtil::Unmarshalling(valuesBucket, parcel);
     EXPECT_EQ(true, valuesBucket.IsEmpty());
+}
+
+/**
+ * @tc.name: MarshallingRdbProperties_CloudSync_001
+ * @tc.desc: Test Marshalling for RdbProperties with isCloudSyncDataChange = true
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTypesUtilTest, MarshallingRdbProperties_CloudSync_001, TestSize.Level1)
+{
+    RdbChangeProperties input;
+    input.isTrackedDataChange = false;
+    input.isP2pSyncDataChange = false;
+    input.isKnowledgeDataChange = false;
+    input.isCloudSyncDataChange = true;
+
+    MessageParcel data;
+    bool ret = ITypesUtil::Marshalling(input, data);
+    EXPECT_TRUE(ret);
+    data.RewindRead(0);
+    bool v1 = false, v2 = false, v3 = false, v4 = false;
+    EXPECT_TRUE(data.ReadBool(v1));
+    EXPECT_TRUE(data.ReadBool(v2));
+    EXPECT_TRUE(data.ReadBool(v3));
+    EXPECT_TRUE(data.ReadBool(v4));
+    EXPECT_EQ(v1, false);
+    EXPECT_EQ(v2, false);
+    EXPECT_EQ(v3, false);
+    EXPECT_EQ(v4, true);
+}
+
+/**
+ * @tc.name: MarshallingRdbProperties_CloudSync_002
+ * @tc.desc: Test Marshalling for RdbProperties with all flags true including isCloudSyncDataChange
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTypesUtilTest, MarshallingRdbProperties_CloudSync_002, TestSize.Level1)
+{
+    RdbChangeProperties input;
+    input.isTrackedDataChange = true;
+    input.isP2pSyncDataChange = true;
+    input.isKnowledgeDataChange = true;
+    input.isCloudSyncDataChange = true;
+
+    MessageParcel data;
+    bool ret = ITypesUtil::Marshalling(input, data);
+    EXPECT_TRUE(ret);
+    data.RewindRead(0);
+    bool v1 = false, v2 = false, v3 = false, v4 = false;
+    EXPECT_TRUE(data.ReadBool(v1));
+    EXPECT_TRUE(data.ReadBool(v2));
+    EXPECT_TRUE(data.ReadBool(v3));
+    EXPECT_TRUE(data.ReadBool(v4));
+    EXPECT_EQ(v1, true);
+    EXPECT_EQ(v2, true);
+    EXPECT_EQ(v3, true);
+    EXPECT_EQ(v4, true);
+}
+
+/**
+ * @tc.name: MarshallingRdbProperties_CloudSync_003
+ * @tc.desc: Test Marshalling for RdbProperties with isCloudSyncDataChange = false and other flags true
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTypesUtilTest, MarshallingRdbProperties_CloudSync_003, TestSize.Level1)
+{
+    RdbChangeProperties input;
+    input.isTrackedDataChange = true;
+    input.isP2pSyncDataChange = true;
+    input.isKnowledgeDataChange = true;
+    input.isCloudSyncDataChange = false;
+
+    MessageParcel data;
+    bool ret = ITypesUtil::Marshalling(input, data);
+    EXPECT_TRUE(ret);
+    data.RewindRead(0);
+    bool v1 = false, v2 = false, v3 = false, v4 = false;
+    EXPECT_TRUE(data.ReadBool(v1));
+    EXPECT_TRUE(data.ReadBool(v2));
+    EXPECT_TRUE(data.ReadBool(v3));
+    EXPECT_TRUE(data.ReadBool(v4));
+    EXPECT_EQ(v1, true);
+    EXPECT_EQ(v2, true);
+    EXPECT_EQ(v3, true);
+    EXPECT_EQ(v4, false);
 }
 } // namespace Test

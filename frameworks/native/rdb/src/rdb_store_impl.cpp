@@ -164,6 +164,7 @@ void RdbStoreImpl::InitSyncerParam(const RdbStoreConfig &config, bool created)
     syncerParam_.isLocalOnly_ = config.IsLocalOnly();
     syncerParam_.replicaPath_ = config.GetReplicaPath();
     syncerParam_.dumpStackOnFileDeletion_ = config.IsDumpStackOnFileDeletionEnabled();
+    syncerParam_.binlogFileSize_ = config.GetBinlogFileSize();
     syncerParam_.dfxInfo_.lastOpenTime_ = RdbTimeUtils::GetCurSysTimeWithMs();
     std::string serverPath = config.GetServerPath();
     if (!serverPath.empty() && (serverPath.find(syncerParam_.bundleName_) != std::string::npos) &&
@@ -353,6 +354,9 @@ std::pair<int32_t, std::shared_ptr<Connection>> RdbStoreImpl::GetConn(bool isRea
     }
     auto connection = pool->AcquireConnection(isRead);
     if (connection == nullptr) {
+        // Keep the failing database identifiable in the 14800015 message
+        // (AC-5.2/BR-5: name only, no absolute path).
+        SetLastErrorMsg("database busy, dbName: " + name_);
         return { E_DATABASE_BUSY, nullptr };
     }
     return { E_OK, connection };
@@ -602,6 +606,7 @@ int RdbStoreImpl::CleanDirtyData(const std::string &table, uint64_t cursor)
     }
     if (table.empty()) {
         LOG_ERROR("table is empty");
+        SetLastErrorMsg("Invalid args: table is empty for clean dirty data");
         return E_INVALID_ARGS;
     }
     errCode = conn->CleanDirtyData(table, cursor);
@@ -617,6 +622,7 @@ int RdbStoreImpl::CleanDeviceDirtyData(const std::string &table, uint64_t cursor
     }
     if (table.empty()) {
         LOG_ERROR("table is empty");
+        SetLastErrorMsg("Invalid args: table is empty for clean device dirty data");
         return E_INVALID_ARGS;
     }
     auto [errCode, conn] = GetConn(false);
@@ -731,6 +737,7 @@ int RdbStoreImpl::SetDistributedTables(
         return E_NOT_SUPPORT;
     }
     if (IsInvalidDistributedConfig(distributedConfig)) {
+        SetLastErrorMsg("Invalid args: distributed config is invalid");
         return E_INVALID_ARGS;
     }
     isNeedSetAcl_ = true;
@@ -749,6 +756,7 @@ int RdbStoreImpl::SetDistributedTables(
     syncerParam_.customSwitch_ = distributedConfig.customSwitch;
     syncerParam_.distributedTableMode_ = distributedConfig.tableType;
     syncerParam_.autoSyncSwitch_ = distributedConfig.autoSyncSwitch;
+    syncerParam_.autoSync_ = distributedConfig.autoSync;
     syncerParam_.assetConflictPolicy_ = distributedConfig.assetConflictPolicy;
     syncerParam_.assetTempPath_ = distributedConfig.assetTempPath;
     syncerParam_.assetDownloadOnDemand_ = distributedConfig.assetDownloadOnDemand;
@@ -758,8 +766,12 @@ int RdbStoreImpl::SetDistributedTables(
         LOG_ERROR("Fail to set distributed tables, error=%{public}d.", errorCode);
         return errorCode;
     }
-    if (type == DistributedRdb::DISTRIBUTED_DEVICE && !config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER)) {
-        RegisterDataChangeCallback();
+    if ((type == DistributedRdb::DISTRIBUTED_DEVICE || type == DistributedRdb::DISTRIBUTED_CLOUD)
+        && !config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER)) {
+        int errCode = RegisterDataChangeCallback();
+        if (errCode != E_OK) {
+            LOG_ERROR("RegisterDataChangeCallback is failed, err is %{public}d.", errCode);
+        }
     }
     if (type != DistributedRdb::DISTRIBUTED_CLOUD) {
         return E_OK;
@@ -775,6 +787,7 @@ int RdbStoreImpl::RetainDeviceData(const std::map<std::string, std::vector<std::
     }
     for (auto &[table, devices] : retainDevices) {
         if (table.empty()) {
+            SetLastErrorMsg("Invalid args: table is empty for retain device data");
             return E_INVALID_ARGS;
         }
         if (devices.empty()) {
@@ -782,6 +795,7 @@ int RdbStoreImpl::RetainDeviceData(const std::map<std::string, std::vector<std::
         }
         for (auto &device : devices) {
             if (device.empty()) {
+                SetLastErrorMsg("Invalid args: device is empty for retain device data");
                 return E_INVALID_ARGS;
             }
         }
@@ -815,6 +829,7 @@ std::pair<int32_t, std::vector<std::string>> RdbStoreImpl::ConvertToUuids(const 
         return { SqliteUtils::ConvertRdbStatusNative(errorCode), {} };
     }
     if (uuids.empty() || uuids.size() != devices.size()) {
+        SetLastErrorMsg("Invalid args: uuids do not match devices for primary replica info");
         return { E_INVALID_ARGS, {} };
     }
     return { E_OK, uuids };
@@ -827,11 +842,13 @@ std::pair<int32_t, int32_t> RdbStoreImpl::UpdateDistributedInfo(
         return { E_NOT_SUPPORT_NEW, -1 };
     }
     if (distributedInfo.flag.has_value() && distributedInfo.flag == DistributedOrigin::BUTT) {
+        SetLastErrorMsg("Invalid args: distributed origin flag is BUTT");
         return { E_INVALID_ARGS, -1 };
     }
     std::string table = predicates.GetTableName();
     std::string logTable = GetLogTableName(predicates.GetTableName());
     if (table.empty() || logTable.empty()) {
+        SetLastErrorMsg("Invalid args: table is empty for update distributed info");
         return { E_INVALID_ARGS, -1 };
     }
     std::vector<ValueObject> args;
@@ -896,6 +913,9 @@ int32_t RdbStoreImpl::Rekey(const RdbStoreConfig::CryptoParam &cryptoParam)
     LOG_INFO("Start rekey, name:%{public}s, IsCustomEncrypt:%{public}d. ",
         SqliteUtils::Anonymous(config_.GetName()).c_str(), config_.IsCustomEncryptParam());
     auto errCode = pool->Rekey(cryptoParam);
+    if (errCode != E_OK) {
+        SetLastErrorMsg("Failed to rekey the database");
+    }
 
     if (service != nullptr) {
         service->Enable(syncerParam_);
@@ -938,6 +958,7 @@ int32_t RdbStoreImpl::RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam)
     bool isHasAcl = SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID);
     auto errCode = Connection::RekeyEx(config_, rekeyCryptoParam);
     if (errCode != E_OK) {
+        SetLastErrorMsg("Failed to rekey the database");
         pool->ReopenConns();
         return errCode;
     }
@@ -982,7 +1003,7 @@ int RdbStoreImpl::HandleCloudSyncAfterSetDistributedTables(
     auto isRebuilt = RebuiltType::NONE;
     GetRebuilt(isRebuilt);
     if (isRebuilt == RebuiltType::REBUILT) {
-        DoCloudSync("");
+        DoCloudSync();
     }
     return E_OK;
 }
@@ -1043,6 +1064,7 @@ int RdbStoreImpl::SyncEx(const SyncOption &option, const AbsRdbPredicates &predi
         return E_SYNC_PERMISSION_DENIED;
     }
     if (errorCode == RdbStatus::RDB_INVALID_ARGS) {
+        SetLastErrorMsg("Invalid args: sync parameters are invalid");
         return E_INVALID_ARGS;
     }
     return errorCode;
@@ -1068,6 +1090,9 @@ int RdbStoreImpl::Sync(const SyncOption &option, const AbsRdbPredicates &predica
     rdbOption.isFullSync = option.isFullSync;
     RdbRadar ret(Scene::SCENE_SYNC, __FUNCTION__, config_.GetBundleName());
     ret = InnerSync(syncerParam_, rdbOption, predicate.GetDistributedPredicates(), async);
+    if (ret != E_OK && ret != RdbStatus::RDB_NO_SYNC_PERMISSION) {
+        SetLastErrorMsg("Failed to sync the database");
+    }
     return ret;
 }
 
@@ -1376,7 +1401,7 @@ void RdbStoreImpl::InitDelayNotifier()
     std::weak_ptr<NativeRdb::KnowledgeSchemaHelper> helper = GetKnowledgeSchemaHelper();
     delayNotifier->SetExecutorPool(TaskExecutor::GetInstance().GetExecutor());
     delayNotifier->SetTask(
-        [param = syncerParam_, helper = helper](
+        [param = syncerParam_, helper = helper, cloudInfo = cloudInfo_](
             const DistributedRdb::RdbChangedData &rdbChangedData, const RdbNotifyConfig &rdbNotifyConfig) -> int {
             if (IsKnowledgeDataChange(rdbChangedData)) {
                 auto realHelper = helper.lock();
@@ -1386,7 +1411,7 @@ void RdbStoreImpl::InitDelayNotifier()
                     realHelper->DonateKnowledgeData(rdbChangedData);
                 }
             }
-            if (!IsNotifyService(rdbChangedData, rdbNotifyConfig)) {
+            if (!IsNotifyService(rdbChangedData, rdbNotifyConfig, cloudInfo)) {
                 return E_OK;
             }
             auto [errCode, service] = RdbMgr::GetInstance().GetRdbService(param);
@@ -1446,6 +1471,7 @@ void RdbStoreImpl::RegisterDataChangeCallback(
     };
     auto errCode = conn->SubscribeTableChanges(callBack);
     if (errCode != E_OK) {
+        LOG_ERROR("SubscribeTableChanges failed, errCode:%{public}d.", errCode);
         return;
     }
 }
@@ -1481,6 +1507,7 @@ int RdbStoreImpl::GetHashKeyForLockRow(const AbsRdbPredicates &predicates, std::
     while (result->GoToNextRow() == E_OK) {
         std::vector<uint8_t> hashKey;
         if (result->GetBlob(0, hashKey) != E_OK) {
+            SetLastErrorMsg("Failed to get blob from hash key");
             return E_ERROR;
         }
         hashKeys.push_back(std::move(hashKey));
@@ -1624,10 +1651,11 @@ bool RdbStoreImpl::TryAsyncRepair()
 
     int errCode = Connection::CheckReplicaIntegrity(config_);
     if (errCode != E_OK) {
-        auto event = Reportor::Create(config_, E_DFX_MASTER_SLAVE_BOTH_ABNORMAL,
-            "master corrupt and slave corrupt on open", false);
+        auto event = Reportor::Create(config_, E_DFX_SLAVE_CORRUPT,
+            "slave corrupt on open", false);
         event.subCaseDesc = RdbSubCase::BOTH_FAIL;
-        Reportor::ReportCorruptedOnce(event);
+        Reportor::ReportSlaveCorruptWithMasterCheck(event, config_,
+            "master and slave both corrupt on open");
         return false;
     }
 
@@ -1651,7 +1679,14 @@ bool RdbStoreImpl::TryAsyncRepair()
 int32_t RdbStoreImpl::CreatePool(bool &created)
 {
     int32_t errCode = E_OK;
+    bool serviceDisabled = false;
+    if (!isReadOnly_ && SqliteUtils::NeedMigrateDefaultReplica(config_)) {
+        serviceDisabled = DisableServiceForReplicaMigration();
+    }
     connectionPool_ = ConnectionPool::Create(configHolder_, config_, errCode);
+    if (serviceDisabled) {
+        EnableServiceForReplicaMigration();
+    }
     if (connectionPool_ == nullptr && (errCode == E_SQLITE_CORRUPT || errCode == E_INVALID_SECRET_KEY) &&
         !isReadOnly_) {
         LOG_ERROR("database corrupt, errCode:0x%{public}x, %{public}s, %{public}s", errCode,
@@ -1775,6 +1810,25 @@ void RdbStoreImpl::SetLastErrorMsg(const std::string &msg) const
     lastErrMsg_ = msg;
 }
 
+void RdbStoreImpl::SetLastErrorContext(const std::string &table) const
+{
+    std::string context;
+    if (!name_.empty()) {
+        context += "database: " + name_;
+    }
+    if (!table.empty()) {
+        if (!context.empty()) {
+            context += " ";
+        }
+        context += "table: " + table;
+    }
+    if (context.empty()) {
+        return;
+    }
+    std::string currentMsg = GetLastErrorMsg();
+    SetLastErrorMsg(currentMsg + (currentMsg.empty() ? "" : " ") + context);
+}
+
 const RdbStoreConfig &RdbStoreImpl::GetConfig()
 {
     return config_;
@@ -1783,31 +1837,27 @@ const RdbStoreConfig &RdbStoreImpl::GetConfig()
 std::pair<int, int64_t> RdbStoreImpl::Insert(
     const std::string &table, const Row &row, const InsertConfig &config)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isReadOnly_ || (config_.GetDBType() == DB_VECTOR)) {
         return { E_NOT_SUPPORT, -1 };
     }
-    RdbStatReporter reportStat(RDB_PERF, INSERT, config_, reportFunc_);
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL);
     auto [status, sqlInfo] = RdbSqlUtils::GetInsertSqlInfo(table, row, config.resolution);
     if (status != E_OK) {
         return { status, -1 };
     }
     int64_t rowid = -1;
-    int errCode = ExecuteForLastInsertedRowId(rowid, sqlInfo.sql, sqlInfo.args, config.timeoutMs);
+    auto errCode = ExecuteForLastInsertedRowId(rowid, sqlInfo.sql, sqlInfo.args, config.timeoutMs);
     if (errCode == E_OK && rowid > 0) {
         auditLogger_.OnSqlAudit(config_.GetPath(), "INSERT", table, 1);
     }
-    if (errCode == E_OK) {
-        DoCloudSync(table);
+    if (errCode != E_OK) {
+        SetLastErrorContext(table);
     }
+
     return { errCode, rowid };
 }
 
 std::pair<int, int64_t> RdbStoreImpl::BatchInsert(const std::string &table, const ValuesBuckets &rows)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isReadOnly_) {
         return { E_NOT_SUPPORT, -1 };
     }
@@ -1815,9 +1865,6 @@ std::pair<int, int64_t> RdbStoreImpl::BatchInsert(const std::string &table, cons
         return { E_OK, 0 };
     }
 
-    RdbStatReporter reportStat(RDB_PERF, BATCHINSERT, config_, reportFunc_);
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL, 0, rows.RowSize());
     auto pool = GetPool();
     if (pool == nullptr) {
         return { E_ALREADY_CLOSED, -1 };
@@ -1829,17 +1876,18 @@ std::pair<int, int64_t> RdbStoreImpl::BatchInsert(const std::string &table, cons
     auto executeSqlArgs = SqliteSqlBuilder::GenerateSqls(table, rows, conn->GetMaxVariable());
     BatchInsertArgsDfx(static_cast<int>(executeSqlArgs.size()));
     if (executeSqlArgs.empty()) {
+        SetLastErrorMsg("Invalid args: no sqls generated for batch insert");
         return { E_INVALID_ARGS, -1 };
     }
     PauseDelayNotify pauseDelayNotify(GetDelayNotifier());
     auto [errCode, result] = ExecuteBatchInsert(pool, conn, executeSqlArgs, table);
     if (result == -1) {
+        SetLastErrorContext(table);
         return { errCode, -1 };
     }
     conn = nullptr;
     int64_t insertedRows = int64_t(rows.RowSize());
     auditLogger_.OnSqlAudit(config_.GetPath(), "BatchInsert", table, insertedRows);
-    DoCloudSync(table);
     return { E_OK, insertedRows };
 }
 
@@ -1854,7 +1902,6 @@ void RdbStoreImpl::BatchInsertArgsDfx(int argsSize)
 std::pair<int32_t, Results> RdbStoreImpl::BatchInsert(
     const std::string &table, const RefRows &rows, const BatchInsertConfig &cfg)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isReadOnly_ || (config_.GetDBType() == DB_VECTOR)) {
         return { E_NOT_SUPPORT, -1 };
     }
@@ -1862,10 +1909,6 @@ std::pair<int32_t, Results> RdbStoreImpl::BatchInsert(
     if (rows.RowSize() == 0) {
         return { E_OK, 0 };
     }
-
-    RdbStatReporter reportStat(RDB_PERF, BATCHINSERT, config_, reportFunc_);
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL, 0, rows.RowSize());
 
     auto pool = GetPool();
     if (pool == nullptr) {
@@ -1887,11 +1930,11 @@ std::pair<int32_t, Results> RdbStoreImpl::BatchInsert(
         auto [fields, values] = rows.GetFieldsAndValues();
         LOG_ERROR("invalid! rows:%{public}zu, table:%{public}s, fields:%{public}zu, max:%{public}d.", rows.RowSize(),
             SqliteUtils::Anonymous(table).c_str(), fields != nullptr ? fields->size() : 0, conn->GetMaxVariable());
+        SetLastErrorMsg("Invalid args: batch insert returning args are invalid");
         return { E_INVALID_ARGS, -1 };
     }
     auto [errCode, result] = ExecuteBatchInsertReturning(sqlArgs, conn, config, cfg.resolution);
     if (result.changed > 0) {
-        DoCloudSync(table);
         auditLogger_.OnSqlAudit(config_.GetPath(), "BatchInsert", table, result.changed);
     }
     return { errCode, result };
@@ -1932,13 +1975,9 @@ std::pair<int32_t, Results> RdbStoreImpl::ExecuteBatchInsertReturning(const RdbS
 std::pair<int32_t, Results> RdbStoreImpl::Update(const Row &row, const AbsRdbPredicates &predicates,
     const UpdateConfig &cfg)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isReadOnly_ || (config_.GetDBType() == DB_VECTOR)) {
         return { E_NOT_SUPPORT, -1 };
     }
-    RdbStatReporter reportStat(RDB_PERF, UPDATE, config_, reportFunc_);
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL);
     auto [status, sqlInfo] = RdbSqlUtils::GetUpdateSqlInfo(predicates, row, cfg.resolution);
     if (status != E_OK) {
         return { status, -1 };
@@ -1946,8 +1985,8 @@ std::pair<int32_t, Results> RdbStoreImpl::Update(const Row &row, const AbsRdbPre
     auto returningSql = SqliteSqlBuilder::GetReturningSql(cfg.returning.columns);
     auto [code, result] = ExecuteForRow(sqlInfo.sql, sqlInfo.args, cfg.returning, returningSql, cfg.timeoutMs);
     auditLogger_.OnSqlAudit(config_.GetPath(), "UPDATE", predicates.GetTableName(), result.changed);
-    if (result.changed > 0) {
-        DoCloudSync(predicates.GetTableName());
+    if (code != E_OK) {
+        SetLastErrorContext(predicates.GetTableName());
     }
     return { code, result };
 }
@@ -1955,13 +1994,9 @@ std::pair<int32_t, Results> RdbStoreImpl::Update(const Row &row, const AbsRdbPre
 std::pair<int32_t, Results> RdbStoreImpl::Delete(
     const AbsRdbPredicates &predicates, const DeleteConfig &cfg)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isReadOnly_ || (config_.GetDBType() == DB_VECTOR)) {
         return { E_NOT_SUPPORT, -1 };
     }
-    RdbStatReporter reportStat(RDB_PERF, DELETE, config_, reportFunc_);
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL);
     auto [status, sqlInfo] = RdbSqlUtils::GetDeleteSqlInfo(predicates);
     if (status != E_OK) {
         return { status, -1 };
@@ -1970,8 +2005,8 @@ std::pair<int32_t, Results> RdbStoreImpl::Delete(
     auto [code, result] =
         ExecuteForRow(sqlInfo.sql, predicates.GetBindArgs(), cfg.returning, returningSql, cfg.timeoutMs);
     auditLogger_.OnSqlAudit(config_.GetPath(), "DELETE", predicates.GetTableName(), result.changed);
-    if (result.changed > 0) {
-        DoCloudSync(predicates.GetTableName());
+    if (code != E_OK) {
+        SetLastErrorContext(predicates.GetTableName());
     }
     return { code, result };
 }
@@ -1979,12 +2014,9 @@ std::pair<int32_t, Results> RdbStoreImpl::Delete(
 std::shared_ptr<AbsSharedResultSet> RdbStoreImpl::QuerySql(
     const std::string &sql, const Values &bindArgs, const QueryConfig &config)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (config_.GetDBType() == DB_VECTOR) {
         return nullptr;
     }
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL);
 #if !defined(CROSS_PLATFORM)
     auto start = std::chrono::steady_clock::now();
     auto pool = GetPool();
@@ -2014,9 +2046,6 @@ std::shared_ptr<AbsSharedResultSet> RdbStoreImpl::QuerySql(
 std::shared_ptr<ResultSet> RdbStoreImpl::QueryByStep(
     const std::string &sql, const Values &args, const QueryOptions &options, const QueryConfig &config)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL);
     auto start = std::chrono::steady_clock::now();
     auto pool = GetPool();
     if (pool == nullptr) {
@@ -2089,7 +2118,6 @@ int32_t RdbStoreImpl::HandleSchemaDDL(std::shared_ptr<Statement> &&statement, co
 
 int RdbStoreImpl::ExecuteSql(const std::string &sql, const Values &args)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (config_.GetDBType() == DB_VECTOR || isReadOnly_) {
         return E_NOT_SUPPORT;
     }
@@ -2097,9 +2125,6 @@ int RdbStoreImpl::ExecuteSql(const std::string &sql, const Values &args)
     if (ret != E_OK) {
         return ret;
     }
-    RdbStatReporter reportStat(RDB_PERF, EXECUTESQL, config_, reportFunc_);
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL);
     auto [errCode, statement] = BeginExecuteSql(sql);
     if (statement == nullptr) {
         return errCode;
@@ -2123,9 +2148,6 @@ int RdbStoreImpl::ExecuteSql(const std::string &sql, const Values &args)
         HandleSchemaDDL(std::move(statement), sql);
     }
     statement = nullptr;
-    if (errCode == E_OK && (sqlType == SqliteUtils::STATEMENT_UPDATE || sqlType == SqliteUtils::STATEMENT_INSERT)) {
-        DoCloudSync("");
-    }
     return errCode;
 }
 
@@ -2137,10 +2159,7 @@ std::pair<int32_t, ValueObject> RdbStoreImpl::Execute(
         return { E_NOT_SUPPORT, object };
     }
 
-    RdbStatReporter reportStat(RDB_PERF, EXECUTE, config_, reportFunc_);
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL);
-    int sqlType = SqliteUtils::GetSqlStatementType(sql);
+    int sqlType = SqliteUtils::GetSqlStatementType(sql, config_.GetDBType());
     if (!SqliteUtils::IsSupportSqlForExecute(sqlType)) {
         LOG_ERROR("Not support the sqlType: %{public}d, app self can check the SQL:%{public}s", sqlType,
             SqliteUtils::SqlAnonymous(sql).c_str());
@@ -2212,8 +2231,6 @@ std::pair<int32_t, Results> RdbStoreImpl::ExecuteExt(const std::string &sql, con
         return { E_NOT_SUPPORT, -1 };
     }
 
-    RdbStatReporter reportStat(RDB_PERF, EXECUTE, config_, reportFunc_);
-    SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
     int sqlType = SqliteUtils::GetSqlStatementType(sql);
     if (!SqliteUtils::IsSupportSqlForExecute(sqlType)) {
         LOG_ERROR("Not support the sqlType: %{public}d, app self can check the SQL", sqlType);
@@ -2344,6 +2361,7 @@ std::pair<int32_t, Results> RdbStoreImpl::ExecuteForRow(
         return { E_NOT_SUPPORT, -1 };
     }
     if (!RdbSqlUtils::IsValidReturningMaxCount(config.maxReturningCount)) {
+        SetLastErrorMsg("Invalid args: returning max count is invalid");
         return { E_INVALID_ARGS, -1 };
     }
     SqlTimeoutGuard guard(timeoutMs);
@@ -2423,6 +2441,7 @@ int RdbStoreImpl::Backup(const std::string &databasePath, const std::vector<uint
     if (access(walFile.c_str(), F_OK) == E_OK) {
         if (!SqliteUtils::DeleteDirtyFiles(backupFilePath)) {
             keyFiles.Unlock();
+            SetLastErrorMsg("Failed to delete dirty backup files");
             return E_ERROR;
         }
     }
@@ -2434,6 +2453,7 @@ int RdbStoreImpl::Backup(const std::string &databasePath, const std::vector<uint
             LOG_ERROR("rename backup file failed, path:%{public}s, errno:%{public}d",
                 SqliteUtils::Anonymous(backupFilePath).c_str(), errno);
             keyFiles.Unlock();
+            SetLastErrorMsg("Failed to rename backup file");
             return E_ERROR;
         }
     }
@@ -2542,9 +2562,6 @@ int RdbStoreImpl::BackupSlaveDb(const std::string &databasePath, bool verifyDb)
     errCode = conn->Backup(databasePath, {}, false, slaveStatus_, verifyDb);
     // force-destroy all trans conns after a successful backup; otherwise return them to the pool
     guard.releaseNow = (errCode == E_OK);
-    if (errCode == E_OK && config_.GetHaMode() == HAMode::MANUAL_TRIGGER) {
-        MigrateReplicaIfNeeded(conn, false);
-    }
     if (SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID)) {
         SetFileGid(config_, SERVICE_GID);
     }
@@ -2618,6 +2635,7 @@ int RdbStoreImpl::SetDefaultEncryptAlgo(const ConnectionPool::SharedConn &conn, 
 
     if (!config.GetCryptoParam().IsValid()) {
         LOG_ERROR("Invalid crypto param, name:%{public}s", SqliteUtils::Anonymous(config.GetName()).c_str());
+        SetLastErrorMsg("Invalid args: crypto param is invalid");
         return E_INVALID_ARGS;
     }
 
@@ -2794,7 +2812,7 @@ std::pair<int32_t, int32_t> RdbStoreImpl::Detach(const std::string &attachName, 
         return { E_OK, attachedInfo_.Size() };
     }
     statement = nullptr;
-    if (!isMemoryRdb_ && connection->GetJournalMode() == static_cast<int32_t>(JournalMode::MODE_WAL)) {
+    if (!isMemoryRdb_) {
         // close first to prevent the connection from being put back.
         pool->CloseAllConnections();
         connection = nullptr;
@@ -2859,7 +2877,6 @@ int RdbStoreImpl::SetVersion(int version)
  */
 int RdbStoreImpl::BeginTransaction()
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto pool = GetPool();
     if (pool == nullptr) {
         return E_ALREADY_CLOSED;
@@ -2869,7 +2886,6 @@ int RdbStoreImpl::BeginTransaction()
     }
     std::lock_guard<std::mutex> lockGuard(pool->GetTransactionStackMutex());
     // size + 1 means the number of transactions in process
-    RdbStatReporter reportStat(RDB_PERF, BEGINTRANSACTION, config_, reportFunc_);
     size_t id = pool->GetTransactionStack().size() + 1;
     BaseTransaction transaction(pool->GetTransactionStack().size());
     auto [err, statement] = GetStatement(transaction.GetTransactionStr());
@@ -2895,7 +2911,6 @@ int RdbStoreImpl::BeginTransaction()
 
 std::pair<int, int64_t> RdbStoreImpl::BeginTrans()
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (!config_.IsVector() || isReadOnly_) {
         return { E_NOT_SUPPORT, 0 };
     }
@@ -2925,7 +2940,6 @@ std::pair<int, int64_t> RdbStoreImpl::BeginTrans()
 */
 int RdbStoreImpl::RollBack()
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto pool = GetPool();
     if (pool == nullptr) {
         return E_ALREADY_CLOSED;
@@ -2934,11 +2948,11 @@ int RdbStoreImpl::RollBack()
         return E_NOT_SUPPORT;
     }
     std::lock_guard<std::mutex> lockGuard(pool->GetTransactionStackMutex());
-    RdbStatReporter reportStat(RDB_PERF, ROLLBACK, config_, reportFunc_);
     size_t id = pool->GetTransactionStack().size();
 
     if (pool->GetTransactionStack().empty()) {
         LOG_ERROR("[%{public}zu, %{public}s]", id, SqliteUtils::Anonymous(name_).c_str());
+        SetLastErrorMsg("No transaction in session for rollback");
         return E_NO_TRANSACTION_IN_SESSION;
     }
     BaseTransaction transaction = pool->GetTransactionStack().top();
@@ -2984,11 +2998,13 @@ int RdbStoreImpl::ExecuteByTrxId(
         return E_NOT_SUPPORT;
     }
     if (trxId == 0) {
+        SetLastErrorMsg("Invalid args: transaction id is zero");
         return E_INVALID_ARGS;
     }
 
     if (!trxConnMap_.Contains(trxId)) {
         LOG_ERROR("trxId hasn't appeared before %{public}" PRIu64, trxId);
+        SetLastErrorMsg("Invalid args: transaction id not found");
         return E_INVALID_ARGS;
     }
     auto time = static_cast<uint64_t>(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
@@ -2997,6 +3013,7 @@ int RdbStoreImpl::ExecuteByTrxId(
     if (connection == nullptr) {
         LOG_ERROR("Get null connection, storeName: %{public}s time:%{public}" PRIu64 ".",
             SqliteUtils::Anonymous(name_).c_str(), time);
+        SetLastErrorMsg("Failed to get connection for execute");
         return E_ERROR;
     }
     auto [ret, statement] = GetStatement(sql, connection);
@@ -3007,6 +3024,7 @@ int RdbStoreImpl::ExecuteByTrxId(
     if (ret != E_OK) {
         LOG_ERROR("transaction id: %{public}" PRIu64 ", storeName: %{public}s, errCode: %{public}d" PRIu64, trxId,
             SqliteUtils::Anonymous(name_).c_str(), ret);
+        SetLastErrorMsg(statement->GetLastErrorMsg());
         return ret;
     }
     if (closeConnAfterExecute) {
@@ -3017,7 +3035,6 @@ int RdbStoreImpl::ExecuteByTrxId(
 
 int RdbStoreImpl::RollBack(int64_t trxId)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     return ExecuteByTrxId(ROLLBACK_TRANSACTION_SQL, trxId, true);
 }
 
@@ -3047,7 +3064,6 @@ int RdbStoreImpl::ExecuteCommitStatement(const std::string &sqlStr, size_t id, b
 */
 int RdbStoreImpl::Commit()
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     auto pool = GetPool();
     if (pool == nullptr) {
         return E_ALREADY_CLOSED;
@@ -3056,7 +3072,6 @@ int RdbStoreImpl::Commit()
         return E_NOT_SUPPORT;
     }
     std::lock_guard<std::mutex> lockGuard(pool->GetTransactionStackMutex());
-    RdbStatReporter reportStat(RDB_PERF, COMMIT, config_, reportFunc_);
     size_t id = pool->GetTransactionStack().size();
 
     if (pool->GetTransactionStack().empty()) {
@@ -3089,7 +3104,6 @@ int RdbStoreImpl::Commit()
 
 int RdbStoreImpl::Commit(int64_t trxId)
 {
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     return ExecuteByTrxId(COMMIT_TRANSACTION_SQL, trxId, true);
 }
 
@@ -3170,29 +3184,17 @@ std::string RdbStoreImpl::GetName()
     return name_;
 }
 
-void RdbStoreImpl::DoCloudSync(const std::string &table)
+void RdbStoreImpl::DoCloudSync()
 {
-    auto needSync = cloudInfo_->Change(table);
-    if (!needSync) {
-        return;
-    }
     auto pool = TaskExecutor::GetInstance().GetExecutor();
     if (pool == nullptr) {
         return;
     }
     auto interval =
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(INTERVAL));
-    pool->Schedule(interval, [cloudInfo = std::weak_ptr<CloudTables>(cloudInfo_), param = syncerParam_]() {
-        auto changeInfo = cloudInfo.lock();
-        if (changeInfo == nullptr) {
-            return;
-        }
-        auto tables = changeInfo->Steal();
-        if (tables.empty()) {
-            return;
-        }
+    pool->Schedule(interval, [param = syncerParam_]() {
         DistributedRdb::RdbService::Option option = { DistributedRdb::TIME_FIRST, 0, true, true, false, false };
-        auto memo = AbsRdbPredicates(std::vector<std::string>(tables.begin(), tables.end())).GetDistributedPredicates();
+        auto memo = AbsRdbPredicates("").GetDistributedPredicates();
         InnerSync(param, option, memo, nullptr);
     });
 }
@@ -3203,7 +3205,7 @@ int32_t RdbStoreImpl::InitOwner(int version, RdbOpenCallback &openCallback)
     if (errCode != E_OK) {
         return errCode;
     }
-    (void)ExchangeSlaverToMaster(true);
+    (void)ExchangeSlaverToMaster();
     SwitchOver(true);
     errCode = ProcessOpenCallback(version, openCallback);
     SwitchOver(false);
@@ -3337,6 +3339,7 @@ int RdbStoreImpl::StartAsyncRestore(std::shared_ptr<ConnectionPool> pool, const 
         if (taskPool == nullptr) {
             LOG_ERROR("Get thread pool failed");
             keyFilesPtr->Unlock();
+            SetLastErrorMsg("Failed to get thread pool for async restore");
             return E_ERROR;
         }
         bool isNeedSetAcl = isNeedSetAcl_ || SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID);
@@ -3374,6 +3377,7 @@ int RdbStoreImpl::StartAsyncBackupIfNeed(std::shared_ptr<SlaveStatus> slaveStatu
     auto taskPool = TaskExecutor::GetInstance().GetExecutor();
     if (taskPool == nullptr) {
         LOG_ERROR("Get thread pool failed");
+        SetLastErrorMsg("Failed to get thread pool for async backup");
         return E_ERROR;
     }
     auto config = config_;
@@ -3408,6 +3412,9 @@ int RdbStoreImpl::RestoreInner(
         bool isNeedSetAcl = isNeedSetAcl_ || SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID);
         auto err = pool->ChangeDbFileForRestore(path_, destPath, newKey, slaveStatus_, isForceRestore);
         LOG_INFO("restore finished, sync mode rc=%{public}d", err);
+        if (err != E_OK) {
+            SetLastErrorMsg("Failed to change db file for restore");
+        }
         if (isNeedSetAcl) {
             SetFileGid(config_, SERVICE_GID);
         }
@@ -3422,6 +3429,7 @@ int RdbStoreImpl::RestoreInner(
 
     int errCode = connection->CheckReplicaForRestore(isForceRestore);
     if (errCode != E_OK) {
+        SetLastErrorMsg("Failed to check replica for restore");
         return errCode;
     }
     errCode = StartAsyncRestore(pool, isForceRestore);
@@ -3473,8 +3481,12 @@ int RdbStoreImpl::RestoreCommon(const std::string &backupPath, const std::vector
         ExchangeSlaverToMaster();
         Reportor::ReportRestore(Reportor::Create(config_, E_OK, "ErrorType::RdbStoreImpl::Restore", false), corrupt);
         rebuild_ = RebuiltType::NONE;
+    } else {
+        auto event = Reportor::Create(config_, E_DFX_RESTORE_FAILED,
+            "restore failed, err:" + std::to_string(errCode), false);
+        Reportor::ReportCorrupted(event);
     }
-    DoCloudSync("");
+    DoCloudSync();
     return errCode;
 }
 
@@ -3579,6 +3591,7 @@ int RdbStoreImpl::InterruptBackup()
     }
     // If the backup has not started, do not interrupt it
     if (*slaveStatus_ != SlaveStatus::BACKING_UP) {
+        SetLastErrorMsg("Cancel: backup has not started, nothing to interrupt");
         return E_CANCEL;
     }
     auto pool = GetPool();
@@ -3654,33 +3667,26 @@ bool RdbStoreImpl::IsInAsyncRestore(const std::string &dbPath)
     return errno == EWOULDBLOCK;
 }
 
-void RdbStoreImpl::MigrateReplicaIfNeeded(const std::shared_ptr<Connection> &conn, bool isResetBinlog)
+bool RdbStoreImpl::DisableServiceForReplicaMigration()
 {
-    if (config_.GetHaMode() == HAMode::SINGLE || config_.GetReplicaPath().empty()) {
-        return;
-    }
-    std::string newSlavePath = SqliteUtils::GetSlavePath(config_);
-    std::string oldDefaultSlavePath = SqliteUtils::GetSlavePath(config_.GetPath());
-    if (newSlavePath == oldDefaultSlavePath || access(oldDefaultSlavePath.c_str(), F_OK) != 0) {
-        return;
-    }
-    if (!conn->IsSlaveAvailable()) {
-        LOG_WARN("migrate replica skip, new slave not available yet:%{public}s",
-            SqliteUtils::Anonymous(oldDefaultSlavePath).c_str());
-        return;
-    }
-    // The service may still hold the stale default replica open; close it before deleting, then restore.
+    InitSyncerParam(config_, false);
     auto [err, service] = RdbMgr::GetInstance().GetRdbService(syncerParam_);
-    if (service != nullptr) {
-        service->Disable(syncerParam_);
+    if (service == nullptr) {
+        return false;
     }
-    conn->MigrateReplica(oldDefaultSlavePath, isResetBinlog);
+    service->Disable(syncerParam_);
+    return true;
+}
+
+void RdbStoreImpl::EnableServiceForReplicaMigration()
+{
+    auto [err, service] = RdbMgr::GetInstance().GetRdbService(syncerParam_);
     if (service != nullptr) {
         service->Enable(syncerParam_);
     }
 }
 
-int32_t RdbStoreImpl::ExchangeSlaverToMaster(bool needMigrate)
+int32_t RdbStoreImpl::ExchangeSlaverToMaster()
 {
     if (isReadOnly_ || isMemoryRdb_ || rebuild_ != RebuiltType::NONE) {
         return E_OK;
@@ -3688,9 +3694,6 @@ int32_t RdbStoreImpl::ExchangeSlaverToMaster(bool needMigrate)
     auto [errCode, conn] = GetConn(false);
     if (errCode != E_OK) {
         return errCode;
-    }
-    if (needMigrate) {
-        MigrateReplicaIfNeeded(conn, true);
     }
     conn->RegisterReplayCallback(config_,
         std::bind(&RdbStoreImpl::ReplayCallbackImpl, config_, std::weak_ptr<ConnectionPool>(GetPool())));
@@ -3717,11 +3720,16 @@ int32_t RdbStoreImpl::GetDbType() const
     return config_.GetDBType();
 }
 
+std::pair<int32_t, std::shared_ptr<Transaction>> RdbStoreImpl::CreateTransactionObj(
+    int32_t type, std::shared_ptr<Connection> conn)
+{
+    return Transaction::Create(type, std::move(conn), config_.GetPath(), config_.IsAuditEnabled());
+}
+
 std::pair<int32_t, std::shared_ptr<Transaction>> RdbStoreImpl::CreateTransaction(int32_t type)
 {
     LOG_DEBUG("CreateTransaction start name:%{public}s, type:%{public}d.",
         SqliteUtils::Anonymous(config_.GetName()).c_str(), type);
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isReadOnly_) {
         return { E_NOT_SUPPORT, nullptr };
     }
@@ -3729,13 +3737,15 @@ std::pair<int32_t, std::shared_ptr<Transaction>> RdbStoreImpl::CreateTransaction
     if (pool == nullptr) {
         return { E_ALREADY_CLOSED, nullptr };
     }
-    PerfStat perfStat(config_.GetPath(), "", PerfStat::Step::STEP_TOTAL);
     auto [errCode, conn] = pool->CreateTransConn();
     if (conn == nullptr) {
+        // Keep the failing database identifiable in the 14800015 message
+        // (AC-5.2/BR-5: name only, no absolute path).
+        SetLastErrorMsg("database busy, dbName: " + name_);
         return { errCode, nullptr };
     }
     std::shared_ptr<Transaction> trans;
-    std::tie(errCode, trans) = Transaction::Create(type, conn, config_.GetPath(), config_.IsAuditEnabled());
+    std::tie(errCode, trans) = CreateTransactionObj(type, conn);
     if (trans == nullptr) {
         TryDump(errCode, "TRANS");
         return { errCode, nullptr };
@@ -3777,6 +3787,7 @@ int RdbStoreImpl::ArchiveSyncedData(const std::string &table, uint64_t cursor)
     }
     if (table.empty()) {
         LOG_ERROR("table is empty");
+        SetLastErrorMsg("Invalid args: table is empty for archive synced data");
         return E_INVALID_ARGS;
     }
     auto [errCode, conn] = GetConn(false);
@@ -3796,6 +3807,7 @@ int RdbStoreImpl::DeleteSyncedData(const std::string &table, const std::vector<s
     }
     if (table.empty()) {
         LOG_ERROR("table is empty");
+        SetLastErrorMsg("Invalid args: table is empty for delete synced data");
         return E_INVALID_ARGS;
     }
     auto [errCode, conn] = GetConn(false);
@@ -3804,6 +3816,58 @@ int RdbStoreImpl::DeleteSyncedData(const std::string &table, const std::vector<s
         return errCode;
     }
     return conn->DeleteSyncedData(table, keys);
+}
+
+int RdbStoreImpl::SetScreenState(ScreenLockState state)
+{
+    if (config_.GetDBType() != DB_VECTOR) {
+        return E_NOT_SUPPORT;
+    }
+    auto [errCode, conn] = GetConn(false);
+    if (errCode != E_OK || conn == nullptr) {
+        LOG_ERROR("The database is busy or closed errCode:%{public}d", errCode);
+        return errCode;
+    }
+    return conn->SetScreenLockState(state);
+}
+
+int RdbStoreImpl::SetDeviceHealthyState(DeviceHealthyState state)
+{
+    if (config_.GetDBType() != DB_VECTOR) {
+        return E_NOT_SUPPORT;
+    }
+    auto [errCode, conn] = GetConn(false);
+    if (errCode != E_OK || conn == nullptr) {
+        LOG_ERROR("The database is busy or closed errCode:%{public}d", errCode);
+        return errCode;
+    }
+    return conn->SetDeviceHealthyState(state);
+}
+
+int RdbStoreImpl::AddPolicy(const std::string &policy)
+{
+    if (config_.GetDBType() != DB_VECTOR) {
+        return E_NOT_SUPPORT;
+    }
+    auto [errCode, conn] = GetConn(false);
+    if (errCode != E_OK || conn == nullptr) {
+        LOG_ERROR("The database is busy or closed errCode:%{public}d", errCode);
+        return errCode;
+    }
+    return conn->AddPolicy(policy);
+}
+
+int RdbStoreImpl::RemovePolicy(const std::string &policyName)
+{
+    if (config_.GetDBType() != DB_VECTOR) {
+        return E_NOT_SUPPORT;
+    }
+    auto [errCode, conn] = GetConn(false);
+    if (errCode != E_OK || conn == nullptr) {
+        LOG_ERROR("The database is busy or closed errCode:%{public}d", errCode);
+        return errCode;
+    }
+    return conn->RemovePolicy(policyName);
 }
 
 std::pair<int32_t, Results> RdbStoreImpl::GenerateResult(int32_t code, std::shared_ptr<Statement> statement,
@@ -3857,33 +3921,10 @@ int32_t RdbStoreImpl::CloudTables::RmvTables(const std::vector<std::string> &tab
     return E_OK;
 }
 
-bool RdbStoreImpl::CloudTables::Change(const std::string &table)
+bool RdbStoreImpl::CloudTables::Contains(const std::string &table)
 {
-    bool needSync = false;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (tables_.empty() || (!table.empty() && tables_.find(table) == tables_.end())) {
-            return needSync;
-        }
-        // from empty, then need schedule the cloud sync, others only wait the schedule execute.
-        needSync = changes_.empty();
-        if (!table.empty()) {
-            changes_.insert(table);
-        } else {
-            changes_.insert(tables_.begin(), tables_.end());
-        }
-    }
-    return needSync;
-}
-
-std::set<std::string> RdbStoreImpl::CloudTables::Steal()
-{
-    std::set<std::string> result;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        result = std::move(changes_);
-    }
-    return result;
+    std::lock_guard<std::mutex> lock(mutex_);
+    return tables_.find(table) != tables_.end();
 }
 
 void RdbStoreImpl::SetKnowledgeSchema()
@@ -3946,13 +3987,31 @@ bool RdbStoreImpl::IsKnowledgeDataChange(const DistributedRdb::RdbChangedData &r
 }
 
 bool RdbStoreImpl::IsNotifyService(const DistributedRdb::RdbChangedData &rdbChangedData,
-    const DistributedRdb::RdbNotifyConfig &rdbNotifyConfig)
+    const DistributedRdb::RdbNotifyConfig &rdbNotifyConfig,
+    const std::shared_ptr<CloudTables> &cloudInfo)
 {
-    if (rdbNotifyConfig.isFull_ == true) {
+    if (rdbNotifyConfig.isFull_) {
         return true;
     }
     for (const auto &item : rdbChangedData.tableData) {
         if (item.second.isP2pSyncDataChange) {
+            return true;
+        }
+    }
+    if (IsCloudTableChanged(rdbChangedData, cloudInfo)) {
+        return true;
+    }
+    return false;
+}
+
+bool RdbStoreImpl::IsCloudTableChanged(const DistributedRdb::RdbChangedData &rdbChangedData,
+    const std::shared_ptr<CloudTables> &cloudInfo)
+{
+    if (cloudInfo == nullptr) {
+        return false;
+    }
+    for (const auto &item : rdbChangedData.tableData) {
+        if (cloudInfo->Contains(item.first)) {
             return true;
         }
     }
@@ -4029,6 +4088,7 @@ std::pair<int, PrimaryAndReplicaInfo> RdbStoreImpl::GetPrimaryReplicaInfo(const 
     if (tableNames.size() > MAX_PRIMARY_REPLICA_INFO_TABLES) {
         LOG_ERROR("GetPrimaryReplicaInfo: tableNames size %{public}zu exceeds limit %{public}zu",
             tableNames.size(), MAX_PRIMARY_REPLICA_INFO_TABLES);
+        SetLastErrorMsg("Invalid args: table names exceed the limit for primary replica info");
         return { E_INVALID_ARGS, {} };
     }
     if (isReadOnly_ || isMemoryRdb_ || config_.GetDBType() == DB_VECTOR) {

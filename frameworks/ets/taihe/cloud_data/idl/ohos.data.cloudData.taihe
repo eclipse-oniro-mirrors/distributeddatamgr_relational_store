@@ -76,7 +76,7 @@ struct SyncInfo {
     finishTime: @sts_type("Date") Opaque;
     code: ProgressCode;
     syncStatus: Optional<SyncStatus>;
-    message: String;
+    message: Optional<String>;
 }
 
 struct BundleInfo {

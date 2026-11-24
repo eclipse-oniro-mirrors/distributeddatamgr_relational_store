@@ -36,7 +36,7 @@ config("module_private_config") {
     "${relational_store_base_path}/test/native/rdb/unittest",
   ]
 
-  defines = [ "RELATIONAL_STORE" ]
+  defines = [ "RELATIONAL_STORE" ] + rdb_fault_injection_defines
 }
 
 ohos_unittest("SqliteStatementTest") {
@@ -124,6 +124,10 @@ ohos_unittest("SqliteStatementTest") {
     "${relational_store_native_path}/rdb/src/rdb_db_logger_manager.cpp",
     "${relational_store_native_path}/rdb/src/rdb_audit_utils.cpp",
   ]
+
+  # rdb_store_manager.cpp / transaction_impl.cpp / sqlite_connection.cpp
+  # reference the decorator and injector symbols; compile the mock sources in.
+  sources += rdb_fault_mock_sources
 
   configs = [ ":module_private_config" ]
 

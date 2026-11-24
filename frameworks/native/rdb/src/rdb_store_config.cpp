@@ -532,6 +532,16 @@ std::string RdbStoreConfig::GetReplicaPath() const
     return replicaPath_;
 }
 
+void RdbStoreConfig::SetBinlogFileSize(uint32_t size)
+{
+    binlogFileSize_ = size;
+}
+
+uint32_t RdbStoreConfig::GetBinlogFileSize() const
+{
+    return binlogFileSize_;
+}
+
 bool RdbStoreConfig::IsSearchable() const
 {
     return isSearchable_;
@@ -746,8 +756,17 @@ void RdbStoreConfig::SetWalLimitSize(ssize_t size)
     walLimitSize_ = size;
     // '(size >> 1) + (size >> 2)' Size of the WAL file that does not checkpoint within 5 minutes when sqlite_busy
     checkpointSize_ = (size >> 1) + (size >> 2);
-    // '(size >> 5) + (size >> 7)' Size of the WAL file for starting checkpoint.
-    startCheckpointSize_ = (size >> 5) + (size >> 7);
+    if (startCheckpointSizeRaw_ > 0) {
+        ssize_t userStartCheckpointSize = startCheckpointSizeRaw_;
+        if (userStartCheckpointSize > checkpointSize_) {
+            LOG_WARN("startCheckpointSize exceeds checkpointSize, clamped: %{public}zd", userStartCheckpointSize);
+            userStartCheckpointSize = checkpointSize_;
+        }
+        startCheckpointSize_ = userStartCheckpointSize;
+    } else {
+        // '(size >> 5) + (size >> 7)' Size of the WAL file for starting checkpoint.
+        startCheckpointSize_ = (size >> 5) + (size >> 7);
+    }
 }
 
 int32_t RdbStoreConfig::GetClearMemorySize() const
@@ -802,6 +821,36 @@ void RdbStoreConfig::EnableRekey(bool enable)
 void RdbStoreConfig::SetEncryptStatus(const bool status) const
 {
     this->isEncrypt_ = status;
+}
+
+int32_t RdbStoreConfig::GetEncryptionGranularity() const
+{
+    return encryptionGranularity_;
+}
+
+void RdbStoreConfig::SetEncryptionGranularity(EncryptedConfig encryptionGranularity)
+{
+    encryptionGranularity_ = static_cast<int32_t>(encryptionGranularity);
+}
+
+int32_t RdbStoreConfig::GetBaseSecurityLevel() const
+{
+    return baseSecurityLevel_;
+}
+
+void RdbStoreConfig::SetBaseSecurityLevel(BSecurityLevel baseSecurityLevel)
+{
+    baseSecurityLevel_ = static_cast<int32_t>(baseSecurityLevel);
+}
+
+bool RdbStoreConfig::IsAccessControl() const
+{
+    return accessControl_;
+}
+
+void RdbStoreConfig::SetAccessControl(bool accessControl)
+{
+    accessControl_ = accessControl;
 }
 
 void RdbStoreConfig::SetCryptoParam(const RdbStoreConfig::CryptoParam &cryptoParam) const
@@ -860,6 +909,7 @@ std::string RdbStoreConfig::ToString() const
     oss << " syncMode:" << syncMode_ << ",";
     oss << " databaseFileType:" << databaseFileType << ",";
     oss << " isEncrypt:" << IsEncrypt() << ",";
+    oss << " accessControl:" << IsAccessControl() << ",";
     oss << " isSearchable:" << IsSearchable() << ",";
     oss << " readOnly_:" << readOnly_ << ",";
     oss << " securityLevel:" << static_cast<int32_t>(securityLevel_) << ",";
@@ -872,6 +922,7 @@ std::string RdbStoreConfig::ToString() const
     oss << " area:" << area_ << ",";
     oss << " serverPath:" << SqliteUtils::Anonymous(serverPath_) << ",";
     oss << " replicaPath:" << SqliteUtils::Anonymous(replicaPath_) << ",";
+    oss << " binlogFileSize:" << binlogFileSize_ << ",";
     return oss.str();
 }
 
@@ -884,6 +935,12 @@ std::string RdbStoreConfig::FormatCfg(const RdbStoreConfig &first, const RdbStor
     oss << " syncMode:" << first.syncMode_ << "->" << second.syncMode_ << ",";
     oss << " databaseFileType:" << first.databaseFileType << "->" << second.databaseFileType << ",";
     oss << " isEncrypt:" << first.IsEncrypt() << "->" << second.IsEncrypt() << ",";
+    oss << " accessControl:" << first.IsAccessControl() << "->" << second.IsAccessControl() << ",";
+    if (first.dbType_ == DB_VECTOR && second.dbType_ == DB_VECTOR) {
+        oss << " encryptionGranularity:" << first.encryptionGranularity_ << "->" << second.encryptionGranularity_
+            << ",";
+        oss << " baseSecurityLevel:" << first.baseSecurityLevel_ << "->" << second.baseSecurityLevel_ << ",";
+    }
     oss << " isSearchable:" << first.IsSearchable() << "->" << second.IsSearchable() << ",";
     oss << " readOnly_:" << first.readOnly_ << "->" << second.readOnly_ << ",";
     oss << " securityLevel:" << static_cast<int32_t>(first.securityLevel_) << "->"
@@ -900,6 +957,7 @@ std::string RdbStoreConfig::FormatCfg(const RdbStoreConfig &first, const RdbStor
         << SqliteUtils::Anonymous(second.serverPath_) << ",";
     oss << " replicaPath:" << SqliteUtils::Anonymous(first.replicaPath_) << "->"
         << SqliteUtils::Anonymous(second.replicaPath_) << ",";
+    oss << " binlogFileSize:" << first.binlogFileSize_ << "->" << second.binlogFileSize_ << ",";
     return oss.str();
 }
 
@@ -916,5 +974,19 @@ bool RdbStoreConfig::GetRegisterInfo(RegisterType type) const
 bool RdbStoreConfig::IsEqualRegisterInfo(const RdbStoreConfig& config) const
 {
     return registerInfo_ == config.registerInfo_;
+}
+
+void RdbStoreConfig::SetStartCheckpointSize(ssize_t size)
+{
+    if (size <= 0) {
+        LOG_WARN("startCheckpointSize is invalid, size:%{public}zd", size);
+        size = GlobalExpr::DB_WAL_SIZE_LIMIT_MIN;
+    }
+    startCheckpointSizeRaw_ = size;
+    if (size > checkpointSize_) {
+        LOG_WARN("startCheckpointSize exceeds checkpointSize, clamped: %{public}zd", size);
+        size = checkpointSize_;
+    }
+    startCheckpointSize_ = size;
 }
 } // namespace OHOS::NativeRdb

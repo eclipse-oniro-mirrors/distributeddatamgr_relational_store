@@ -33,7 +33,10 @@ config("module_private_config") {
     "${relational_store_base_path}/test/interface",
   ]
 
-  defines = [ "RELATIONAL_STORE" ]
+  # The mock-inject suites construct RdbFaultInjector directly: their
+  # verdict calls must resolve to the real implementation, not the inline
+  # misses the header carries when the define is absent.
+  defines = [ "RELATIONAL_STORE" ] + rdb_fault_injection_defines
 }
 
 ###############################################################################
@@ -83,6 +86,15 @@ ohos_unittest("RdbInterfaceTest") {
     "transaction_test.cpp",
     "value_object_test.cpp",
   ]
+
+  # RDB fault-injection mock tests: compiled in only when the root-build
+  # switch (declared in relational_store.gni) enables the mock layer.
+  if (rdb_fault_injection_enable) {
+    sources += [
+      "rdb_mock_inject_test.cpp",
+      "rdb_mock_inject_catalog_test.cpp",
+    ]
+  }
 
   configs = [ ":module_private_config" ]
 

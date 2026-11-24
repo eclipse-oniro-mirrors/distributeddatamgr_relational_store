@@ -16,6 +16,7 @@
 #ifndef NATIVE_RDB_TRANS_DB_H
 #define NATIVE_RDB_TRANS_DB_H
 #include <memory>
+#include <mutex>
 
 #include "connection.h"
 #include "rdb_store.h"
@@ -27,8 +28,11 @@ public:
     std::pair<int, int64_t> Insert(
         const std::string &table, const Row &row, const InsertConfig &config = {}) override;
     std::pair<int, int64_t> BatchInsert(const std::string &table, const RefRows &rows) override;
+    // No default argument (the base declaration has none either): with one,
+    // a two-argument qualified call would be ambiguous against the
+    // two-parameter overload above.
     std::pair<int32_t, Results> BatchInsert(const std::string &table, const RefRows &rows,
-        const BatchInsertConfig &config = {}) override;
+        const BatchInsertConfig &config) override;
     std::pair<int32_t, Results> Update(const Row &row, const AbsRdbPredicates &predicates,
         const UpdateConfig &config = {}) override;
     std::pair<int32_t, Results> Delete(
@@ -44,6 +48,11 @@ public:
     int SetVersion(int version) override;
     int Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async) override;
     std::string GetLastErrorMsg() const override;
+    void SetErrorMsg(const std::string &msg)
+    {
+        std::lock_guard<std::mutex> lock(errMsgMutex_);
+        lastErrMsg_ = msg;
+    }
 
 private:
     std::pair<int32_t, std::shared_ptr<Statement>> GetStatement(
@@ -51,10 +60,13 @@ private:
     void HandleSchemaDDL(std::shared_ptr<Statement> statement);
     static std::pair<int32_t, Results> GenerateResult(int32_t code, std::shared_ptr<Statement> statement,
         std::vector<ValuesBucket> &&returningValues, bool isDML, int32_t rowIndex = ReturningConfig::FIRST_ROW_INDEX);
+    int32_t dbType_ = DB_SQLITE;
     int32_t maxArgs_ = 0;
     int64_t vSchema_ = 0;
     std::weak_ptr<Connection> conn_;
     std::string path_;
+    mutable std::string lastErrMsg_;
+    mutable std::mutex errMsgMutex_;
 };
 } // namespace OHOS::NativeRdb
 #endif // NATIVE_RDB_TRANS_DB_H

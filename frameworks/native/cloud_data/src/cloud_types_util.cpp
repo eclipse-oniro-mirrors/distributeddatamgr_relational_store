@@ -150,13 +150,7 @@ bool Marshalling(const CloudSyncInfo &input, MessageParcel &data)
 template<>
 bool Unmarshalling(CloudSyncInfo &output, MessageParcel &data)
 {
-    if (!Unmarshal(data, output.startTime, output.finishTime, output.code, output.syncStatus)) {
-        return false;
-    }
-    if (!Unmarshal(data, output.message)) {
-        output.message = "";
-    }
-    return true;
+    return Unmarshal(data, output.startTime, output.finishTime, output.code, output.syncStatus, output.message);
 }
 
 template<>

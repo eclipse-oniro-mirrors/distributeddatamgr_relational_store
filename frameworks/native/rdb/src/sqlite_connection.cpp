@@ -77,11 +77,11 @@ constexpr ssize_t SqliteConnection::SLAVE_WAL_SIZE_LIMIT;
 constexpr ssize_t SqliteConnection::SLAVE_INTEGRITY_CHECK_LIMIT;
 constexpr uint32_t SqliteConnection::NO_ITER;
 constexpr unsigned short SqliteConnection::BINLOG_FILE_NUMS_LIMIT;
-constexpr uint32_t SqliteConnection::BINLOG_FILE_SIZE_LIMIT;
 constexpr uint32_t SqliteConnection::DB_INDEX;
 constexpr uint32_t SqliteConnection::WAL_INDEX;
 constexpr int32_t SERVICE_GID = 3012;
-constexpr int32_t BINLOG_FILE_REPLAY_LIMIT = 50;
+constexpr int32_t BINLOG_FILE_REPLAY_LIMIT = 128;
+constexpr int32_t BINLOG_FILE_NOTIFY_LIMIT = 30;
 constexpr int64_t BINLOG_REPLAY_REPORT_TIME = 15 * 60 * 1000; // ms
 ConcurrentMap<uint64_t, Connection::ReplayCallBack> SqliteConnection::replayCallback_ = {};
 __attribute__((used))
@@ -457,7 +457,7 @@ int32_t SqliteConnection::OpenDatabase(const std::string &dbPath, int openFileFl
                     SqliteUtils::GetFileStatInfo(blockedInfo.second) +
                     "blockedPath=" + blockedPath + ", " + diagMsg +
                     ", parent dir modes:" + SqliteUtils::GetParentModes(dbPath) +
-                    ", procUid:" + std::to_string(GetUid()) +
+                    ", procUid:" + std::to_string(GetAppUid()) +
                     ", procGid:" + std::to_string(GetGid()) +
                     ", procUmask:" + std::to_string(SqliteUtils::GetProcUmask()), true);
             faultEvent.SetSubCaseDesc(RdbSubCase::FILE_PERMISSION);
@@ -542,11 +542,16 @@ int SqliteConnection::Configure(const RdbStoreConfig &config, std::string &dbPat
         ConfigLocale(config.GetCollatorLocales());
     }
 
+    auto errCode = SetPersistWal(config);
+    if (errCode != E_OK) {
+        return errCode;
+    }
+
     if (config.GetRoleType() == VISITOR) {
         return E_OK;
     }
 
-    auto errCode = RegDefaultFunctions(dbHandle_);
+    errCode = RegDefaultFunctions(dbHandle_);
     if (errCode != E_OK) {
         return errCode;
     }
@@ -556,10 +561,6 @@ int SqliteConnection::Configure(const RdbStoreConfig &config, std::string &dbPat
     LimitPermission(config, dbPath);
 
     SetDwrEnable(config);
-    errCode = SetPersistWal(config);
-    if (errCode != E_OK) {
-        return errCode;
-    }
 
     errCode = SetPageSize(config);
     if (errCode != E_OK) {
@@ -750,18 +751,6 @@ bool SqliteConnection::IsSlaveAvailable() const
     return slaveConnection_ != nullptr && !SqliteUtils::IsSlaveInvalid(config_.GetPath());
 }
 
-void SqliteConnection::MigrateReplica(const std::string &staleSlavePath, bool isResetBinlog)
-{
-    LOG_INFO("migrate replica, delete stale default slave:%{public}s",
-        SqliteUtils::Anonymous(staleSlavePath).c_str());
-    Delete(staleSlavePath);
-    if (SqliteUtils::IsSupportBinlog(config_) && config_.GetHaMode() != HAMode::SINGLE && isResetBinlog) {
-        bool isNeedSetAcl = SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID) ||
-                            SqliteUtils::HasAccessAcl(SqliteUtils::GetSlavePath(config_), SERVICE_GID);
-        (void)ResetBinlog(isNeedSetAcl);
-    }
-}
-
 int SqliteConnection::SubscribeTableChanges(const Connection::Notifier &notifier)
 {
 #if !defined(WINDOWS_PLATFORM) && !defined(MAC_PLATFORM) && !defined(ANDROID_PLATFORM) && !defined(IOS_PLATFORM)
@@ -770,14 +759,7 @@ int SqliteConnection::SubscribeTableChanges(const Connection::Notifier &notifier
     }
 
     int32_t status = RegisterClientObserver(dbHandle_, [notifier](const ClientChangedData &clientData) {
-        DistributedRdb::RdbChangedData rdbChangedData;
-        for (auto &[key, val] : clientData.tableData) {
-            if (val.isTrackedDataChange || val.isP2pSyncDataChange || val.isKnowledgeDataChange) {
-                rdbChangedData.tableData[key].isTrackedDataChange = val.isTrackedDataChange;
-                rdbChangedData.tableData[key].isP2pSyncDataChange = val.isP2pSyncDataChange;
-                rdbChangedData.tableData[key].isKnowledgeDataChange = val.isKnowledgeDataChange;
-            }
-        }
+        auto rdbChangedData = ConvertChangedData(clientData);
         notifier(rdbChangedData);
     });
     if (status != E_OK) {
@@ -1572,9 +1554,6 @@ int32_t SqliteConnection::Backup(const std::string &databasePath, const std::vec
                 return errCode;
             }
             slaveConnection_ = conn;
-            if (config_.GetHaMode() == HAMode::MANUAL_TRIGGER) {
-                (void)SqliteUtils::MigrateBinlogFolder(config_);
-            }
         }
         return ExchangeSlaverToMaster(false, verifyDb, slaveStatus);
     }
@@ -1700,10 +1679,11 @@ int SqliteConnection::ExchangeSlaverToMaster(bool isRestore, bool verifyDb, std:
     if (err != E_OK) {
         if (isRestore) {
             RdbStoreConfig slaveCfg(SqliteUtils::GetSlavePath(config_));
-            auto event = Reportor::Create(slaveCfg, E_DFX_MASTER_SLAVE_BOTH_ABNORMAL,
-                "master corrupt and slave corrupt on restore", false, true);
+            auto event = Reportor::Create(slaveCfg, E_DFX_SLAVE_CORRUPT,
+                "slave corrupt on restore", false, true);
             event.subCaseDesc = RdbSubCase::BOTH_FAIL;
-            Reportor::ReportCorruptedOnce(event);
+            Reportor::ReportSlaveCorruptWithMasterCheck(event, config_,
+                "master and slave both corrupt on restore");
         }
         ReleaseTempSlaveConnection();
         *curStatus = SlaveStatus::UNDEFINED;
@@ -2125,6 +2105,127 @@ int SqliteConnection::ExchangeVerify(bool isRestore, const bool isForceRestore)
     return E_OK;
 }
 
+// Whether the replica is optional for the current store config: only
+// MANUAL_TRIGGER + Searchable stores decouple binlog enablement from the
+// replica; other HA modes or non-searchable stores keep the legacy behavior
+// of aborting the replica path.
+static bool IsReplicaOptional(const RdbStoreConfig &config)
+{
+    return config.GetHaMode() == HAMode::MANUAL_TRIGGER && config.IsSearchable() &&
+        SqliteUtils::IsSupportBinlog(config);
+}
+
+bool SqliteConnection::MigrateBinlogFolder(const RdbStoreConfig &config)
+{
+    if (!SqliteUtils::NeedMigrateBinlog(config)) {
+        return true;
+    }
+    std::string src = SqliteUtils::GetBinlogFolderPath(config.GetPath());
+    std::string dst = SqliteUtils::GetBinlogFolderPath(config);
+    if (access(dst.c_str(), F_OK) == 0) {
+        size_t num = SqliteUtils::DeleteFolder(dst);
+        LOG_WARN("migrate binlog, dst residue removed:%{public}zu", num);
+    }
+    if (rename(src.c_str(), dst.c_str()) == 0) {
+        LOG_INFO("migrate binlog by rename, [%{public}s]->[%{public}s]", SqliteUtils::Anonymous(src).c_str(),
+            SqliteUtils::Anonymous(dst).c_str());
+        return true;
+    }
+    // The scene is kept on failure: the default-path binlog stays where it is, so the retry
+    // condition survives and the failure remains diagnosable on disk.
+    LOG_ERROR("migrate binlog rename failed, errno:%{public}d, [%{public}s]->[%{public}s]", errno,
+        SqliteUtils::Anonymous(src).c_str(), SqliteUtils::Anonymous(dst).c_str());
+    return false;
+}
+
+bool SqliteConnection::MigrateReplicaFiles(const RdbStoreConfig &config)
+{
+    if (!SqliteUtils::NeedMigrateReplica(config)) {
+        return true;
+    }
+    std::string srcPath = SqliteUtils::GetSlavePath(config.GetPath());
+    std::string dstPath = SqliteUtils::GetSlavePath(config);
+    CheckpointReplicaBeforeMigration(config, srcPath);
+    // Sidecars first and the db main file last: the db file is the idempotency key of the
+    // retry decision, so any interruption or failure before its rename keeps the whole unit
+    // re-drivable on the next open (an already-migrated sidecar is simply skipped then).
+    for (const auto &suffix : FILE_SUFFIXES) {
+        if (suffix.suffix_[0] == '\0') {
+            continue;
+        }
+        std::string srcFile = srcPath + suffix.suffix_;
+        std::string dstFile = dstPath + suffix.suffix_;
+        if (access(srcFile.c_str(), F_OK) != 0) {
+            continue;
+        }
+        if (!SqliteUtils::RenameFile(srcFile, dstFile)) {
+            LOG_WARN("migrate replica sidecar failed, [%{public}s]->[%{public}s]",
+                SqliteUtils::Anonymous(srcFile).c_str(), SqliteUtils::Anonymous(dstFile).c_str());
+        }
+    }
+    if (!SqliteUtils::RenameFile(srcPath, dstPath)) {
+        LOG_ERROR("migrate replica main file failed, [%{public}s]->[%{public}s]",
+            SqliteUtils::Anonymous(srcPath).c_str(), SqliteUtils::Anonymous(dstPath).c_str());
+        return false;
+    }
+    LOG_INFO("migrate replica main file, [%{public}s]->[%{public}s]", SqliteUtils::Anonymous(srcPath).c_str(),
+        SqliteUtils::Anonymous(dstPath).c_str());
+    return true;
+}
+
+void SqliteConnection::CheckpointReplicaBeforeMigration(const RdbStoreConfig &config, const std::string &replicaPath)
+{
+    const char *option = SqliteUtils::IsSupportBinlog(config) ? "compressvfs" : nullptr;
+    sqlite3 *db = nullptr;
+    int err = sqlite3_open_v2(replicaPath.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, option);
+    if (err != SQLITE_OK) {
+        LOG_ERROR("migrate replica, checkpoint pre-open failed err:%{public}d, errno:%{public}d, [%{public}s]", err,
+            errno, SqliteUtils::Anonymous(replicaPath).c_str());
+        sqlite3_close_v2(db);
+        return;
+    }
+    (void)sqlite3_busy_timeout(db, CHECKPOINT_TIME);
+    err = sqlite3_wal_checkpoint_v2(db, nullptr, SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
+    if (err != SQLITE_OK) {
+        LOG_WARN("migrate replica, checkpoint failed err:%{public}d, [%{public}s]", err,
+            SqliteUtils::Anonymous(replicaPath).c_str());
+    }
+    sqlite3_close_v2(db);
+}
+
+// A rename keeps the file ACLs, but the default-ACL grant of the source dir stays behind; the
+// replica dir needs the same access + default grant as SetFileGid applies in the normal open
+// path, so the fresh sidecars created right after by the slave connection inherit the service
+// gid and the service can traverse to the migrated binlog. Probed per the existing pattern:
+// stores that never enabled distributed are not granted. Failure is non-fatal: the next
+// SetDistributedTables re-grants via SetFileGid.
+void SqliteConnection::GrantReplicaDirAcl(const RdbStoreConfig &config, const std::string &customReplica)
+{
+    if (!SqliteUtils::HasAccessAcl(config.GetPath(), SERVICE_GID) &&
+        !SqliteUtils::HasAccessAcl(customReplica, SERVICE_GID)) {
+        return;
+    }
+    std::string replicaDir = StringUtils::ExtractFilePath(customReplica);
+    if (!SqliteUtils::SetDbDirGid(replicaDir, SERVICE_GID, true)) {
+        LOG_WARN("migrate replica, grant replica dir acl failed, [%{public}s]",
+            SqliteUtils::Anonymous(replicaDir).c_str());
+    }
+}
+
+void SqliteConnection::MigrateDefaultReplica(const RdbStoreConfig &config)
+{
+    if (!SqliteUtils::NeedMigrateDefaultReplica(config)) {
+        return;
+    }
+    if (!MigrateBinlogFolder(config)) {
+        return;
+    }
+    if (!MigrateReplicaFiles(config)) {
+        return;
+    }
+    GrantReplicaDirAcl(config, SqliteUtils::GetSlavePath(config));
+}
+
 std::pair<int32_t, std::shared_ptr<SqliteConnection>> SqliteConnection::InnerCreate(
     const RdbStoreConfig &config, bool isWrite, bool isReusableReplica)
 {
@@ -2142,13 +2243,16 @@ std::pair<int32_t, std::shared_ptr<SqliteConnection>> SqliteConnection::InnerCre
     }
     conn = connection;
     if (isWrite && config.GetHaMode() != HAMode::SINGLE) {
+        MigrateDefaultReplica(config);
         RdbStoreConfig slaveCfg = connection->GetSlaveRdbStoreConfig(config);
         auto [err, slaveConn] = connection->CreateSlaveConnection(slaveCfg, SlaveOpenPolicy::OPEN_IF_DB_VALID);
         if (err != E_OK) {
-            return result;
+            if (!IsReplicaOptional(config)) {
+                return result;
+            }
+        } else {
+            conn->slaveConnection_ = slaveConn;
         }
-        conn->slaveConnection_ = slaveConn;
-        (void)SqliteUtils::MigrateBinlogFolder(config);
         conn->SetBinlog();
         if (!SqliteUtils::IsSupportBinlog(config)) {
             auto binlogFolder = SqliteUtils::GetBinlogFolderPath(config);
@@ -2210,9 +2314,9 @@ int SqliteConnection::VerifySlaveIntegrity(const bool isForceRestore)
     if (err == E_OK && (static_cast<std::string>(obj) != "ok")) {
         LOG_ERROR("slave corrupt, ret:%{public}s, cRet:%{public}d, %{public}d", static_cast<std::string>(obj).c_str(),
             err, errno);
-        auto event = Reportor::Create(slaveCfg, E_DFX_MASTER_SLAVE_BOTH_ABNORMAL, "Slave Check", false, true);
+        auto event = Reportor::Create(slaveCfg, E_DFX_SLAVE_CORRUPT, "Slave Check", false, true);
         event.subCaseDesc = RdbSubCase::BOTH_FAIL;
-        Reportor::ReportCorruptedOnce(event);
+        Reportor::ReportSlaveCorruptWithMasterCheck(event, config_, "master and slave both corrupt");
         SqliteUtils::SetSlaveInvalid(config_.GetPath(), SqliteUtils::SlaveInvalidReason::VERIFY_FAILED);
         return E_SQLITE_CORRUPT;
     }
@@ -2271,14 +2375,21 @@ void SqliteConnection::BinlogOnErrFunc(void *pCtx, int errNo, char *errMsg, cons
         return;
     }
     std::string dbPathStr(dbPath);
-    LOG_WARN("binlog failed, mark invalid %{public}s", SqliteUtils::Anonymous(dbPathStr).c_str());
+    std::string errMsgStr = (errMsg == nullptr) ? "" : errMsg;
+    LOG_WARN("binlog failed, mark invalid errNo:%{public}d, errMsg:%{public}s, path:%{public}s", errNo,
+        errMsgStr.c_str(), SqliteUtils::Anonymous(dbPathStr).c_str());
     RdbStoreConfig cfg(dbPathStr);
-    auto event = Reportor::Create(cfg, E_DFX_MASTER_SLAVE_BOTH_ABNORMAL,
-        "slave binlog replay failed", false, true);
+    std::string dbName = SqliteUtils::Anonymous(cfg.GetName());
+    std::string appendix = "slave binlog replay failed, dbName:" + dbName +
+        ", errNo:" + std::to_string(errNo) + ", errMsg:" + errMsgStr;
+    auto event = Reportor::Create(cfg, E_DFX_SLAVE_CORRUPT, appendix, false, true);
     event.subCaseDesc = RdbSubCase::NON_FIRST_PAGE;
+    event.systemErrorNo = errNo;
     auto pool = TaskExecutor::GetInstance().GetExecutor();
     if (pool != nullptr) {
-        pool->Execute([event]() { Reportor::ReportCorruptedOnce(event); });
+        pool->Execute([event, cfg]() {
+            Reportor::ReportSlaveCorruptWithMasterCheck(event, cfg, "master and slave both corrupt");
+        });
     }
     SqliteUtils::SetSlaveInvalid(dbPathStr, SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
 }
@@ -2321,13 +2432,13 @@ int SqliteConnection::CheckPathExist(const std::string &dbPath)
     return E_OK;
 }
 
-void SqliteConnection::BinlogSetConfig(
-    sqlite3 *dbHandle, Sqlite3BinlogMode binlogMode, const std::string &binlogDirPath)
+void SqliteConnection::BinlogSetConfig(sqlite3 *dbHandle, Sqlite3BinlogMode binlogMode,
+    const std::string &binlogDirPath, uint32_t maxFileSize)
 {
     Sqlite3BinlogConfig binLogConfig = {
         .mode = binlogMode,
         .fullCallbackThreshold = BINLOG_FILE_NUMS_LIMIT,
-        .maxFileSize = BINLOG_FILE_SIZE_LIMIT,
+        .maxFileSize = maxFileSize,
         .xErrorCallback = &BinlogOnErrFunc,
         .xLogFullCallback = nullptr,
         .callbackCtx = nullptr,
@@ -2377,14 +2488,33 @@ Connection::ReplayCallBack SqliteConnection::GetReplayCallback(const std::string
     return callback;
 }
 
+void SqliteConnection::CleanDonatedBinlogWithoutReplica(const std::string &dbPath)
+{
+    if (dbPath.empty()) {
+        LOG_WARN("dbPath is empty, skip donated clean.");
+        return;
+    }
+    sqlite3 *dbHandle = nullptr;
+    if (BinlogOpenHandle(dbPath, dbHandle, false) != E_OK) {
+        LOG_WARN("open handle[%{public}s] failed, skip donated clean.", SqliteUtils::Anonymous(dbPath).c_str());
+        return;
+    }
+    // Empty dir path keeps the default binlog location (main db sibling).
+    BinlogSetConfig(dbHandle, Sqlite3BinlogMode::ROW_FOR_SEARCH, "", RdbStoreConfig::BINLOG_FILE_SIZE_DEFAULT);
+    int err = sqlite3_clean_binlog(dbHandle, BinlogFileCleanModeE::BINLOG_FILE_CLEAN_DONATED_MODE);
+    if (err != SQLITE_OK) {
+        LOG_WARN("clean donated binlog[%{public}s] failed. err=%{public}d", SqliteUtils::Anonymous(dbPath).c_str(),
+            err);
+    } else {
+        LOG_INFO("cleaned donated binlog[%{public}s] without replica.", SqliteUtils::Anonymous(dbPath).c_str());
+    }
+    BinlogCloseHandle(dbHandle);
+}
+
 void SqliteConnection::BinlogOnFullFunc(void *pCtx, unsigned short currentCount, const char *dbPath)
 {
     if (dbPath == nullptr) {
         LOG_WARN("path is null");
-        return;
-    }
-    if (SqliteUtils::IsSlaveInvalid(dbPath)) {
-        LOG_WARN("replica invalid, skip binlog replay. count:%{public}" PRIu16, currentCount);
         return;
     }
     if (SqliteUtils::IsSlaveInterrupted(dbPath)) {
@@ -2414,7 +2544,7 @@ int SqliteConnection::SetBinlog()
     Sqlite3BinlogConfig binLogConfig = {
         .mode = GetBinlogMode(config_),
         .fullCallbackThreshold = BINLOG_FILE_NUMS_LIMIT,
-        .maxFileSize = BINLOG_FILE_SIZE_LIMIT,
+        .maxFileSize = config_.GetBinlogFileSize(),
         .xErrorCallback = &BinlogOnErrFunc,
         .xLogFullCallback = &BinlogOnFullFunc,
         .callbackCtx = nullptr,
@@ -2469,8 +2599,8 @@ void SqliteConnection::ReplayBinlog(
     if (errCode != E_OK) {
         return;
     }
-    SqliteConnection::BinlogSetConfig(
-        dbFrom, GetBinlogMode(slaveConn->config_), slaveConn->config_.GetReplicaPath());
+    SqliteConnection::BinlogSetConfig(dbFrom, GetBinlogMode(slaveConn->config_), slaveConn->config_.GetReplicaPath(),
+        slaveConn->config_.GetBinlogFileSize());
     errCode = SqliteConnection::ReplayBinlogSqlite(dbFrom, slaveConn->dbHandle_, slaveConn->config_);
     if (errCode != E_OK) {
         LOG_WARN("async replay err:%{public}d", errCode);
@@ -2488,7 +2618,9 @@ void SqliteConnection::ReplayBinlog(const RdbStoreConfig &config, bool chkBinlog
         return;
     }
     if (slaveConnection_ == nullptr) {
-        LOG_WARN("back up does not exist");
+        if (chkBinlogCount) {
+            CleanDonatedBinlogWithoutReplica(config.GetPath());
+        }
         return;
     }
     if (SqliteConnection::CheckPathExist(config.GetPath()) != E_OK) {
@@ -2501,6 +2633,11 @@ void SqliteConnection::ReplayBinlog(const RdbStoreConfig &config, bool chkBinlog
         Reportor::ReportSlaveInconsistent(config, "slave binlog over limit");
         SqliteUtils::SetSlaveInvalid(config.GetPath(), SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
         return;
+    }
+    if (SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(config)) >= BINLOG_FILE_NOTIFY_LIMIT) {
+        LOG_WARN("binlog files accumulated, notify all tables change for %{public}s",
+            SqliteUtils::Anonymous(config.GetPath()).c_str());
+        sqlite3_notify_data_change_binlog(dbHandle_, nullptr);
     }
     int err = SqliteConnection::ReplayBinlogSqlite(dbHandle_, slaveConnection_->dbHandle_, config);
     if (err != E_OK) {

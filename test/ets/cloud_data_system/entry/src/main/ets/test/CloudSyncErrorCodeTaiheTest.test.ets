@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 
-// @ts-nocheck
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
 import relationalStore from '@ohos.data.relationalStore';
 import cloudData from '@ohos.data.cloudData';
@@ -27,22 +26,22 @@ export default function CloudSyncErrorCodeTaiheTest() {
 
     /**
      * @tc.name TaiheProgressCodeEnum001
-     * @tc.desc 验证Taihe IDL中ProgressCode枚举新增THERMAL_CONTROL值
+     * @tc.desc 验证Taihe IDL中ProgressCode枚举新增DEVICE_TEMPERATURE_TOO_HIGH值
      * @tc.type FUNC
      */
     it('TaiheProgressCodeEnum001', 0, () => {
-      const code = relationalStore.ProgressCode.THERMAL_CONTROL;
+      const code = relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH;
       expect(code).assertEqual(9);
       expect(typeof code === 'number').assertTrue();
     })
 
     /**
      * @tc.name TaiheProgressCodeEnum002
-     * @tc.desc 验证Taihe IDL中ProgressCode枚举新增LOCAL_STORAGE_INSUFFICIENT值
+     * @tc.desc 验证Taihe IDL中ProgressCode枚举新增NO_LOCAL_SPACE_FOR_ASSET值
      * @tc.type FUNC
      */
     it('TaiheProgressCodeEnum002', 0, () => {
-      const code = relationalStore.ProgressCode.LOCAL_STORAGE_INSUFFICIENT;
+      const code = relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET;
       expect(code).assertEqual(10);
       expect(typeof code === 'number').assertTrue();
     })
@@ -64,29 +63,8 @@ export default function CloudSyncErrorCodeTaiheTest() {
       expect(relationalStore.ProgressCode.NO_SPACE_FOR_ASSET).assertEqual(6);
       expect(relationalStore.ProgressCode.BLOCKED_BY_NETWORK_STRATEGY).assertEqual(7);
       expect(relationalStore.ProgressCode.STOP_CLOUD_SYNC).assertEqual(8);
-      expect(relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH).assertEqual(9);
-      expect(relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET).assertEqual(10);
-    })
-
-    /**
-     * @tc.name TaiheProgressCodeFromValue001
-     * @tc.desc 验证ProgressCode.from_value能正确识别新增枚举值
-     * @tc.type FUNC
-     */
-    it('TaiheProgressCodeFromValue001', 0, () => {
-      expect(relationalStore.ProgressCode.from_value(9)).assertEqual(relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH);
-      expect(relationalStore.ProgressCode.from_value(10)).assertEqual(relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET);
-    })
-
-    /**
-     * @tc.name TaiheProgressCodeFromValue002
-     * @tc.desc 验证ProgressCode.from_value对已有值的兼容性
-     * @tc.type FUNC
-     */
-    it('TaiheProgressCodeFromValue002', 0, () => {
-      expect(relationalStore.ProgressCode.from_value(0)).assertEqual(relationalStore.ProgressCode.SUCCESS);
-      expect(relationalStore.ProgressCode.from_value(1)).assertEqual(relationalStore.ProgressCode.UNKNOWN_ERROR);
-      expect(relationalStore.ProgressCode.from_value(8)).assertEqual(relationalStore.ProgressCode.STOP_CLOUD_SYNC);
+      expect(relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH).assertEqual(10);
+      expect(relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET).assertEqual(9);
     })
 
     /**

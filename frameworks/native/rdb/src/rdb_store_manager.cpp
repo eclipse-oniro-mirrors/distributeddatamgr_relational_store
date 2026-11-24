@@ -21,8 +21,10 @@
 #include "logger.h"
 #include "rdb_errno.h"
 #include "rdb_fault_hiview_reporter.h"
+#include "rdb_fault_injector.h"
 #include "rdb_manager.h"
 #include "rdb_radar_reporter.h"
+#include "rdb_store_decorator.h"
 #include "rdb_store_impl.h"
 #include "rdb_time_utils.h"
 #include "restricted_db_manager.h"
@@ -37,6 +39,25 @@ namespace NativeRdb {
 using namespace OHOS::Rdb;
 using Reportor = RdbFaultHiViewReporter;
 using RdbMgr = DistributedRdb::RdbManager;
+// Inject-and-return guard for the open paths (GetRdbStore/GetRdb): on a hit
+// the open fails before the database is touched, and GetRdbStore also
+// reports the corruption code through its out parameter. Gated by the
+// root-build switch (relational_store.gni): with RDB_FAULT_INJECTION_ENABLE
+// undefined in user builds the guard expands to nothing and the open
+// proceeds as if unconfigured.
+#ifdef RDB_FAULT_INJECTION_ENABLE
+#define RDB_MANAGER_OPEN_INJECT_GUARD(...) \
+    if (ShouldInjectOpenError(path)) { \
+        __VA_ARGS__; \
+        return nullptr; \
+    }
+// One open decision on a short-lived injector (see ShouldInjectOpenError):
+// the verdict and its budget naturally reset per open cycle.
+#define RDB_MANAGER_OPEN_INJECT_VERDICT(path) RdbFaultInjector(path).ConsumeOpen()
+#else
+#define RDB_MANAGER_OPEN_INJECT_GUARD(...)
+#define RDB_MANAGER_OPEN_INJECT_VERDICT(path) false
+#endif
 __attribute__((used))
 const bool RdbStoreManager::regCollector_ = RdbFaultHiViewReporter::RegCollector(RdbStoreManager::Collector);
 RdbStoreManager &RdbStoreManager::GetInstance()
@@ -61,37 +82,63 @@ std::shared_ptr<RdbStoreImpl> RdbStoreManager::GetStoreFromCache(
     std::shared_ptr<RdbStoreImpl> rdbStore = nullptr;
     auto it = storeCache_.find(path);
     if (it == storeCache_.end()) {
-        rdbStore = std::make_shared<RdbStoreImpl>(config);
+        // Fault-injection mock: the decorator is the default store object.
+        rdbStore = std::make_shared<RdbStoreDecorator>(config);
         storeCache_[path] = rdbStore;
         return rdbStore;
     }
 
     rdbStore = it->second.lock();
     if (rdbStore == nullptr) {
-        rdbStore = std::make_shared<RdbStoreImpl>(config);
+        rdbStore = std::make_shared<RdbStoreDecorator>(config);
         storeCache_[path] = rdbStore;
         return rdbStore;
     }
 
-    if (!(rdbStore->GetConfig() == config)) {
-        auto log = RdbStoreConfig::FormatCfg(rdbStore->GetConfig(), config);
+    const auto &cachedConfig = rdbStore->GetConfig();
+    if (!(cachedConfig == config)) {
+        auto log = RdbStoreConfig::FormatCfg(cachedConfig, config);
         LOG_WARN("Diff config! app[%{public}s:%{public}s] path[%{public}s] cfg[%{public}s]",
             config.GetBundleName().c_str(), config.GetModuleName().c_str(), SqliteUtils::Anonymous(path).c_str(),
             log.c_str());
         Reportor::ReportFault(RdbFaultDbFileEvent(RdbFaultType::FT_OPEN, E_CONFIG_INVALID_CHANGE, config, log));
-        if (rdbStore->GetConfig().IsMemoryRdb() || config.IsMemoryRdb() ||
+        if (cachedConfig.HasVectorSecurityConflict(config) || cachedConfig.IsMemoryRdb() || config.IsMemoryRdb() ||
             config.GetVersion() >= ConfigVersion::INVALID_CONFIG_CHANGE_NOT_ALLOWED ||
-            rdbStore->GetConfig().GetVersion() >= ConfigVersion::INVALID_CONFIG_CHANGE_NOT_ALLOWED ||
-            (rdbStore->GetConfig().GetReplicaPath() != config.GetReplicaPath() &&
+            cachedConfig.GetVersion() >= ConfigVersion::INVALID_CONFIG_CHANGE_NOT_ALLOWED ||
+            ((cachedConfig.GetReplicaPath() != config.GetReplicaPath() ||
+            cachedConfig.GetBinlogFileSize() != config.GetBinlogFileSize()) &&
             config.GetHaMode() != HAMode::SINGLE)) {
             errCode = E_CONFIG_INVALID_CHANGE;
             rdbStore = nullptr;
             return rdbStore;
         }
-        rdbStore = std::make_shared<RdbStoreImpl>(config);
+        rdbStore = std::make_shared<RdbStoreDecorator>(config);
         storeCache_[path] = rdbStore;
     }
     return rdbStore;
+}
+
+// Fault-injection mock, open path in default error mode: return the
+// corruption error directly without opening, repairing or rebuilding;
+// the code flows through the existing corruption callback and fault
+// reporting chain. The verdict macro runs a short-lived injector so the
+// decision (and the open budget) is naturally per open cycle, and folds
+// to an inline miss in user builds.
+bool RdbStoreManager::ShouldInjectOpenError(const std::string &path)
+{
+    return RDB_MANAGER_OPEN_INJECT_VERDICT(path);
+}
+
+bool RdbStoreManager::IsSilentAccessibleDb(const RdbStoreConfig &config)
+{
+    if (config.IsLocalOnly()) {
+        return false;
+    }
+    if (config.GetSilentAccessibleStatus() == SilentAccessibleStatus::SUPPORT) {
+        return true;
+    }
+    return config.GetSilentAccessibleStatus() == SilentAccessibleStatus::UNKNOWN &&
+        silentProxyManager_.IsSupportSilent(config.GetBundleName(), config.GetName()).second;
 }
 
 std::shared_ptr<RdbStore> RdbStoreManager::GetRdbStore(
@@ -106,6 +153,9 @@ std::shared_ptr<RdbStore> RdbStoreManager::GetRdbStore(
     if (errCode != E_OK) {
         return nullptr;
     }
+    // Fault-injection mock, open path in default error mode (see
+    // ShouldInjectOpenError).
+    RDB_MANAGER_OPEN_INJECT_GUARD(errCode = E_SQLITE_CORRUPT)
     std::shared_ptr<RdbStoreImpl> rdbStore = nullptr;
     RdbStoreConfig modifyConfig = config;
     if (config.GetRoleType() == OWNER && IsConfigInvalidChanged(path, modifyConfig)) {
@@ -123,15 +173,10 @@ std::shared_ptr<RdbStore> RdbStoreManager::GetRdbStore(
     // If configured to NOSUPPORT, never need ACL
     // If it is a distributeddata request, never need ACL
     // If it is a local-only database, never need ACL
-    auto isSilentAccessible = [this, &config]() {
-        return !config.IsLocalOnly() &&
-            (config.GetSilentAccessibleStatus() == SilentAccessibleStatus::SUPPORT ||
-                (config.GetSilentAccessibleStatus() == SilentAccessibleStatus::UNKNOWN &&
-                    silentProxyManager_.IsSupportSilent(config.GetBundleName(), config.GetName()).second));
-    };
+    bool isSilentAccessible = IsSilentAccessibleDb(config);
     bool isNeedAcl = (RdbMgr::GetInstance().IsProxy()) && (config.GetRoleType() == OWNER) &&
-                    (!config.IsLocalOnly()) && (config.IsSearchable() || isSilentAccessible());
-    errCode = rdbStore->Init(version, openCallback, isNeedAcl, isSilentAccessible());
+                    (!config.IsLocalOnly()) && (config.IsSearchable() || isSilentAccessible);
+    errCode = rdbStore->Init(version, openCallback, isNeedAcl, isSilentAccessible);
     if (errCode != E_OK) {
         if (modifyConfig.IsEncrypt() != config.IsEncrypt()) {
             rdbStore = nullptr;
@@ -139,7 +184,7 @@ std::shared_ptr<RdbStore> RdbStoreManager::GetRdbStore(
             if (rdbStore == nullptr) {
                 return rdbStore;
             }
-            errCode = rdbStore->Init(version, openCallback, isNeedAcl, isSilentAccessible());
+            errCode = rdbStore->Init(version, openCallback, isNeedAcl, isSilentAccessible);
         }
         if (errCode != E_OK || rdbStore == nullptr) {
             rdbStore = nullptr;
@@ -184,6 +229,8 @@ std::shared_ptr<RdbStore> RdbStoreManager::GetRdb(const RdbStoreConfig &config)
     if (errCode != E_OK) {
         return nullptr;
     }
+    // Open path in default error mode (see ShouldInjectOpenError).
+    RDB_MANAGER_OPEN_INJECT_GUARD()
     std::lock_guard<std::mutex> lock(mutex_);
     std::shared_ptr<RdbStoreImpl> rdbStore = nullptr;
     auto it = storeCache_.find(path);
@@ -264,6 +311,7 @@ DistributedRdb::RdbSyncerParam RdbStoreManager::GetSyncParam(const RdbStoreConfi
     syncerParam.subUser_ = config.GetSubUser();
     syncerParam.isLocalOnly_ = config.IsLocalOnly();
     syncerParam.replicaPath_ = config.GetReplicaPath();
+    syncerParam.binlogFileSize_ = config.GetBinlogFileSize();
     return syncerParam;
 }
 
@@ -432,6 +480,11 @@ int32_t RdbStoreManager::CheckConfig(const RdbStoreConfig &config, const std::st
             LOG_ERROR("not support!config:%{public}s", config.ToString().c_str());
             return E_NOT_SUPPORT;
         }
+    }
+    uint32_t binlogSize = config.GetBinlogFileSize();
+    if (binlogSize < RdbStoreConfig::BINLOG_FILE_SIZE_MIN || binlogSize > RdbStoreConfig::BINLOG_FILE_SIZE_MAX) {
+        LOG_ERROR("binlogFileSize invalid, size:%{public}u", binlogSize);
+        return E_NOT_SUPPORT;
     }
     return E_OK;
 }

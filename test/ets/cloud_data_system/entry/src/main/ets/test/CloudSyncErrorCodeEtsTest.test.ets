@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 
-// @ts-nocheck
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
 import relationalStore from '@ohos.data.relationalStore';
 import cloudData from '@ohos.data.cloudData';
@@ -27,20 +26,20 @@ export default function CloudSyncErrorCodeEtsTest() {
 
     /**
      * @tc.name ProgressCodeThermalControl001
-     * @tc.desc 验证ProgressCode.THERMAL_CONTROL枚举值存在且为9
+     * @tc.desc 验证ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH枚举值存在且为10
      * @tc.type FUNC
      */
     it('ProgressCodeThermalControl001', 0, () => {
-      expect(relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH).assertEqual(9);
+      expect(relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH).assertEqual(10);
     })
 
     /**
      * @tc.name ProgressCodeLocalStorageInsufficient001
-     * @tc.desc 验证ProgressCode.NO_LOCAL_SPACE_FOR_ASSET枚举值存在且为10
+     * @tc.desc 验证ProgressCode.NO_LOCAL_SPACE_FOR_ASSET枚举值存在且为9
      * @tc.type FUNC
      */
     it('ProgressCodeLocalStorageInsufficient001', 0, () => {
-      expect(relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET).assertEqual(10);
+      expect(relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET).assertEqual(9);
     })
 
     /**
@@ -62,7 +61,7 @@ export default function CloudSyncErrorCodeEtsTest() {
 
     /**
      * @tc.name ProgressCodeThermalControlSwitch001
-     * @tc.desc 验证应用层可通过ProgressCode.THERMAL_CONTROL判断温控停止
+     * @tc.desc 验证应用层可通过ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH判断温控停止
      * @tc.type FUNC
      */
     it('ProgressCodeThermalControlSwitch001', 0, () => {
@@ -277,8 +276,8 @@ export default function CloudSyncErrorCodeEtsTest() {
       expect(relationalStore.ProgressCode.NO_SPACE_FOR_ASSET).assertEqual(6);
       expect(relationalStore.ProgressCode.BLOCKED_BY_NETWORK_STRATEGY).assertEqual(7);
       expect(relationalStore.ProgressCode.STOP_CLOUD_SYNC).assertEqual(8);
-      expect(relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH).assertEqual(9);
-      expect(relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET).assertEqual(10);
+      expect(relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH).assertEqual(10);
+      expect(relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET).assertEqual(9);
     })
   })
 }
