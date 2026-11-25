@@ -2565,6 +2565,17 @@ int RdbStoreImpl::BackupSlaveDb(const std::string &databasePath, bool verifyDb)
     if (SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID)) {
         SetFileGid(config_, SERVICE_GID);
     }
+    if (errCode == E_OK && config_.IsDumpStackOnFileDeletionEnabled()) {
+        // MANUAL_TRIGGER: the slave db/wal/shm are created here, long after AfterOpen ran
+        // (the slave did not exist at open time, so the service-side lazy slave tagging was
+        // skipped). Notify the service to re-tag idempotently now that the files exist
+        // (AC-2.5/BR-6). A null service or an Enable failure degrades silently (BR-5) and is
+        // healed at the next AfterOpen/Enable window.
+        auto [err, service] = RdbMgr::GetInstance().GetRdbService(syncerParam_);
+        if (service != nullptr) {
+            service->Enable(syncerParam_);
+        }
+    }
     return errCode;
 }
 

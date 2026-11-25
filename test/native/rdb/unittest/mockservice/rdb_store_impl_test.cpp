@@ -31,6 +31,7 @@
 #include "rdb_sql_statistic.h"
 #include "rdb_store_config.h"
 #include "rdb_types.h"
+#include "sqlite_utils.h"
 #include "statement_mock.h"
 #include "task_executor.h"
 
@@ -2291,6 +2292,72 @@ HWTEST_F(RdbStoreImplConditionTest, Backup_Test_002, TestSize.Level2)
     std::vector<uint8_t> encryptKey;
     auto res = store->Backup(RdbStoreImplConditionTest::DATABASE_BACKUP_NAME, encryptKey);
     EXPECT_EQ(E_OK, res);
+}
+
+/**
+ * @tc.name: DumpStack_ManualTriggerBackup_NotifyRetag_001
+ * @tc.desc: MANUAL_TRIGGER + dump-stack flag: the slave files are created by the manual
+ *   Backup (they did not exist at open time, so AfterOpen skipped slave tagging); the
+ *   backup must notify the service (Enable) to re-tag the newly created slave files.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, DumpStack_ManualTriggerBackup_NotifyRetag_001, TestSize.Level2)
+{
+    const std::string dbPath = RDB_TEST_PATH + "dump_stack_manual_trigger_mock.db";
+    auto mockRdbService = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
+    EXPECT_CALL(*mockRdbService, AfterOpen(_)).WillRepeatedly(Return(RDB_OK));
+    // Exactly one re-tag notification: emitted after the slave backup succeeds.
+    EXPECT_CALL(*mockRdbService, Enable(_)).Times(1);
+
+    RdbStoreConfig config(dbPath);
+    config.SetHaMode(HAMode::MANUAL_TRIGGER);
+    config.EnableDumpStackOnFileDeletion(true);
+    RdbStoreImplConditionTestOpenCallback helper;
+    int errCode;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
+    ASSERT_NE(store, nullptr) << "store is null";
+
+    // Empty path routes to the master-slave backup, creating the slave db/wal/shm.
+    auto res = store->Backup(std::string(""), {});
+    EXPECT_EQ(E_OK, res);
+
+    store = nullptr;
+    RdbHelper::ClearCache();
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbHelper::DeleteRdbStore(SqliteUtils::GetSlavePath(config));
+}
+
+/**
+ * @tc.name: DumpStack_ManualTriggerBackup_NotifyRetag_002
+ * @tc.desc: MANUAL_TRIGGER without the dump-stack flag: the manual backup must not notify
+ *   the service to re-tag (legacy behavior, no extra IPC).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, DumpStack_ManualTriggerBackup_NotifyRetag_002, TestSize.Level2)
+{
+    const std::string dbPath = RDB_TEST_PATH + "dump_stack_manual_trigger_mock_off.db";
+    auto mockRdbService = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
+    EXPECT_CALL(*mockRdbService, AfterOpen(_)).WillRepeatedly(Return(RDB_OK));
+    EXPECT_CALL(*mockRdbService, Enable(_)).Times(0);
+
+    RdbStoreConfig config(dbPath);
+    config.SetHaMode(HAMode::MANUAL_TRIGGER);
+    RdbStoreImplConditionTestOpenCallback helper;
+    int errCode;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
+    ASSERT_NE(store, nullptr) << "store is null";
+
+    auto res = store->Backup(std::string(""), {});
+    EXPECT_EQ(E_OK, res);
+
+    store = nullptr;
+    RdbHelper::ClearCache();
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbHelper::DeleteRdbStore(SqliteUtils::GetSlavePath(config));
 }
 
 /**
