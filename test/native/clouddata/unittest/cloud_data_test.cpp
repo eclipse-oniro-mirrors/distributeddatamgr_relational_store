@@ -1711,6 +1711,64 @@ HWTEST_F(CloudDataTest, CloudSync_BundleInfo_006, TestSize.Level1)
     EXPECT_EQ(status, CloudService::PERMISSION_DENIED);
     LOG_INFO("CloudSync_BundleInfo_006 test end.");
 }
+
+/* *
+ * @tc.name: CloudSyncInfoMarshallingTest
+ * @tc.desc: Test CloudSyncInfo Marshalling/Unmarshalling round-trip with non-empty message
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CloudSyncInfoMarshallingTest, TestSize.Level1)
+{
+    LOG_INFO("CloudSyncInfoMarshallingTest test in.");
+    CloudSyncInfo input;
+    input.startTime = 1000;
+    input.finishTime = 2000;
+    input.code = 10; // ProgressCode::DEVICE_TEMPERATURE_TOO_HIGH
+    input.syncStatus = SyncStatus::FINISHED;
+    input.message = R"({"code":10007,"msg":"cloud disabled"})";
+    MessageParcel parcel;
+    bool ret = ITypesUtil::Marshalling(input, parcel);
+    EXPECT_TRUE(ret);
+
+    CloudSyncInfo output;
+    ret = ITypesUtil::Unmarshalling(output, parcel);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(output.startTime, input.startTime);
+    EXPECT_EQ(output.finishTime, input.finishTime);
+    EXPECT_EQ(output.code, input.code);
+    EXPECT_EQ(output.syncStatus, input.syncStatus);
+    EXPECT_EQ(output.message, input.message);
+    LOG_INFO("CloudSyncInfoMarshallingTest test end.");
+}
+
+/* *
+ * @tc.name: CloudSyncInfoMarshallingEmptyMessageTest
+ * @tc.desc: Test CloudSyncInfo Marshalling/Unmarshalling with empty message string
+ * @tc.type: FUNC
+ * @tc.require:
+ */
+HWTEST_F(CloudDataTest, CloudSyncInfoMarshallingEmptyMessageTest, TestSize.Level1)
+{
+    LOG_INFO("CloudSyncInfoMarshallingEmptyMessageTest test in.");
+    CloudSyncInfo input;
+    input.startTime = 0;
+    input.finishTime = 0;
+    input.code = 0; // ProgressCode::SUCCESS
+    input.syncStatus = SyncStatus::FINISHED;
+    input.message = "";
+    MessageParcel parcel;
+    bool ret = ITypesUtil::Marshalling(input, parcel);
+    EXPECT_TRUE(ret);
+
+    CloudSyncInfo output;
+    ret = ITypesUtil::Unmarshalling(output, parcel);
+    EXPECT_TRUE(ret);
+    EXPECT_EQ(output.code, 0);
+    EXPECT_EQ(output.message, "");
+    LOG_INFO("CloudSyncInfoMarshallingEmptyMessageTest test end.");
+}
+
 /**
  * @tc.name: QueryStatistics_ParcelRoundTrip
  * @tc.desc: Distinct request fields and a nonempty reply exercise the real proxy codec.

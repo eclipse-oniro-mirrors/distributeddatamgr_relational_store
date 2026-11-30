@@ -121,6 +121,8 @@ static napi_value ExportProgressCode(napi_env env)
     SET_NAPI_PROPERTY(progressCode, "NO_SPACE_FOR_ASSET", int32_t(ProgressCode::NO_SPACE_FOR_ASSET));
     SET_NAPI_PROPERTY(progressCode, "BLOCKED_BY_NETWORK_STRATEGY", int32_t(ProgressCode::BLOCKED_BY_NETWORK_STRATEGY));
     SET_NAPI_PROPERTY(progressCode, "STOP_CLOUD_SYNC", int32_t(ProgressCode::STOP_CLOUD_SYNC));
+    SET_NAPI_PROPERTY(progressCode, "DEVICE_TEMPERATURE_TOO_HIGH", int32_t(ProgressCode::DEVICE_TEMPERATURE_TOO_HIGH));
+    SET_NAPI_PROPERTY(progressCode, "NO_LOCAL_SPACE_FOR_ASSET", int32_t(ProgressCode::NO_LOCAL_SPACE_FOR_ASSET));
     napi_object_freeze(env, progressCode);
     return progressCode;
 }

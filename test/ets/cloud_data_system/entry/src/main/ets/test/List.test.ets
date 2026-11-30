@@ -15,8 +15,12 @@
 
 import CloudConfigSystemEtsTest from './CloudConfigEtsTest.test.ets';
 import CloudSyncFullSyncEtsTest from './CloudSyncFullSyncEtsTest.test.ets';
+import CloudSyncErrorCodeEtsTest from './CloudSyncErrorCodeEtsTest.test.ets';
+import CloudSyncErrorCodeTaiheTest from './CloudSyncErrorCodeTaiheTest.test.ets';
 
 export default function testsuite() {
   CloudConfigSystemEtsTest();
   CloudSyncFullSyncEtsTest();
+  CloudSyncErrorCodeEtsTest();
+  CloudSyncErrorCodeTaiheTest();
 }
