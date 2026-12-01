@@ -48,6 +48,7 @@ ohos_unittest("RdbManagerImplTest") {
     "${relational_store_native_path}/rdb_service_adapter/src/rdb_notifier_stub.cpp",
     "${relational_store_native_path}/rdb_service_adapter/src/rdb_service_proxy.cpp",
     "${relational_store_native_path}/rdb_service_adapter/src/rdb_types_util.cpp",
+    "${relational_store_native_path}/rdb/src/rdb_data_types_util.cpp",
     "${relational_store_native_path}/rdb_service_adapter/src/result_set_proxy.cpp",
   ]
 
@@ -108,6 +109,7 @@ ohos_unittest("ResultSetProxyTest") {
     "${relational_store_native_path}/rdb_service_adapter/src/rdb_notifier_stub.cpp",
     "${relational_store_native_path}/rdb_service_adapter/src/rdb_service_proxy.cpp",
     "${relational_store_native_path}/rdb_service_adapter/src/rdb_types_util.cpp",
+    "${relational_store_native_path}/rdb/src/rdb_data_types_util.cpp",
     "${relational_store_native_path}/rdb_service_adapter/src/result_set_proxy.cpp",
   ]
   configs = [ ":module_private_config" ]
@@ -177,6 +179,7 @@ ohos_unittest("RdbServiceProxyTest") {
     "${relational_store_native_path}/rdb_service_adapter/src/rdb_notifier_stub.cpp",
     "${relational_store_native_path}/rdb_service_adapter/src/rdb_service_proxy.cpp",
     "${relational_store_native_path}/rdb_service_adapter/src/rdb_types_util.cpp",
+    "${relational_store_native_path}/rdb/src/rdb_data_types_util.cpp",
     "${relational_store_native_path}/rdb_service_adapter/src/result_set_proxy.cpp",
   ]
 

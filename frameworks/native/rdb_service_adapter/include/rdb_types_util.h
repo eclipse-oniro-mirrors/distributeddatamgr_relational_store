@@ -17,6 +17,7 @@
 #define DISTRIBUTED_RDB_RDB_TYPES_UTIL_H
 
 #include "itypes_util.h"
+#include "rdb_data_types_util.h"
 #include "rdb_service.h"
 #include "rdb_types.h"
 #include "value_object.h"
@@ -60,18 +61,6 @@ bool Marshalling(const RdbOperation &input, MessageParcel &data);
 template<>
 bool Unmarshalling(RdbOperation &output, MessageParcel &data);
 template<>
-bool Marshalling(const ValueObject &input, MessageParcel &data);
-template<>
-bool Unmarshalling(ValueObject &output, MessageParcel &data);
-template<>
-API_EXPORT bool Marshalling(const ValuesBucket &input, MessageParcel &data);
-template<>
-API_EXPORT bool Unmarshalling(ValuesBucket &output, MessageParcel &data);
-template<>
-bool Marshalling(const Asset &input, MessageParcel &data);
-template<>
-bool Unmarshalling(Asset &output, MessageParcel &data);
-template<>
 bool Marshalling(const ProgressDetail &input, MessageParcel &data);
 template<>
 bool Unmarshalling(ProgressDetail &output, MessageParcel &data);
@@ -91,10 +80,6 @@ template<>
 bool Marshalling(const Origin &input, MessageParcel &data);
 template<>
 bool Unmarshalling(Origin &output, MessageParcel &data);
-template<>
-bool Marshalling(const BigInt &input, MessageParcel &data);
-template<>
-bool Unmarshalling(BigInt &output, MessageParcel &data);
 template<>
 bool Marshalling(const DebugInfo &input, MessageParcel &data);
 template<>

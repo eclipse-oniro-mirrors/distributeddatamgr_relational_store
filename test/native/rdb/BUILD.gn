@@ -263,6 +263,7 @@ ohos_unittest("SilentProxyTest") {
     "${relational_store_native_path}/rdb/src/trans_db.cpp",
     "${relational_store_native_path}/rdb/src/transaction.cpp",
     "${relational_store_native_path}/rdb/src/transaction_impl.cpp",
+    "${relational_store_native_path}/rdb/src/rdb_data_types_util.cpp",
     "${relational_store_native_path}/rdb/src/value_object.cpp",
     "${relational_store_native_path}/rdb/src/marshal_utils.cpp",
     "${relational_store_native_path}/rdb/src/values_bucket.cpp",
@@ -320,6 +321,7 @@ ohos_unittest("SilentProxyTest") {
   external_deps += external_deps_distributeddb
   external_deps += external_deps_distributeddb_client
   external_deps += external_deps_samgr
+  external_deps += external_deps_ipc_core
   external_deps += external_deps_bounds_checking_function
 
   deps = [
@@ -341,6 +343,7 @@ ohos_unittest("SilentProxyTest") {
   deps += deps_distributeddb
   deps += deps_distributeddb_client
   deps += deps_samgr
+  deps += deps_ipc_core
 
   external_deps += external_deps_access_token_libaccesstoken_sdk
   external_deps += external_deps_access_token_libtoken_setproc
@@ -480,6 +483,7 @@ ohos_unittest("NativeRdbTest") {
       "${relational_store_native_path}/rdb_service_adapter/src/rdb_notifier_stub.cpp",
       "${relational_store_native_path}/rdb_service_adapter/src/rdb_service_proxy.cpp",
       "${relational_store_native_path}/rdb_service_adapter/src/rdb_types_util.cpp",
+      "${relational_store_native_path}/rdb/src/rdb_data_types_util.cpp",
       "${relational_store_native_path}/rdb_service_adapter/src/result_set_proxy.cpp",
     ]
   }
@@ -755,6 +759,7 @@ ohos_unittest("RdbAuditTest") {
     "${relational_store_native_path}/rdb/src/trans_db.cpp",
     "${relational_store_native_path}/rdb/src/transaction.cpp",
     "${relational_store_native_path}/rdb/src/transaction_impl.cpp",
+    "${relational_store_native_path}/rdb/src/rdb_data_types_util.cpp",
     "${relational_store_native_path}/rdb/src/value_object.cpp",
     "${relational_store_native_path}/rdb/src/marshal_utils.cpp",
     "${relational_store_native_path}/rdb/src/values_bucket.cpp",
@@ -807,6 +812,7 @@ ohos_unittest("RdbAuditTest") {
   external_deps += external_deps_distributeddb
   external_deps += external_deps_distributeddb_client
   external_deps += external_deps_samgr
+  external_deps += external_deps_ipc_core
   external_deps += external_deps_bounds_checking_function
 
   deps = [
@@ -828,6 +834,7 @@ ohos_unittest("RdbAuditTest") {
   deps += deps_distributeddb
   deps += deps_distributeddb_client
   deps += deps_samgr
+  deps += deps_ipc_core
   external_deps += external_deps_access_token_libaccesstoken_sdk
   external_deps += external_deps_access_token_libtoken_setproc
   external_deps += external_deps_access_token_libtokenid_sdk
@@ -904,6 +911,7 @@ ohos_unittest("RdbAuditTxnTest") {
     "${relational_store_native_path}/rdb/src/trans_db.cpp",
     "${relational_store_native_path}/rdb/src/transaction.cpp",
     "${relational_store_native_path}/rdb/src/transaction_impl.cpp",
+    "${relational_store_native_path}/rdb/src/rdb_data_types_util.cpp",
     "${relational_store_native_path}/rdb/src/value_object.cpp",
     "${relational_store_native_path}/rdb/src/marshal_utils.cpp",
     "${relational_store_native_path}/rdb/src/values_bucket.cpp",
@@ -956,6 +964,7 @@ ohos_unittest("RdbAuditTxnTest") {
   external_deps += external_deps_distributeddb
   external_deps += external_deps_distributeddb_client
   external_deps += external_deps_samgr
+  external_deps += external_deps_ipc_core
   external_deps += external_deps_bounds_checking_function
 
   deps = [
@@ -977,6 +986,7 @@ ohos_unittest("RdbAuditTxnTest") {
   deps += deps_distributeddb
   deps += deps_distributeddb_client
   deps += deps_samgr
+  deps += deps_ipc_core
   external_deps += external_deps_access_token_libaccesstoken_sdk
   external_deps += external_deps_access_token_libtoken_setproc
   external_deps += external_deps_access_token_libtokenid_sdk

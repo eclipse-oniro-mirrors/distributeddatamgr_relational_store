@@ -111,6 +111,7 @@ mockservice_sources = [
   "${relational_store_native_path}/rdb/src/trans_db.cpp",
   "${relational_store_native_path}/rdb/src/transaction.cpp",
   "${relational_store_native_path}/rdb/src/transaction_impl.cpp",
+  "${relational_store_native_path}/rdb/src/rdb_data_types_util.cpp",
   "${relational_store_native_path}/rdb/src/value_object.cpp",
   "${relational_store_native_path}/rdb/src/values_bucket.cpp",
   "${relational_store_native_path}/rdb/src/values_buckets.cpp",

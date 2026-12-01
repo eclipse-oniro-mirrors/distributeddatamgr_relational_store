@@ -46,6 +46,16 @@ config("native_rdb_public_config") {
   include_dirs = native_rdb_platform_public_include_dirs
 }
 
+# rdb_data_types_util.cpp depends on the real IPC ashmem. Cross-platform mock
+# builds (mingw/mac/android/ios) resolve <ashmem.h> to rdbmock's
+# AppDataFwk::Ashmem, so it must not be compiled there.
+native_rdb_sources = base_sources
+if (is_mingw || is_mac || is_android || is_ios) {
+  native_rdb_sources -=
+      [ "${relational_store_native_path}/rdb/src/rdb_data_types_util.cpp" ]
+}
+native_rdb_sources += native_rdb_platform_sources
+
 if (native_rdb_platform_target_type == "ohos_shared_library") {
   ohos_shared_library("native_rdb") {
     branch_protector_ret = "pac_ret"
@@ -54,7 +64,7 @@ if (native_rdb_platform_target_type == "ohos_shared_library") {
     }
 
     part_name = native_rdb_common_part_name
-    sources = base_sources + native_rdb_platform_sources
+    sources = native_rdb_sources
 
     configs = [ ":native_rdb_config" ]
 
@@ -86,7 +96,7 @@ if (native_rdb_platform_target_type == "ohos_shared_library") {
 } else if (native_rdb_platform_target_type == "ohos_source_set") {
   ohos_source_set("native_rdb") {
     part_name = native_rdb_common_part_name
-    sources = base_sources + native_rdb_platform_sources
+    sources = native_rdb_sources
 
     configs = [ ":native_rdb_config" ]
 
@@ -108,7 +118,7 @@ if (native_rdb_platform_has_extra_source_set) {
       sanitize = native_rdb_platform_sanitize
     }
 
-    sources = base_sources + native_rdb_platform_sources
+    sources = native_rdb_sources
 
     configs = [ ":native_rdb_config" ]
 
@@ -127,7 +137,7 @@ if (native_rdb_platform_has_extra_source_set) {
 
 if (native_rdb_platform_has_static_library) {
   ohos_static_library("native_rdb_static") {
-    sources = base_sources + native_rdb_platform_sources
+    sources = native_rdb_sources
 
     configs = [ ":native_rdb_config" ]
 
