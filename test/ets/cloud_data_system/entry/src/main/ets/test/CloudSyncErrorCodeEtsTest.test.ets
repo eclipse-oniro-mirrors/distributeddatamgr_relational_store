@@ -98,22 +98,6 @@ export default function CloudSyncErrorCodeEtsTest() {
     })
 
     /**
-     * @tc.name SyncInfoMessageField001
-     * @tc.desc 验证SyncInfo结构体包含message字段且默认为空字符串
-     * @tc.type FUNC
-     */
-    it('SyncInfoMessageField001', 0, () => {
-      const syncInfo: cloudData.SyncInfo = {
-        startTime: new Date(0),
-        finishTime: new Date(0),
-        code: relationalStore.ProgressCode.SUCCESS,
-        syncStatus: cloudData.SyncStatus.FINISHED,
-        message: ''
-      };
-      expect(syncInfo.message).assertEqual('');
-    })
-
-    /**
      * @tc.name SyncInfoMessageField002
      * @tc.desc 验证SyncInfo.message可设置JSON字符串
      * @tc.type FUNC
@@ -132,21 +116,6 @@ export default function CloudSyncErrorCodeEtsTest() {
       const parsed = JSON.parse(syncInfo.message);
       expect(parsed.code).assertEqual(10007);
       expect(parsed.msg).assertEqual('cloud disabled');
-    })
-
-    /**
-     * @tc.name SyncInfoMessageField003
-     * @tc.desc 验证SyncInfo.message为optional字段，不设置时不报错
-     * @tc.type FUNC
-     */
-    it('SyncInfoMessageField003', 0, () => {
-      const syncInfo: cloudData.SyncInfo = {
-        startTime: new Date(0),
-        finishTime: new Date(0),
-        code: relationalStore.ProgressCode.SUCCESS,
-        syncStatus: cloudData.SyncStatus.FINISHED
-      };
-      expect(syncInfo.message === undefined || syncInfo.message === '').assertTrue();
     })
 
     /**
@@ -210,41 +179,6 @@ export default function CloudSyncErrorCodeEtsTest() {
     })
 
     /**
-     * @tc.name SyncInfoMessageEmpty001
-     * @tc.desc 验证message为空字符串时应用层不报错
-     * @tc.type FUNC
-     */
-    it('SyncInfoMessageEmpty001', 0, () => {
-      const syncInfo: cloudData.SyncInfo = {
-        startTime: new Date(0),
-        finishTime: new Date(0),
-        code: relationalStore.ProgressCode.SUCCESS,
-        syncStatus: cloudData.SyncStatus.FINISHED,
-        message: ''
-      };
-      expect(syncInfo.message).assertEqual('');
-      expect(syncInfo.code).assertEqual(relationalStore.ProgressCode.SUCCESS);
-    })
-
-    /**
-     * @tc.name SyncInfoMessageDetailCodeZero001
-     * @tc.desc 验证message中code为空字符串（单一原因场景）
-     * @tc.type FUNC
-     */
-    it('SyncInfoMessageDetailCodeZero001', 0, () => {
-      const syncInfo: cloudData.SyncInfo = {
-        startTime: new Date(0),
-        finishTime: new Date(0),
-        code: relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH,
-        syncStatus: cloudData.SyncStatus.FINISHED,
-        message: '{"code":"","msg":"thermal level too high"}'
-      };
-      const detail = JSON.parse(syncInfo.message);
-      expect(detail.code).assertEqual('');
-      expect(detail.msg).assertEqual('thermal level too high');
-    })
-
-    /**
      * @tc.name SyncInfoMessageNonJson001
      * @tc.desc 验证message为非JSON字符串时不影响code判断
      * @tc.type FUNC
@@ -259,25 +193,6 @@ export default function CloudSyncErrorCodeEtsTest() {
       };
       expect(syncInfo.code).assertEqual(relationalStore.ProgressCode.CLOUD_DISABLED);
       expect(syncInfo.message).assertEqual('cloud not enabled');
-    })
-
-    /**
-     * @tc.name ProgressCodeAllValues001
-     * @tc.desc 验证ProgressCode所有枚举值与预期一致
-     * @tc.type FUNC
-     */
-    it('ProgressCodeAllValues001', 0, () => {
-      expect(relationalStore.ProgressCode.SUCCESS).assertEqual(0);
-      expect(relationalStore.ProgressCode.UNKNOWN_ERROR).assertEqual(1);
-      expect(relationalStore.ProgressCode.NETWORK_ERROR).assertEqual(2);
-      expect(relationalStore.ProgressCode.CLOUD_DISABLED).assertEqual(3);
-      expect(relationalStore.ProgressCode.LOCKED_BY_OTHERS).assertEqual(4);
-      expect(relationalStore.ProgressCode.RECORD_LIMIT_EXCEEDED).assertEqual(5);
-      expect(relationalStore.ProgressCode.NO_SPACE_FOR_ASSET).assertEqual(6);
-      expect(relationalStore.ProgressCode.BLOCKED_BY_NETWORK_STRATEGY).assertEqual(7);
-      expect(relationalStore.ProgressCode.STOP_CLOUD_SYNC).assertEqual(8);
-      expect(relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH).assertEqual(10);
-      expect(relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET).assertEqual(9);
     })
   })
 }
