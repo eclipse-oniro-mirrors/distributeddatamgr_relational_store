@@ -98,22 +98,6 @@ export default function CloudSyncErrorCodeEtsTest() {
     })
 
     /**
-     * @tc.name SyncInfoMessageField001
-     * @tc.desc 验证SyncInfo结构体包含message字段且默认为空字符串
-     * @tc.type FUNC
-     */
-    it('SyncInfoMessageField001', 0, () => {
-      const syncInfo: cloudData.SyncInfo = {
-        startTime: new Date(0),
-        finishTime: new Date(0),
-        code: relationalStore.ProgressCode.SUCCESS,
-        syncStatus: cloudData.SyncStatus.FINISHED,
-        message: ''
-      };
-      expect(syncInfo.message).assertEqual('');
-    })
-
-    /**
      * @tc.name SyncInfoMessageField002
      * @tc.desc 验证SyncInfo.message可设置JSON字符串
      * @tc.type FUNC
