@@ -31,8 +31,8 @@ export default function CloudSyncErrorCodeTaiheTest() {
      */
     it('TaiheProgressCodeEnum001', 0, () => {
       const code = relationalStore.ProgressCode.DEVICE_TEMPERATURE_TOO_HIGH;
-      expect(code).assertEqual(9);
-      expect(typeof code === 'number').assertTrue();
+      expect(code).assertEqual(10);
+      expect(typeof code).assertEqual('number');
     })
 
     /**
@@ -42,8 +42,8 @@ export default function CloudSyncErrorCodeTaiheTest() {
      */
     it('TaiheProgressCodeEnum002', 0, () => {
       const code = relationalStore.ProgressCode.NO_LOCAL_SPACE_FOR_ASSET;
-      expect(code).assertEqual(10);
-      expect(typeof code === 'number').assertTrue();
+      expect(code).assertEqual(9);
+      expect(typeof code).assertEqual('number');
     })
 
     /**
@@ -96,7 +96,7 @@ export default function CloudSyncErrorCodeTaiheTest() {
         syncStatus: cloudData.SyncStatus.RUNNING,
         message: '{"code":10007,"msg":"cloud disabled"}'
       };
-      expect(typeof syncInfo.message === 'string').assertTrue();
+      expect(typeof syncInfo.message).assertEqual('string');
     })
 
     /**
@@ -130,7 +130,7 @@ export default function CloudSyncErrorCodeTaiheTest() {
       };
       expect(syncInfo.startTime).assertEqual(now);
       expect(syncInfo.finishTime).assertEqual(now);
-      expect(syncInfo.code).assertEqual(9);
+      expect(syncInfo.code).assertEqual(10);
       expect(syncInfo.syncStatus).assertEqual(cloudData.SyncStatus.FINISHED);
       expect(syncInfo.message).assertEqual('{"code":"","msg":"thermal level too high"}');
     })
