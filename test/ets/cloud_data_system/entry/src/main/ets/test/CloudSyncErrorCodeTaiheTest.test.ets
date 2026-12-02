@@ -69,23 +69,27 @@ export default function CloudSyncErrorCodeTaiheTest() {
 
     /**
      * @tc.name TaiheSyncInfoStructure001
-     * @tc.desc 验证Taihe IDL中SyncInfo结构体包含message字段
+     * @tc.desc 验证SyncInfo经JSON序列化/反序列化后message字段保持一致
      * @tc.type FUNC
      */
     it('TaiheSyncInfoStructure001', 0, () => {
       const syncInfo: cloudData.SyncInfo = {
         startTime: new Date(0),
         finishTime: new Date(0),
-        code: relationalStore.ProgressCode.SUCCESS,
-        syncStatus: cloudData.SyncStatus.RUNNING,
-        message: 'test message'
+        code: relationalStore.ProgressCode.CLOUD_DISABLED,
+        syncStatus: cloudData.SyncStatus.FINISHED,
+        message: '{"code":10007,"msg":"cloud disabled"}'
       };
-      expect(syncInfo.message).assertEqual('test message');
+      const json = JSON.stringify(syncInfo);
+      expect(json.includes('message')).assertTrue();
+      const restored: cloudData.SyncInfo = JSON.parse(json);
+      expect(restored.message).assertEqual(syncInfo.message);
+      expect(restored.code).assertEqual(syncInfo.code);
     })
 
     /**
      * @tc.name TaiheSyncInfoStructure002
-     * @tc.desc 验证SyncInfo.message字段类型为string
+     * @tc.desc 验证message为空字符串时JSON序列化/反序列化后仍为空字符串
      * @tc.type FUNC
      */
     it('TaiheSyncInfoStructure002', 0, () => {
@@ -93,10 +97,12 @@ export default function CloudSyncErrorCodeTaiheTest() {
         startTime: new Date(0),
         finishTime: new Date(0),
         code: relationalStore.ProgressCode.SUCCESS,
-        syncStatus: cloudData.SyncStatus.RUNNING,
-        message: '{"code":10007,"msg":"cloud disabled"}'
+        syncStatus: cloudData.SyncStatus.FINISHED,
+        message: ''
       };
-      expect(typeof syncInfo.message).assertEqual('string');
+      const json = JSON.stringify(syncInfo);
+      const restored: cloudData.SyncInfo = JSON.parse(json);
+      expect(restored.message).assertEqual('');
     })
 
     /**
