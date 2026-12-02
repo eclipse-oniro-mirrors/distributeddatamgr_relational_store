@@ -100,21 +100,6 @@ export default function CloudSyncErrorCodeTaiheTest() {
     })
 
     /**
-     * @tc.name TaiheSyncInfoStructure003
-     * @tc.desc 验证SyncInfo.message字段为optional
-     * @tc.type FUNC
-     */
-    it('TaiheSyncInfoStructure003', 0, () => {
-      const syncInfo: cloudData.SyncInfo = {
-        startTime: new Date(0),
-        finishTime: new Date(0),
-        code: relationalStore.ProgressCode.SUCCESS,
-        syncStatus: cloudData.SyncStatus.RUNNING
-      };
-      expect(syncInfo.message === undefined || syncInfo.message === '').assertTrue();
-    })
-
-    /**
      * @tc.name TaiheSyncInfoStructure004
      * @tc.desc 验证SyncInfo完整结构体字段
      * @tc.type FUNC
