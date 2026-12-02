@@ -1215,7 +1215,7 @@ static int MockSupportBinlogOff(const char *name)
 }
 /**
  * @tc.name: RdbStore_Binlog_020
- * @tc.desc: test backup when binlog clean failed will mark slave invalid
+ * @tc.desc: test backup when binlog clean failed will not mark slave invalid
  * @tc.type: FUNC
  */
 HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_020, TestSize.Level0)
@@ -1233,9 +1233,10 @@ HWTEST_F(RdbDoubleWriteBinlogTest, RdbStore_Binlog_020, TestSize.Level0)
     mockApi.clean_binlog = MockCleanBinlog;
     sqlite3_export_extra_symbols = &mockApi;
 
-    LOG_INFO("---- binlog clean failed should mark invalid");
+    LOG_INFO("---- binlog clean failed should not mark invalid");
     EXPECT_EQ(store->Backup(std::string(""), {}), E_OK);
-    EXPECT_TRUE(SqliteUtils::IsSlaveInvalid(RdbDoubleWriteBinlogTest::databaseName));
+    EXPECT_FALSE(SqliteUtils::IsSlaveInvalid(RdbDoubleWriteBinlogTest::databaseName))
+        << "clean failure must only report, not mark the slave invalid";
     sqlite3_export_extra_symbols = originalApi;
 }
 

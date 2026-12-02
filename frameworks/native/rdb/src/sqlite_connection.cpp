@@ -1741,7 +1741,6 @@ int SqliteConnection::ResetBinlog(bool isNeedSetAcl)
             std::string msg = "slave binlog clean failed, errCode:" +
                 std::to_string(SQLiteError::ErrNo(err)) + ", errno:" + std::to_string(errno);
             Reportor::ReportSlaveInconsistent(config_, msg);
-            SqliteUtils::SetSlaveInvalid(config_.GetPath(), SqliteUtils::SlaveInvalidReason::BACKUP_VERIFY_FAILED);
         }
     }
     if (isNeedSetAcl) {
@@ -2594,13 +2593,15 @@ void SqliteConnection::ReplayBinlog(
         LOG_WARN("backup db does not exist, %{public}d", slaveConn == nullptr);
         return;
     }
-    size_t binlogFileCount = SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(slaveConn->config_));
-    if (slaveConn->config_.GetHaMode() == HAMode::MANUAL_TRIGGER && binlogFileCount > BINLOG_FILE_REPLAY_LIMIT) {
-        LOG_WARN("binlog file count over limit: %{public}s", SqliteUtils::Anonymous(dbPath).c_str());
-        Reportor::ReportSlaveInconsistent(slaveConn->config_, "slave binlog replay over limit, fileCount:" +
-            std::to_string(binlogFileCount));
-        SqliteUtils::SetSlaveInvalid(dbPath, SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
-        return;
+    if (slaveConn->config_.GetHaMode() == HAMode::MANUAL_TRIGGER) {
+        size_t binlogFileCount = SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(slaveConn->config_));
+        if (binlogFileCount > BINLOG_FILE_REPLAY_LIMIT) {
+            LOG_WARN("binlog file count over limit: %{public}s", SqliteUtils::Anonymous(dbPath).c_str());
+            Reportor::ReportSlaveInconsistent(slaveConn->config_, "slave binlog replay over limit, fileCount:" +
+                std::to_string(binlogFileCount));
+            SqliteUtils::SetSlaveInvalid(dbPath, SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
+            return;
+        }
     }
     sqlite3 *dbFrom = nullptr;
     errCode = SqliteConnection::BinlogOpenHandle(dbPath, dbFrom, false);
@@ -2635,14 +2636,15 @@ void SqliteConnection::ReplayBinlog(const RdbStoreConfig &config, bool chkBinlog
         LOG_WARN("main db does not exist");
         return;
     }
-    size_t binlogFileCount = SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(config));
-    if (chkBinlogCount && slaveConnection_->config_.GetHaMode() == HAMode::MANUAL_TRIGGER &&
-        binlogFileCount > BINLOG_FILE_REPLAY_LIMIT) {
-        LOG_WARN("binlog file count over limit: %{public}s", SqliteUtils::Anonymous(config.GetPath()).c_str());
-        Reportor::ReportSlaveInconsistent(config, "slave binlog over limit, fileCount:" +
-            std::to_string(binlogFileCount));
-        SqliteUtils::SetSlaveInvalid(config.GetPath(), SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
-        return;
+    if (chkBinlogCount && slaveConnection_->config_.GetHaMode() == HAMode::MANUAL_TRIGGER) {
+        size_t binlogFileCount = SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(config));
+        if (binlogFileCount > BINLOG_FILE_REPLAY_LIMIT) {
+            LOG_WARN("binlog file count over limit: %{public}s", SqliteUtils::Anonymous(config.GetPath()).c_str());
+            Reportor::ReportSlaveInconsistent(config, "slave binlog over limit, fileCount:" +
+                std::to_string(binlogFileCount));
+            SqliteUtils::SetSlaveInvalid(config.GetPath(), SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
+            return;
+        }
     }
     if (SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(config)) >= BINLOG_FILE_NOTIFY_LIMIT) {
         LOG_WARN("binlog files accumulated, notify all tables change for %{public}s",
