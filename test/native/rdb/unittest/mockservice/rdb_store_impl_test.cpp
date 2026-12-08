@@ -1713,6 +1713,22 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterDataChangeCallback_Test_001, TestSiz
 }
 
 /**
+ * @tc.name: CovBranch_GetStatementNullWithOk_001
+ * @tc.desc: GetStatement leaves err untouched (E_OK) when CreateStatement
+ *           reports success but no statement, exercising the defensive guard.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, CovBranch_GetStatementNullWithOk_001, TestSize.Level2)
+{
+    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreImpl store(config);
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, nullptr)));
+    auto result = store.GetStatement("SELECT 1", mockConnection);
+    EXPECT_EQ(result.second, nullptr);
+    EXPECT_EQ(result.first.code, E_OK);
+}
+
+/**
  * @tc.name: ModifyLockStatus_Test_001
  * @tc.desc: Abnormal testCase of ModifyLockStatus
  * @tc.type: FUNC
@@ -2091,7 +2107,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptSql_Test_001, TestSize.Leve
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     const std::string sql = "SELECT * FROM employee";
     auto res = storeImpl->SetDefaultEncryptSql(mockStatement, sql, config);
-    EXPECT_EQ(E_ERROR, res);
+    EXPECT_EQ(E_ERROR, res.code);
 }
 
 /**
@@ -2108,7 +2124,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptSql_Test_002, TestSize.Leve
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     const std::string sql = "SELECT * FROM employee";
     auto res = storeImpl->SetDefaultEncryptSql(mockStatement, sql, config);
-    EXPECT_EQ(E_SQLITE_BUSY, res);
+    EXPECT_EQ(E_SQLITE_BUSY, res.code);
 }
 
 /**
@@ -2121,7 +2137,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_001, TestSize.Lev
     RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     auto res = storeImpl->SetDefaultEncryptAlgo(nullptr, config);
-    EXPECT_EQ(E_DATABASE_BUSY, res);
+    EXPECT_EQ(E_DATABASE_BUSY, res.code);
 }
 
 /**
@@ -2137,7 +2153,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_002, TestSize.Lev
     config.SetIter(-1);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     auto res = storeImpl->SetDefaultEncryptAlgo(mockConnection, config);
-    EXPECT_EQ(E_INVALID_ARGS, res);
+    EXPECT_EQ(E_INVALID_ARGS, res.code);
 }
 
 /**
@@ -2155,7 +2171,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_003, TestSize.Lev
     config.SetIter(1);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     auto res = storeImpl->SetDefaultEncryptAlgo(mockConnection, config);
-    EXPECT_EQ(E_ERROR, res);
+    EXPECT_EQ(E_ERROR, res.code);
 }
 
 /**
@@ -2175,7 +2191,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_004, TestSize.Lev
     config.SetIter(1);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     auto res = storeImpl->SetDefaultEncryptAlgo(mockConnection, config);
-    EXPECT_EQ(E_ERROR, res);
+    EXPECT_EQ(E_ERROR, res.code);
 }
 
 /**
@@ -2195,7 +2211,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_005, TestSize.Lev
     config.SetIter(1);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     auto res = storeImpl->SetDefaultEncryptAlgo(mockConnection, config);
-    EXPECT_EQ(E_ERROR, res);
+    EXPECT_EQ(E_ERROR, res.code);
 }
 
 /**
@@ -2219,7 +2235,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_006, TestSize.Lev
     config.SetIter(1);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     auto res = storeImpl->SetDefaultEncryptAlgo(mockConnection, config);
-    EXPECT_EQ(E_ERROR, res);
+    EXPECT_EQ(E_ERROR, res.code);
 }
 
 /**
@@ -2369,7 +2385,7 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteByTrxId_Test_001, TestSize.Level2)
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     std::vector<ValueObject> bindArgs;
     auto res = storeImpl->ExecuteByTrxId("sql", 0, false);
-    EXPECT_EQ(E_INVALID_ARGS, res);
+    EXPECT_EQ(E_INVALID_ARGS, res.code);
 }
 
 /**
@@ -2385,7 +2401,7 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteByTrxId_Test_002, TestSize.Level2)
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     std::vector<ValueObject> bindArgs;
     auto res = storeImpl->ExecuteByTrxId("sql", 1, false);
-    EXPECT_EQ(E_INVALID_ARGS, res);
+    EXPECT_EQ(E_INVALID_ARGS, res.code);
 }
 
 /**
@@ -2447,7 +2463,7 @@ HWTEST_F(RdbStoreImplConditionTest, GetStatement_Test_001, TestSize.Level2)
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     const std::string sql = "ATTACH DATABASE 'database.db';";
     auto res = storeImpl->GetStatement(sql, nullptr);
-    EXPECT_EQ(E_DATABASE_BUSY, res.first);
+    EXPECT_EQ(E_DATABASE_BUSY, res.first.code);
 }
 
 /**
@@ -3242,7 +3258,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateMatrixTest_001, TestSize.Level2)
     config.SetSearchable(true);
     config.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
-    auto [errCode, conn] = storeImpl->GetConn(true);
+    auto [err, conn] = storeImpl->GetConn(true);
     EXPECT_EQ(conn, nullptr);
  
     storeImpl->NotifyDataChange();
@@ -3305,4 +3321,112 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterMatrix_PoolExpired_Test, TestSize.Le
     OHOS::DistributedRdb::RdbSyncerParam param;
     RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
     RdbStoreImpl::RegisterMatrix(config, param, 0); // no pool passed: connection creation is skipped
+}
+/**
+ * @tc.name: RdbStore_SyncBrief_001
+ * @tc.desc: test the Sync brief RdbErr overload maps per-device detail codes to
+ *           0/1 brief results and reports the error context on failure
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_001, TestSize.Level2)
+{
+    auto mockRdbService = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
+
+    EXPECT_CALL(*mockRdbService, Sync(_, _, _, _))
+        .WillOnce([](const RdbSyncerParam &, const RdbService::Option &,
+            const PredicatesMemo &, const AsyncDetail &async) {
+            OHOS::DistributedRdb::Details details;
+            OHOS::DistributedRdb::ProgressDetail ok;
+            ok.progress = 100;
+            ok.code = 0;
+            ok.message = "success";
+            details["device1"] = std::move(ok);
+
+            OHOS::DistributedRdb::ProgressDetail fail;
+            fail.progress = 0;
+            fail.code = 1;
+            fail.message = "error";
+            details["device2"] = std::move(fail);
+
+            async(std::move(details));
+            return E_OK;
+        });
+
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    config.SetBundleName("com.example.test");
+    config.SetName("test_db");
+    RdbStoreImplConditionTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
+    ASSERT_NE(store, nullptr);
+
+    OHOS::DistributedRdb::Briefs received;
+    OHOS::DistributedRdb::AsyncBrief callback = [&received](const OHOS::DistributedRdb::Briefs &briefs) {
+        received = briefs;
+    };
+    auto err = store->SyncWithDetail({OHOS::DistributedRdb::PUSH}, AbsRdbPredicates("test"), callback);
+    EXPECT_EQ(err.code, E_OK);
+    ASSERT_EQ(received.size(), 2u) << "both devices must be reported back";
+    EXPECT_EQ(received["device1"], 0) << "a zero detail code maps to a zero brief";
+    EXPECT_EQ(received["device2"], 1) << "a non-zero detail code maps to a non-zero brief";
+
+    store = nullptr;
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncBrief_002
+ * @tc.desc: test the Sync brief RdbErr overload tolerates an empty brief callback
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_002, TestSize.Level2)
+{
+    auto mockRdbService = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
+
+    EXPECT_CALL(*mockRdbService, Sync(_, _, _, _))
+        .WillOnce([](const RdbSyncerParam &, const RdbService::Option &,
+            const PredicatesMemo &, const AsyncDetail &async) {
+            async({});
+            return E_OK;
+        });
+
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    config.SetBundleName("com.example.test");
+    config.SetName("test_db");
+    RdbStoreImplConditionTestOpenCallback helper;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
+    ASSERT_NE(store, nullptr);
+
+    OHOS::DistributedRdb::AsyncBrief emptyCallback = nullptr;
+    auto err = store->SyncWithDetail({OHOS::DistributedRdb::PUSH}, AbsRdbPredicates("test"), emptyCallback);
+    EXPECT_EQ(err.code, E_OK);
+
+    store = nullptr;
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: RdbStore_SyncBrief_003
+ * @tc.desc: test the Sync brief RdbErr overload rejects vector databases with
+ *           E_NOT_SUPPORT before any service interaction
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_003, TestSize.Level2)
+{
+    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    config.SetIsVector(true);
+    auto storeImpl = std::make_shared<RdbStoreImpl>(config);
+    ASSERT_NE(storeImpl, nullptr);
+
+    OHOS::DistributedRdb::AsyncBrief emptyCallback = nullptr;
+    auto err = storeImpl->SyncWithDetail({OHOS::DistributedRdb::PUSH}, AbsRdbPredicates("test"), emptyCallback);
+    int errCode = err.code;
+    EXPECT_EQ(errCode, E_NOT_SUPPORT) << "a vector database must be rejected by the brief sync form";
+    EXPECT_EQ(err.code, E_NOT_SUPPORT);
+    EXPECT_EQ(err.msg, "") << "the type-gate rejection carries no error context";
 }

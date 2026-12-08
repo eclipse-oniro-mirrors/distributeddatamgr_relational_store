@@ -19,6 +19,8 @@
 #include <string>
 
 #include "cache_result_set.h"
+#include "sqlite_connection.h"
+#include "step_result_set.h"
 #include "common.h"
 #include "rdb_errno.h"
 #include "rdb_helper.h"
@@ -397,5 +399,50 @@ HWTEST_F(RdbStepResultSetTest, RS_ErrMsg_003, TestSize.Level1)
     EXPECT_TRUE(errMsg.empty());
     store->ExecuteSql("DROP TABLE IF EXISTS test");
 }
+
+/**
+ * @tc.name: RS_ErrMsg_004
+ * @tc.desc: Verify GoToNextRow reports E_STEP_RESULT_QUERY_EXCEEDED and the exact
+ *           retry-exhaustion message when another connection holds an exclusive lock
+ *           longer than the retry budget of StepWithRetry.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStepResultSetTest, RS_ErrMsg_004, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "rs_errmsg_004.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    config.SetJournalMode(JournalMode::MODE_DELETE);
+    int errCode = E_OK;
+    RdbStepResultSetOpenCallback helper;
+    auto lockStore = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(lockStore, nullptr);
+    ASSERT_EQ(errCode, E_OK);
+    ASSERT_EQ(lockStore->ExecuteSql("CREATE TABLE test(id INTEGER PRIMARY KEY, data1 TEXT)"), E_OK);
+    ASSERT_EQ(lockStore->ExecuteSql("INSERT INTO test(data1) VALUES('hello')"), E_OK);
+
+    auto resultSet = lockStore->QueryByStep("SELECT * FROM test");
+    ASSERT_NE(resultSet, nullptr);
+    auto stepRs = std::static_pointer_cast<StepResultSet>(resultSet);
+    ASSERT_NE(stepRs->conn_, nullptr);
+    ASSERT_EQ(std::static_pointer_cast<SqliteConnection>(stepRs->conn_)->SetBusyTimeout(1), E_OK);
+
+    sqlite3 *blocker = nullptr;
+    ASSERT_EQ(sqlite3_open(dbPath.c_str(), &blocker), SQLITE_OK);
+    ASSERT_NE(blocker, nullptr);
+    ASSERT_EQ(sqlite3_exec(blocker, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr), SQLITE_OK);
+
+    int ret = resultSet->GoToNextRow();
+    EXPECT_EQ(ret, E_STEP_RESULT_QUERY_EXCEEDED) << "retry exhaustion must report the dedicated error code";
+    EXPECT_EQ(resultSet->GetLastErrorMsg(), "Step query exceeded max retry times for busy or locked table");
+
+    sqlite3_exec(blocker, "ROLLBACK", nullptr, nullptr, nullptr);
+    ASSERT_EQ(sqlite3_close(blocker), SQLITE_OK);
+    resultSet->Close();
+    lockStore = nullptr;
+    RdbHelper::ClearCache();
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
 } // namespace NativeRdb
 } // namespace OHOS

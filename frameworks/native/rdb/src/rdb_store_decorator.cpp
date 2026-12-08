@@ -19,8 +19,6 @@
 // SQL statistics, perf statistics - moved here from rdb_store_impl.cpp so
 // the implementation keeps only the functional core), then decides from the
 // injector state whether to return E_SQLITE_CORRUPT, and otherwise calls
-// the parent implementation. Query sinks wrap the result sets they return
-// so resultSetRead faults surface on the read interface callers use.
 
 #include "rdb_store_decorator.h"
 
@@ -37,10 +35,11 @@ namespace NativeRdb {
 using DistributedRdb::PerfStat;
 using DistributedRdb::SqlStatistic;
 
-RdbStoreDecorator::RdbStoreDecorator(const RdbStoreConfig &config) : RdbStoreImpl(config), dbPath_(GetPath()) {}
+RdbStoreDecorator::RdbStoreDecorator(const RdbStoreConfig &config) : RdbStoreImpl(config), dbPath_(GetPath())
+{
+}
 
-int32_t RdbStoreDecorator::Init(int version, RdbOpenCallback &openCallback, bool isNeedSetAcl,
-    bool isSilentAccessible)
+int32_t RdbStoreDecorator::Init(int version, RdbOpenCallback &openCallback, bool isNeedSetAcl, bool isSilentAccessible)
 {
     // Create the per-store fault injector before the base Init: the
     // OnCreate/OnUpgrade callbacks may create transactions or queries on
@@ -56,57 +55,59 @@ int32_t RdbStoreDecorator::Init(int version, RdbOpenCallback &openCallback, bool
     return RdbStoreImpl::Init(version, openCallback, isNeedSetAcl, isSilentAccessible);
 }
 
-std::pair<int, int64_t> RdbStoreDecorator::Insert(const std::string &table, const Row &row, const InsertConfig &config)
+std::pair<RdbErr, int64_t> RdbStoreDecorator::InsertWithDetail(
+    const std::string &table, const Row &row, const InsertConfig &config)
 {
     // Fault-injection mock: return the corruption error without touching the database.
-    RDB_FAULT_INJECT_HIT(injector_, INSERT, "Insert", { E_SQLITE_CORRUPT, -1 })
+    RDB_FAULT_INJECT_HIT(injector_, INSERT, "Insert", { RdbErr{ E_SQLITE_CORRUPT }, -1 })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     RdbStatReporter reportStat(RDB_PERF, INSERT, GetConfig(), GetReportFunc());
     SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
     PerfStat perfStat(dbPath_, "", PerfStat::Step::STEP_TOTAL);
-    return RdbStoreImpl::Insert(table, row, config);
+    return RdbStoreImpl::InsertWithDetail(table, row, config);
 }
 
-std::pair<int, int64_t> RdbStoreDecorator::BatchInsert(const std::string &table, const ValuesBuckets &rows)
+std::pair<RdbErr, int64_t> RdbStoreDecorator::BatchInsertWithDetail(const std::string &table, const ValuesBuckets &rows)
 {
-    RDB_FAULT_INJECT_HIT(injector_, INSERT, "BatchInsert", { E_SQLITE_CORRUPT, -1 })
+    RDB_FAULT_INJECT_HIT(injector_, INSERT, "BatchInsert", { RdbErr{ E_SQLITE_CORRUPT }, -1 })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     RdbStatReporter reportStat(RDB_PERF, BATCHINSERT, GetConfig(), GetReportFunc());
     SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
     PerfStat perfStat(dbPath_, "", PerfStat::Step::STEP_TOTAL, 0, rows.RowSize());
-    return RdbStoreImpl::BatchInsert(table, rows);
+    return RdbStoreImpl::BatchInsertWithDetail(table, rows);
 }
 
-std::pair<int32_t, Results> RdbStoreDecorator::BatchInsert(
+std::pair<RdbErr, Results> RdbStoreDecorator::BatchInsertWithDetail(
     const std::string &table, const RefRows &rows, const BatchInsertConfig &config)
 {
-    RDB_FAULT_INJECT_HIT(injector_, INSERT, "BatchInsert", { E_SQLITE_CORRUPT, -1 })
+    RDB_FAULT_INJECT_HIT(injector_, INSERT, "BatchInsert", { RdbErr{ E_SQLITE_CORRUPT }, -1 })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     RdbStatReporter reportStat(RDB_PERF, BATCHINSERT, GetConfig(), GetReportFunc());
     SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
     PerfStat perfStat(dbPath_, "", PerfStat::Step::STEP_TOTAL, 0, rows.RowSize());
-    return RdbStoreImpl::BatchInsert(table, rows, config);
+    return RdbStoreImpl::BatchInsertWithDetail(table, rows, config);
 }
 
-std::pair<int32_t, Results> RdbStoreDecorator::Update(
+std::pair<RdbErr, Results> RdbStoreDecorator::UpdateWithDetail(
     const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config)
 {
-    RDB_FAULT_INJECT_HIT(injector_, UPDATE, "Update", { E_SQLITE_CORRUPT, -1 })
+    RDB_FAULT_INJECT_HIT(injector_, UPDATE, "Update", { RdbErr{ E_SQLITE_CORRUPT }, -1 })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     RdbStatReporter reportStat(RDB_PERF, UPDATE, GetConfig(), GetReportFunc());
     SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
     PerfStat perfStat(dbPath_, "", PerfStat::Step::STEP_TOTAL);
-    return RdbStoreImpl::Update(row, predicates, config);
+    return RdbStoreImpl::UpdateWithDetail(row, predicates, config);
 }
 
-std::pair<int32_t, Results> RdbStoreDecorator::Delete(const AbsRdbPredicates &predicates, const DeleteConfig &config)
+std::pair<RdbErr, Results> RdbStoreDecorator::DeleteWithDetail(
+    const AbsRdbPredicates &predicates, const DeleteConfig &config)
 {
-    RDB_FAULT_INJECT_HIT(injector_, DELETE, "Delete", { E_SQLITE_CORRUPT, -1 })
+    RDB_FAULT_INJECT_HIT(injector_, DELETE, "Delete", { RdbErr{ E_SQLITE_CORRUPT }, -1 })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     RdbStatReporter reportStat(RDB_PERF, DELETE, GetConfig(), GetReportFunc());
     SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
     PerfStat perfStat(dbPath_, "", PerfStat::Step::STEP_TOTAL);
-    return RdbStoreImpl::Delete(predicates, config);
+    return RdbStoreImpl::DeleteWithDetail(predicates, config);
 }
 
 std::shared_ptr<AbsSharedResultSet> RdbStoreDecorator::QuerySql(
@@ -133,24 +134,24 @@ std::shared_ptr<ResultSet> RdbStoreDecorator::QueryByStep(
     return resultSet;
 }
 
-int RdbStoreDecorator::ExecuteSql(const std::string &sql, const Values &args)
+RdbErr RdbStoreDecorator::ExecuteSqlWithDetail(const std::string &sql, const Values &args)
 {
-    RDB_FAULT_INJECT_HIT(injector_, EXECUTE_SQL, "ExecuteSql", E_SQLITE_CORRUPT)
+    RDB_FAULT_INJECT_HIT(injector_, EXECUTE_SQL, "ExecuteSql", RdbErr{ E_SQLITE_CORRUPT })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     RdbStatReporter reportStat(RDB_PERF, EXECUTESQL, GetConfig(), GetReportFunc());
     SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
     PerfStat perfStat(dbPath_, "", PerfStat::Step::STEP_TOTAL);
-    return RdbStoreImpl::ExecuteSql(sql, args);
+    return RdbStoreImpl::ExecuteSqlWithDetail(sql, args);
 }
 
-std::pair<int32_t, ValueObject> RdbStoreDecorator::Execute(
+std::pair<RdbErr, ValueObject> RdbStoreDecorator::ExecuteWithDetail(
     const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config)
 {
-    RDB_FAULT_INJECT_HIT(injector_, EXECUTE_SQL, "Execute", { E_SQLITE_CORRUPT, ValueObject() })
+    RDB_FAULT_INJECT_HIT(injector_, EXECUTE_SQL, "Execute", { RdbErr{ E_SQLITE_CORRUPT }, ValueObject() })
     RdbStatReporter reportStat(RDB_PERF, EXECUTE, GetConfig(), GetReportFunc());
     SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_TOTAL);
     PerfStat perfStat(dbPath_, "", PerfStat::Step::STEP_TOTAL);
-    return RdbStoreImpl::Execute(sql, args, trxId, config);
+    return RdbStoreImpl::ExecuteWithDetail(sql, args, trxId, config);
 }
 
 std::pair<int32_t, Results> RdbStoreDecorator::ExecuteExt(const std::string &sql, const Values &args)
@@ -191,12 +192,12 @@ int RdbStoreDecorator::Count(int64_t &outValue, const AbsRdbPredicates &predicat
     return RdbStoreImpl::Count(outValue, predicates);
 }
 
-std::pair<int32_t, std::shared_ptr<Transaction>> RdbStoreDecorator::CreateTransaction(int32_t type)
+std::pair<RdbErr, std::shared_ptr<Transaction>> RdbStoreDecorator::CreateTransactionWithDetail(int32_t type)
 {
-    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "CreateTransaction", { E_SQLITE_CORRUPT, nullptr })
+    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "CreateTransaction", { RdbErr{ E_SQLITE_CORRUPT }, nullptr })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     PerfStat perfStat(dbPath_, "", PerfStat::Step::STEP_TOTAL);
-    return RdbStoreImpl::CreateTransaction(type);
+    return RdbStoreImpl::CreateTransactionWithDetail(type);
 }
 
 std::pair<int32_t, std::shared_ptr<Transaction>> RdbStoreDecorator::CreateTransactionObj(
@@ -204,16 +205,15 @@ std::pair<int32_t, std::shared_ptr<Transaction>> RdbStoreDecorator::CreateTransa
 {
     // Fault-injection mock: construct the decorated transaction with the
     // store's fault-injection state so the budget is shared with the store.
-    return TransactionImplDecorator::Create(
-        type, std::move(conn), dbPath_, GetConfig().IsAuditEnabled(), injector_);
+    return TransactionImplDecorator::Create(type, std::move(conn), dbPath_, GetConfig().IsAuditEnabled(), injector_);
 }
 
-int RdbStoreDecorator::BeginTransaction()
+RdbErr RdbStoreDecorator::BeginTransactionWithDetail()
 {
-    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "BeginTransaction", E_SQLITE_CORRUPT)
+    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "BeginTransaction", RdbErr{ E_SQLITE_CORRUPT })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     RdbStatReporter reportStat(RDB_PERF, BEGINTRANSACTION, GetConfig(), GetReportFunc());
-    return RdbStoreImpl::BeginTransaction();
+    return RdbStoreImpl::BeginTransactionWithDetail();
 }
 
 std::pair<int, int64_t> RdbStoreDecorator::BeginTrans()
@@ -223,51 +223,50 @@ std::pair<int, int64_t> RdbStoreDecorator::BeginTrans()
     return RdbStoreImpl::BeginTrans();
 }
 
-int RdbStoreDecorator::RollBack()
+RdbErr RdbStoreDecorator::RollBackWithDetail()
 {
-    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "RollBack", E_SQLITE_CORRUPT)
+    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "RollBack", RdbErr{ E_SQLITE_CORRUPT })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     RdbStatReporter reportStat(RDB_PERF, ROLLBACK, GetConfig(), GetReportFunc());
-    return RdbStoreImpl::RollBack();
+    return RdbStoreImpl::RollBackWithDetail();
 }
 
-int RdbStoreDecorator::RollBack(int64_t trxId)
+RdbErr RdbStoreDecorator::RollBackWithDetail(int64_t trxId)
 {
-    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "RollBack", E_SQLITE_CORRUPT)
+    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "RollBack", RdbErr{ E_SQLITE_CORRUPT })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return RdbStoreImpl::RollBack(trxId);
+    return RdbStoreImpl::RollBackWithDetail(trxId);
 }
 
-int RdbStoreDecorator::Commit()
+RdbErr RdbStoreDecorator::CommitWithDetail()
 {
-    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "Commit", E_SQLITE_CORRUPT)
+    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "Commit", RdbErr{ E_SQLITE_CORRUPT })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     RdbStatReporter reportStat(RDB_PERF, COMMIT, GetConfig(), GetReportFunc());
-    return RdbStoreImpl::Commit();
+    return RdbStoreImpl::CommitWithDetail();
 }
 
-int RdbStoreDecorator::Commit(int64_t trxId)
+RdbErr RdbStoreDecorator::CommitWithDetail(int64_t trxId)
 {
-    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "Commit", E_SQLITE_CORRUPT)
+    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "Commit", RdbErr{ E_SQLITE_CORRUPT })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return RdbStoreImpl::Commit(trxId);
+    return RdbStoreImpl::CommitWithDetail(trxId);
 }
 
-int RdbStoreDecorator::Backup(
+RdbErr RdbStoreDecorator::BackupWithDetail(
     const std::string &databasePath, const std::vector<uint8_t> &encryptKey, bool verifyDb)
 {
     // Fault-injection mock: return the corruption error without touching the
     // database or backup files.
-    RDB_FAULT_INJECT_METHOD(injector_, "Backup", E_SQLITE_CORRUPT)
-    return RdbStoreImpl::Backup(databasePath, encryptKey, verifyDb);
+    RDB_FAULT_INJECT_METHOD(injector_, "Backup", RdbErr{ E_SQLITE_CORRUPT })
+    return RdbStoreImpl::BackupWithDetail(databasePath, encryptKey, verifyDb);
 }
 
-int RdbStoreDecorator::Restore(const std::string &backupPath, const std::vector<uint8_t> &newKey)
+RdbErr RdbStoreDecorator::RestoreWithDetail(const std::string &backupPath, const std::vector<uint8_t> &newKey)
 {
-    RDB_FAULT_INJECT_METHOD(injector_, "Restore", E_SQLITE_CORRUPT)
-    return RdbStoreImpl::Restore(backupPath, newKey);
+    RDB_FAULT_INJECT_METHOD(injector_, "Restore", RdbErr{ E_SQLITE_CORRUPT })
+    return RdbStoreImpl::RestoreWithDetail(backupPath, newKey);
 }
-
 int RdbStoreDecorator::ForceRestore(const std::string &backupPath, const std::vector<uint8_t> &newKey)
 {
     RDB_FAULT_INJECT_METHOD(injector_, "ForceRestore", E_SQLITE_CORRUPT)

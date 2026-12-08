@@ -31,19 +31,19 @@
 namespace OHOS::NativeRdb {
 using namespace OHOS::Rdb;
 using namespace DistributedRdb;
+
 TransDB::TransDB(std::shared_ptr<Connection> conn, const std::string &path) : conn_(conn), path_(path)
 {
     dbType_ = conn->GetDBType();
     maxArgs_ = conn->GetMaxVariable();
 }
 
-std::pair<int, int64_t> TransDB::Insert(
+std::pair<RdbErr, int64_t> TransDB::InsertWithDetail(
     const std::string &table, const Row &row, const InsertConfig &config)
 {
     auto conflictClause = SqliteUtils::GetConflictClause(static_cast<int>(config.resolution));
     if (table.empty() || row.IsEmpty() || conflictClause == nullptr) {
-        SetErrorMsg("Invalid args: table is empty or row is empty");
-        return { E_INVALID_ARGS, -1 };
+        return { RdbErr{ E_INVALID_ARGS, "Invalid args: table is empty or row is empty" }, -1 };
     }
 
     std::string sql("INSERT");
@@ -54,8 +54,7 @@ std::pair<int, int64_t> TransDB::Insert(
     for (const auto &[key, val] : row.values_) {
         sql.append(split).append(key);
         if (val.GetType() == ValueObject::TYPE_ASSETS && config.resolution == ConflictResolution::ON_CONFLICT_REPLACE) {
-            SetErrorMsg("Invalid args: Assets values cannot use ON_CONFLICT_REPLACE");
-            return { E_INVALID_ARGS, -1 };
+            return { RdbErr{ E_INVALID_ARGS, "Invalid args: Assets values cannot use ON_CONFLICT_REPLACE" }, -1 };
         }
         SqliteSqlBuilder::UpdateAssetStatus(val, AssetValue::STATUS_INSERT);
         args.push_back(val); // columnValue
@@ -69,56 +68,58 @@ std::pair<int, int64_t> TransDB::Insert(
 
     sql.append(")");
     int64_t rowid = -1;
-    auto [errCode, statement] = GetStatement(sql);
+    auto [err, statement] = GetStatement(sql);
     if (statement == nullptr) {
-        return { errCode, rowid };
+        return { err, rowid };
     }
-    errCode = statement->Execute(args);
+    int errCode = statement->Execute(args);
     if (errCode != E_OK) {
-        return { errCode, rowid };
+        err.code = errCode;
+        err.msg = statement->GetLastErrorMsg();
+        return { err, rowid };
     }
     rowid = statement->Changes() > 0 ? statement->LastInsertRowId() : -1;
-    return { errCode, rowid };
+    return { err, rowid };
 }
 
-std::pair<int, int64_t> TransDB::BatchInsert(const std::string &table, const RefRows &rows)
+std::pair<RdbErr, int64_t> TransDB::BatchInsertWithDetail(const std::string &table, const RefRows &rows)
 {
     if (rows.RowSize() == 0) {
-        return { E_OK, 0 };
+        return { RdbErr{ E_OK }, 0 };
     }
 
     auto batchInfo = SqliteSqlBuilder::GenerateSqls(table, rows, maxArgs_);
     if (table.empty() || batchInfo.empty()) {
         LOG_ERROR("empty,table=%{public}s,rows:%{public}zu,max:%{public}d.", SqliteUtils::Anonymous(table).c_str(),
             rows.RowSize(), maxArgs_);
-        SetErrorMsg("Invalid args: table is empty or batch sqls are empty");
-        return { E_INVALID_ARGS, -1 };
+        return { RdbErr{ E_INVALID_ARGS, "Invalid args: table is empty or batch sqls are empty" }, -1 };
     }
 
     for (const auto &[sql, batchArgs] : batchInfo) {
-        auto [errCode, statement] = GetStatement(sql);
+        auto [err, statement] = GetStatement(sql);
         if (statement == nullptr) {
-            return { errCode, -1 };
+            return { err, -1 };
         }
         for (const auto &args : batchArgs) {
-            errCode = statement->Execute(args);
+            int errCode = statement->Execute(args);
             if (errCode == E_OK) {
                 continue;
             }
             LOG_ERROR("failed(0x%{public}x) db:%{public}s table:%{public}s args:%{public}zu", errCode,
                 SqliteUtils::Anonymous(path_).c_str(), SqliteUtils::Anonymous(table).c_str(), args.size());
-            return { errCode, -1 };
+            err.code = errCode;
+            return { err, -1 };
         }
     }
-    return { E_OK, int64_t(rows.RowSize()) };
+    return { RdbErr{ E_OK }, int64_t(rows.RowSize()) };
 }
 
-std::pair<int32_t, Results> TransDB::BatchInsert(const std::string &table, const RefRows &rows,
+std::pair<RdbErr, Results> TransDB::BatchInsertWithDetail(const std::string &table, const RefRows &rows,
     const BatchInsertConfig &cfg)
 {
     const ReturningConfig &config = cfg.returning;
     if (rows.RowSize() == 0) {
-        return { E_OK, 0 };
+        return { RdbErr{ E_OK }, 0 };
     }
 
     auto sqlArgs = SqliteSqlBuilder::GenerateSqls(table, rows, maxArgs_, cfg.resolution);
@@ -126,36 +127,39 @@ std::pair<int32_t, Results> TransDB::BatchInsert(const std::string &table, const
         auto [fields, values] = rows.GetFieldsAndValues();
         LOG_ERROR("invalid args, table=%{public}s, rows:%{public}zu, fields:%{public}zu, max:%{public}d.",
             SqliteUtils::Anonymous(table).c_str(), rows.RowSize(), fields != nullptr ? fields->size() : 0, maxArgs_);
-        SetErrorMsg("Invalid args: table is empty or batch args are invalid");
-        return { E_INVALID_ARGS, -1 };
+        return { RdbErr{ E_INVALID_ARGS, "Invalid args: table is empty or batch args are invalid" }, -1 };
     }
     auto &[sql, bindArgs] = sqlArgs.front();
     auto returningSql = SqliteSqlBuilder::GetReturningSql(config.columns);
-    auto [errCode, statement] = GetStatement(sql, returningSql);
+    auto [err, statement] = GetStatement(sql, returningSql);
     if (statement == nullptr) {
-        LOG_ERROR("statement is nullptr, errCode:0x%{public}x, args:%{public}zu, table:%{public}s.", errCode,
+        LOG_ERROR("statement is nullptr, errCode:0x%{public}x, args:%{public}zu, table:%{public}s.", err.code,
             bindArgs.size(), SqliteUtils::Anonymous(table).c_str());
-        return { errCode, -1 };
+        return { err, -1 };
     }
     auto args = std::ref(bindArgs.front());
     std::vector<ValuesBucket> values;
+    int32_t errCode = E_OK;
     std::tie(errCode, values) = statement->ExecuteForRows(args, config.maxReturningCount);
     if (errCode != E_OK) {
+        err.code = errCode;
+        err.msg = statement->GetLastErrorMsg();
         LOG_ERROR("failed,errCode:%{public}d,table:%{public}s,args:%{public}zu,resolution:%{public}d.", errCode,
             SqliteUtils::Anonymous(table).c_str(), args.get().size(), static_cast<int32_t>(cfg.resolution));
     }
-    return GenerateResult(errCode, statement, std::move(values), true, config.defaultRowIndex);
+    auto [code, result] = GenerateResult(errCode, statement, std::move(values), true, config.defaultRowIndex);
+    err.code = code;
+    return { err, result };
 }
 
-std::pair<int32_t, Results> TransDB::Update(const Row &row, const AbsRdbPredicates &predicates,
-    const UpdateConfig &cfg)
+std::pair<RdbErr, Results> TransDB::UpdateWithDetail(
+    const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &cfg)
 {
     const ReturningConfig &config = cfg.returning;
     auto clause = SqliteUtils::GetConflictClause(static_cast<int>(cfg.resolution));
     auto table = predicates.GetTableName();
     if (table.empty() || row.IsEmpty() || clause == nullptr) {
-        SetErrorMsg("Invalid args: table is empty or row is empty for update");
-        return { E_INVALID_ARGS, 0 };
+        return { RdbErr{ E_INVALID_ARGS, "Invalid args: table is empty or row is empty for update" }, 0 };
     }
 
     std::string sql("UPDATE");
@@ -182,28 +186,33 @@ std::pair<int32_t, Results> TransDB::Update(const Row &row, const AbsRdbPredicat
     }
     auto returningSql = SqliteSqlBuilder::GetReturningSql(config.columns);
     totalArgs.insert(totalArgs.end(), args.begin(), args.end());
-    auto [errCode, statement] = GetStatement(sql, returningSql);
-    if (errCode != E_OK || statement == nullptr) {
-        return { errCode != E_OK ? errCode : E_ERROR, -1 };
+    auto [err, statement] = GetStatement(sql, returningSql);
+    if (err.code != E_OK || statement == nullptr) {
+        if (err.code == E_OK) {
+            err.code = E_ERROR;
+        }
+        return { err, -1 };
     }
     std::vector<ValuesBucket> values;
+    int32_t errCode = E_OK;
     std::tie(errCode, values) = statement->ExecuteForRows(totalArgs, config.maxReturningCount);
     if (errCode != E_OK) {
         LOG_ERROR("failed,errCode:%{public}d,table:%{public}s,returningFields:%{public}zu,resolution:%{public}d.",
             errCode, SqliteUtils::Anonymous(table).c_str(), config.columns.size(),
             static_cast<int32_t>(cfg.resolution));
     }
-    return GenerateResult(errCode, statement, std::move(values), true, config.defaultRowIndex);
+    auto [code, result] = GenerateResult(errCode, statement, std::move(values), true, config.defaultRowIndex);
+    err.code = code;
+    return { err, result };
 }
 
-std::pair<int32_t, Results> TransDB::Delete(
+std::pair<RdbErr, Results> TransDB::DeleteWithDetail(
     const AbsRdbPredicates &predicates, const DeleteConfig &cfg)
 {
     const ReturningConfig &config = cfg.returning;
     auto table = predicates.GetTableName();
     if (table.empty()) {
-        SetErrorMsg("Invalid args: table is empty for delete");
-        return { E_INVALID_ARGS, -1 };
+        return { RdbErr{ E_INVALID_ARGS, "Invalid args: table is empty for delete" }, -1 };
     }
 
     std::string sql;
@@ -213,17 +222,23 @@ std::pair<int32_t, Results> TransDB::Delete(
         sql.append(" WHERE ").append(whereClause);
     }
     auto returningSql = SqliteSqlBuilder::GetReturningSql(config.columns);
-    auto [errCode, statement] = GetStatement(sql, returningSql);
-    if (errCode != E_OK || statement == nullptr) {
-        return { errCode != E_OK ? errCode : E_ERROR, -1 };
+    auto [err, statement] = GetStatement(sql, returningSql);
+    if (err.code != E_OK || statement == nullptr) {
+        if (err.code == E_OK) {
+            err.code = E_ERROR;
+        }
+        return { err, -1 };
     }
     std::vector<ValuesBucket> values;
+    int32_t errCode = E_OK;
     std::tie(errCode, values) = statement->ExecuteForRows(predicates.GetBindArgs(), config.maxReturningCount);
     if (errCode != E_OK) {
         LOG_ERROR("failed,errCode:%{public}d,table:%{public}s,returningFields:%{public}zu.", errCode,
             SqliteUtils::Anonymous(table).c_str(), config.columns.size());
     }
-    return GenerateResult(errCode, statement, std::move(values), true, config.defaultRowIndex);
+    auto [code, result] = GenerateResult(errCode, statement, std::move(values), true, config.defaultRowIndex);
+    err.code = code;
+    return { err, result };
 }
 
 std::shared_ptr<AbsSharedResultSet> TransDB::QuerySql(
@@ -244,84 +259,86 @@ std::shared_ptr<ResultSet> TransDB::QueryByStep(
 {
     auto conn = conn_.lock();
     auto start = std::chrono::steady_clock::now();
-    auto resultSet = std::make_shared<StepResultSet>(start, conn, sql, args, options, true);
-    return resultSet;
+    return std::make_shared<StepResultSet>(start, conn, sql, args, options, true);
 }
 
-std::pair<int32_t, ValueObject> TransDB::Execute(
+std::pair<RdbErr, ValueObject> TransDB::ExecuteWithDetail(
     const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config)
 {
     (void)trxId;
+    (void)config;
+
     ValueObject object;
     int sqlType = SqliteUtils::GetSqlStatementType(sql, dbType_);
     if (!SqliteUtils::IsSupportSqlForExecute(sqlType) && !SqliteUtils::IsSpecial(sqlType)) {
         LOG_ERROR("Not support the sql:app self can check the SQL, sqlType:%{public}d, sql:%{public}s",
             sqlType, SqliteUtils::SqlAnonymous(sql).c_str());
-        SetErrorMsg("Invalid args: this SQL type is not supported in transaction execute");
-        return { E_INVALID_ARGS, object };
+        return { RdbErr{ E_INVALID_ARGS, "Invalid args: this SQL type is not supported in transaction execute" },
+            object };
     }
 
-    auto [errCode, statement] = GetStatement(sql);
-    if (errCode != E_OK) {
-        return { errCode, object };
+    auto [err, statement] = GetStatement(sql);
+    if (err.code != E_OK) {
+        return { err, object };
     }
 
-    errCode = statement->Execute(args);
+    int errCode = statement->Execute(args);
     if (errCode != E_OK) {
         LOG_ERROR("failed,app self can check the SQL, error:0x%{public}x., sql:%{public}s",
             errCode, SqliteUtils::SqlAnonymous(sql).c_str());
-        return { errCode, object };
+        err.code = errCode;
+        err.msg = statement->GetLastErrorMsg();
+        return { err, object };
     }
 
     if (sqlType == SqliteUtils::STATEMENT_INSERT) {
         int64_t outValue = statement->Changes() > 0 ? statement->LastInsertRowId() : -1;
-        return { errCode, ValueObject(outValue) };
+        return { err, ValueObject(outValue) };
     }
 
     if (sqlType == SqliteUtils::STATEMENT_UPDATE) {
         int outValue = statement->Changes();
-        return { errCode, ValueObject(outValue) };
+        return { err, ValueObject(outValue) };
     }
 
     if (sqlType == SqliteUtils::STATEMENT_PRAGMA) {
         if (statement->GetColumnCount() == 1) {
-            return statement->GetColumn(0);
+            auto [code, value] = statement->GetColumn(0);
+            err.code = code;
+            return { err, value };
         }
     }
 
     if (sqlType == SqliteUtils::STATEMENT_DDL) {
         HandleSchemaDDL(statement);
     }
-    return { errCode, object };
+    return { err, object };
 }
 
 std::pair<int32_t, Results> TransDB::ExecuteExt(const std::string &sql, const Values &args)
 {
-    ValueObject object;
     int sqlType = SqliteUtils::GetSqlStatementType(sql, dbType_);
     if (!SqliteUtils::IsSupportSqlForExecute(sqlType) && !SqliteUtils::IsSpecial(sqlType)) {
         LOG_ERROR("Not support the sql:app self can check the SQL");
-        SetErrorMsg("Invalid args: this SQL type is not supported in transaction executeExt");
         return { E_INVALID_ARGS, -1 };
     }
-    auto [errCode, statement] = GetStatement(sql);
-    if (errCode != E_OK || statement == nullptr) {
-        return { errCode != E_OK ? errCode : E_ERROR, -1 };
+    auto [err, statement] = GetStatement(sql);
+    if (err.code != E_OK || statement == nullptr) {
+        return { err.code != E_OK ? err.code : E_ERROR, -1 };
     }
     std::vector<ValuesBucket> rows;
-    std::tie(errCode, rows) = statement->ExecuteForRows(args, ReturningConfig::DEFAULT_RETURNING_COUNT);
+    std::tie(err.code, rows) = statement->ExecuteForRows(args, ReturningConfig::DEFAULT_RETURNING_COUNT);
     Results result;
-    std::tie(errCode, result) = GenerateResult(errCode, statement, std::move(rows),
+    std::tie(err.code, result) = GenerateResult(err.code, statement, std::move(rows),
         sqlType == SqliteUtils::STATEMENT_INSERT || sqlType == SqliteUtils::STATEMENT_UPDATE);
-    if (errCode != E_OK) {
-        LOG_ERROR("failed,app self can check the SQL, error:0x%{public}x.", errCode);
-        return { errCode, result };
+    if (err.code != E_OK) {
+        LOG_ERROR("failed,app self can check the SQL, error:0x%{public}x.", err.code);
+        return { err.code, result };
     }
-
     if (sqlType == SqliteUtils::STATEMENT_DDL) {
         HandleSchemaDDL(statement);
     }
-    return { errCode, result };
+    return { err.code, result };
 }
 
 void TransDB::HandleSchemaDDL(std::shared_ptr<Statement> statement)
@@ -331,7 +348,7 @@ void TransDB::HandleSchemaDDL(std::shared_ptr<Statement> statement)
     }
     statement->Reset();
     statement->Prepare("PRAGMA schema_version");
-    auto [err, version] = statement->ExecuteForValue();
+    auto [prepareErr, version] = statement->ExecuteForValue();
     if (vSchema_ < static_cast<int64_t>(version)) {
         LOG_INFO("db:%{public}s exe DDL schema<%{public}" PRIi64 "->%{public}" PRIi64 ">",
             SqliteUtils::Anonymous(path_).c_str(), vSchema_, static_cast<int64_t>(version));
@@ -352,20 +369,23 @@ int TransDB::SetVersion(int version)
 int TransDB::Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async)
 {
     if (option.mode != TIME_FIRST || tables.empty()) {
-        SetErrorMsg("Invalid args: sync mode is not TIME_FIRST or tables are empty");
         return E_INVALID_ARGS;
     }
     return RdbStore::Sync(option, tables, async);
 }
 
-std::pair<int32_t, std::shared_ptr<Statement>> TransDB::GetStatement(
+std::pair<RdbErr, std::shared_ptr<Statement>> TransDB::GetStatement(
     const std::string &sql, const std::string &returningSql) const
 {
     auto connection = conn_.lock();
     if (connection == nullptr) {
-        return { E_ALREADY_CLOSED, nullptr };
+        return { RdbErr{ E_ALREADY_CLOSED }, nullptr };
     }
-    return connection->CreateStatement(sql, connection, returningSql);
+    auto result = connection->CreateStatement(sql, connection, returningSql);
+    if (result.second == nullptr && result.first != E_OK) {
+        return { RdbErr{ result.first, connection->GetLastErrorMsg() }, nullptr };
+    }
+    return { RdbErr{ E_OK }, result.second };
 }
 
 std::pair<int32_t, Results> TransDB::GenerateResult(int32_t code, std::shared_ptr<Statement> statement,
@@ -391,21 +411,4 @@ std::pair<int32_t, Results> TransDB::GenerateResult(int32_t code, std::shared_pt
     return { code, result };
 }
 
-std::string TransDB::GetLastErrorMsg() const
-{
-    {
-        std::lock_guard<std::mutex> lock(errMsgMutex_);
-        if (!lastErrMsg_.empty()) {
-            // Read-once semantics aligned with RdbStoreImpl/AbsResultSet/SqliteStatement.
-            return std::move(lastErrMsg_);
-        }
-    }
-    // Fall back to the connection message outside the lock to avoid holding
-    // the error message lock while calling into the connection layer.
-    auto connection = conn_.lock();
-    if (connection != nullptr) {
-        return connection->GetLastErrorMsg();
-    }
-    return "";
-}
 } // namespace OHOS::NativeRdb

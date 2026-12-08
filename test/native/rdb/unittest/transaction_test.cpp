@@ -754,9 +754,11 @@ HWTEST_F(TransactionTest, RdbStore_Transaction_063, TestSize.Level1)
     ASSERT_EQ(rs, E_OK);
 }
 
+
 /**
  * @tc.name: T_ErrMsg_001
- * @tc.desc: Verify Transaction GetLastErrorMsg delegates to TransDB -> conn when SQL has syntax error.
+ * @tc.desc: Verify Transaction Execute reports the exact sqlite syntax error message
+ *           on the RdbErr out-param.
  * @tc.type: FUNC
  */
 HWTEST_F(TransactionTest, T_ErrMsg_001, TestSize.Level1)
@@ -767,18 +769,18 @@ HWTEST_F(TransactionTest, T_ErrMsg_001, TestSize.Level1)
     ASSERT_NE(transaction, nullptr);
 
     // "CREAATE" is a misspelled keyword -- prepare fails with a syntax error
-    auto [execRet, value] = transaction->Execute("CREAATE TABLE t_errmsg_test(id int)");
+    auto [err, value] = transaction->ExecuteWithDetail("CREAATE TABLE t_errmsg_test(id int)");
+    auto execRet = err.code;
     EXPECT_EQ(execRet, E_SQLITE_ERROR);
-    std::string errMsg = transaction->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("syntax"), std::string::npos);
+    EXPECT_EQ(err.msg, "near \"CREAATE\": syntax error");
 
     transaction->Rollback();
 }
 
 /**
  * @tc.name: T_ErrMsg_002
- * @tc.desc: Verify Transaction GetLastErrorMsg delegates to TransDB -> conn when inserting into non-existent table.
+ * @tc.desc: Verify the RdbErr BatchInsert overload of Transaction reports the
+ *           sqlite error context when the destination table does not exist.
  * @tc.type: FUNC
  */
 HWTEST_F(TransactionTest, T_ErrMsg_002, TestSize.Level1)
@@ -788,18 +790,25 @@ HWTEST_F(TransactionTest, T_ErrMsg_002, TestSize.Level1)
     ASSERT_EQ(ret, E_OK);
     ASSERT_NE(transaction, nullptr);
 
-    auto [execRet, value] = transaction->Execute("INSERT INTO t_errmsg_nonexist VALUES(1)");
-    EXPECT_EQ(execRet, E_SQLITE_ERROR);
-    std::string errMsg = transaction->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("no such table"), std::string::npos);
+    ValuesBuckets rows;
+    ValuesBucket row;
+    row.Put("name", "Jim");
+    rows.Put(std::move(row));
+
+    auto [err, changed] = transaction->BatchInsertWithDetail("nonexistent_table", rows);
+    auto status = err.code;
+    EXPECT_NE(status, E_OK) << "inserting into a nonexistent table must fail";
+    EXPECT_EQ(changed, -1) << "a failed batch insert reports no changed rows";
+    EXPECT_EQ(err.code, status) << "the RdbErr code must match the returned status";
+    EXPECT_NE(err.msg, "") << "the sqlite error context must be reported";
 
     transaction->Rollback();
 }
 
 /**
  * @tc.name: T_ErrMsg_003
- * @tc.desc: Verify Transaction GetLastErrorMsg returns empty string after Close (store is nullptr).
+ * @tc.desc: Verify the RdbErr BatchInsert overload of Transaction succeeds with
+ *           zero changed rows for an empty ValuesBuckets input.
  * @tc.type: FUNC
  */
 HWTEST_F(TransactionTest, T_ErrMsg_003, TestSize.Level1)
@@ -809,8 +818,13 @@ HWTEST_F(TransactionTest, T_ErrMsg_003, TestSize.Level1)
     ASSERT_EQ(ret, E_OK);
     ASSERT_NE(transaction, nullptr);
 
-    // Close the transaction -- internal store_ becomes nullptr
-    transaction->Close();
-    std::string errMsg = transaction->GetLastErrorMsg();
-    EXPECT_TRUE(errMsg.empty());
+    ValuesBuckets rows;
+    auto [err, changed] = transaction->BatchInsertWithDetail("test", rows);
+    auto status = err.code;
+    EXPECT_EQ(status, E_OK) << "an empty batch insert must succeed";
+    EXPECT_EQ(changed, 0) << "an empty batch insert changes no rows";
+    EXPECT_EQ(err.code, E_OK);
+    EXPECT_EQ(err.msg, "") << "a successful call leaves the RdbErr message empty";
+
+    transaction->Rollback();
 }

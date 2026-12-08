@@ -375,6 +375,36 @@ HWTEST_F(RdbMockInjectCatalogTest, RdbFaultInject_TransactionCrudOverloads_007, 
 }
 
 /**
+ * @tc.name: RdbFaultInject_ScalarErrOverloads_052
+ * @tc.desc: Verify the RdbErr forms of the scalar execute interfaces pass
+ *           through the decorator entry: with an executeSql entry configured,
+ *           each err-form call returns the injected corruption code.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbMockInjectCatalogTest, RdbFaultInject_ScalarErrOverloads_052, TestSize.Level1)
+{
+    auto store = ReopenCatalogStoreWithConfig(R"({"databases": {"mock_inject_catalog.db": {"operations": {
+        "executeSql": {"count": 4}}}}})");
+    ASSERT_NE(store, nullptr);
+    int64_t outLong = 0;
+    auto code = store->ExecuteAndGetLong(outLong, "SELECT id FROM mock_test", {});
+    EXPECT_EQ(code, E_SQLITE_CORRUPT) << "ExecuteAndGetLong injected";
+
+    std::string outString;
+    code = store->ExecuteAndGetString(outString, "SELECT name FROM mock_test", {});
+    EXPECT_EQ(code, E_SQLITE_CORRUPT) << "ExecuteAndGetString injected";
+
+    code = store->ExecuteForLastInsertedRowId(outLong, "INSERT INTO mock_test (name) VALUES ('x')", {});
+    EXPECT_EQ(code, E_SQLITE_CORRUPT) << "ExecuteForLastInsertedRowId injected";
+
+    code = store->ExecuteForChangedRowCount(outLong, "INSERT INTO mock_test (name) VALUES ('y')", {});
+    EXPECT_EQ(code, E_SQLITE_CORRUPT) << "ExecuteForChangedRowCount injected";
+
+    code = store->ExecuteForChangedRowCount(outLong, "INSERT INTO mock_test (name) VALUES ('z')", {});
+    EXPECT_EQ(code, E_OK) << "converges after exhaustion";
+}
+
+/**
  * @tc.name: RdbFaultInject_ResultSetReadSharedOverloads_008
  * @tc.desc: Verify that a result set returned by QuerySql is wrapped and
  *           its read methods report E_SQLITE_CORRUPT while Close stays

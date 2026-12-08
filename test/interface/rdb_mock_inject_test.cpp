@@ -1355,3 +1355,33 @@ HWTEST_F(RdbMockInjectTest, RdbFaultInject_PerDbBudgetIsolation_051, TestSize.Le
     RdbHelper::DeleteRdbStore(TEST_DB_B);
 }
 
+
+/**
+ * @tc.name: RdbFaultInject_SingleEntryOnce_052
+ * @tc.desc: Verify the legacy and the RdbErr-carrying Insert interfaces pass
+ *           through one decorator entry: a shared budget of 1 is consumed
+ *           exactly once regardless of which interface form is used, and the
+ *           injected corruption code is reported on the return value through
+ *           the RdbStore base pointer (no downcast).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbMockInjectTest, RdbFaultInject_SingleEntryOnce_052, TestSize.Level1)
+{
+    WriteConfig(R"({"databases": {"mock_inject_store.db": {"operations": {"insert": {"count": 1}}}}})");
+    int errCode = E_ERROR;
+    auto store = OpenMockStore(errCode);
+    ASSERT_NE(store, nullptr) << "open must succeed with only an insert entry";
+    EXPECT_EQ(errCode, E_OK);
+
+    ValuesBucket bucket;
+    bucket.PutString("name", "alice");
+    int64_t outRowId = 0;
+    auto [injErr, injRowId] = store->InsertWithDetail("mock_test", bucket);
+    auto injCode = injErr.code;
+    EXPECT_EQ(injCode, E_SQLITE_CORRUPT) << "injected insert on the WithDetail interface";
+    EXPECT_EQ(injErr.code, E_SQLITE_CORRUPT) << "the returned error object carries the verdict code";
+    EXPECT_EQ(injRowId, -1);
+    EXPECT_EQ(store->Insert(outRowId, "mock_test", bucket), E_OK) << "budget exhausted, real insert";
+    EXPECT_GT(outRowId, 0);
+    EXPECT_EQ(QueryRowCount(store), 1) << "the injected insert must not reach the database";
+}

@@ -114,10 +114,17 @@ std::pair<int, int64_t> RdbStore::Insert(const std::string &table, const Row &ro
 std::pair<int, int64_t> RdbStore::Insert(
     const std::string &table, const Row &row, const InsertConfig &config)
 {
+    auto [err, rowId] = InsertWithDetail(table, row, config);
+    return { err.code, rowId };
+}
+
+std::pair<RdbErr, int64_t> RdbStore::InsertWithDetail(
+    const std::string &table, const Row &row, const InsertConfig &config)
+{
     (void)table;
     (void)row;
     (void)config;
-    return { E_NOT_SUPPORT, -1 };
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
 }
 
 int RdbStore::Insert(int64_t &outRowId, const std::string &table, const Row &row)
@@ -148,10 +155,10 @@ int RdbStore::Replace(int64_t &outRowId, const std::string &table, const Row &ro
     return errCode;
 }
 
-// Old version implementation, cannot be modified
 std::pair<int, int64_t> RdbStore::BatchInsert(const std::string &table, const RefRows &rows)
 {
-    return { E_NOT_SUPPORT, -1 };
+    auto [err, count] = BatchInsertWithDetail(table, rows);
+    return { err.code, count };
 }
 
 int RdbStore::BatchInsert(int64_t &outInsertNum, const std::string &table, const Rows &rows)
@@ -185,10 +192,24 @@ std::pair<int, Results> RdbStore::BatchInsert(const std::string &table, const Re
 std::pair<int32_t, Results> RdbStore::BatchInsert(const std::string &table, const RefRows &rows,
     const BatchInsertConfig &config)
 {
+    auto [err, results] = BatchInsertWithDetail(table, rows, config);
+    return { err.code, results };
+}
+
+std::pair<RdbErr, Results> RdbStore::BatchInsertWithDetail(
+    const std::string &table, const RefRows &rows, const BatchInsertConfig &config)
+{
     (void)table;
     (void)rows;
     (void)config;
-    return { E_NOT_SUPPORT, -1 };
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
+}
+
+std::pair<RdbErr, int64_t> RdbStore::BatchInsertWithDetail(const std::string &table, const ValuesBuckets &rows)
+{
+    (void)table;
+    (void)rows;
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
 }
 
 std::pair<int, int> RdbStore::Update(
@@ -234,10 +255,17 @@ std::pair<int32_t, Results> RdbStore::Update(const Row &row, const AbsRdbPredica
 std::pair<int32_t, Results> RdbStore::Update(const Row &row, const AbsRdbPredicates &predicates,
     const UpdateConfig &config)
 {
+    auto [err, results] = UpdateWithDetail(row, predicates, config);
+    return { err.code, results };
+}
+
+std::pair<RdbErr, Results> RdbStore::UpdateWithDetail(
+    const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config)
+{
     (void)row;
     (void)predicates;
     (void)config;
-    return { E_NOT_SUPPORT, -1 };
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
 }
 
 int RdbStore::UpdateWithConflictResolution(int &changedRows, const std::string &table, const Row &row,
@@ -291,9 +319,16 @@ std::pair<int32_t, Results> RdbStore::Delete(
 std::pair<int32_t, Results> RdbStore::Delete(
     const AbsRdbPredicates &predicates, const DeleteConfig &config)
 {
+    auto [err, results] = DeleteWithDetail(predicates, config);
+    return { err.code, results };
+}
+
+std::pair<RdbErr, Results> RdbStore::DeleteWithDetail(
+    const AbsRdbPredicates &predicates, const DeleteConfig &config)
+{
     (void)predicates;
     (void)config;
-    return { E_NOT_SUPPORT, -1 };
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
 }
 
 std::shared_ptr<AbsSharedResultSet> RdbStore::Query(int &errCode, bool distinct, const std::string &table,
@@ -393,11 +428,18 @@ std::shared_ptr<ResultSet> RdbStore::QueryByStep(const AbsRdbPredicates &predica
 std::shared_ptr<ResultSet> RdbStore::RemoteQuery(
     const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns, int &errCode)
 {
+    auto [err, resultSet] = RemoteQueryWithDetail(device, predicates, columns);
+    errCode = err.code;
+    return resultSet;
+}
+
+std::pair<RdbErr, std::shared_ptr<ResultSet>> RdbStore::RemoteQueryWithDetail(
+    const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns)
+{
     (void)device;
     (void)predicates;
     (void)columns;
-    errCode = E_NOT_SUPPORT;
-    return nullptr;
+    return { RdbErr{ E_NOT_SUPPORT }, nullptr };
 }
 
 std::pair<int32_t, std::shared_ptr<ResultSet>> RdbStore::QuerySharingResource(
@@ -410,8 +452,12 @@ std::pair<int32_t, std::shared_ptr<ResultSet>> RdbStore::QuerySharingResource(
 
 int RdbStore::ExecuteSql(const std::string &sql, const Values &args)
 {
-    auto [errCode, value] = Execute(sql, args, 0);
-    return errCode;
+    return ExecuteSqlWithDetail(sql, args).code;
+}
+
+RdbErr RdbStore::ExecuteSqlWithDetail(const std::string &sql, const Values &args)
+{
+    return ExecuteWithDetail(sql, args, 0).first;
 }
 
 std::pair<int32_t, ValueObject> RdbStore::Execute(const std::string &sql, const Values &args, int64_t trxId)
@@ -422,15 +468,24 @@ std::pair<int32_t, ValueObject> RdbStore::Execute(const std::string &sql, const 
 std::pair<int32_t, ValueObject> RdbStore::Execute(
     const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config)
 {
+    auto [err, value] = ExecuteWithDetail(sql, args, trxId, config);
+    return { err.code, value };
+}
+
+std::pair<RdbErr, ValueObject> RdbStore::ExecuteWithDetail(
+    const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config)
+{
     (void)sql;
     (void)args;
     (void)trxId;
     (void)config;
-    return { E_NOT_SUPPORT, ValueObject() };
+    return { RdbErr{ E_NOT_SUPPORT }, ValueObject() };
 }
 
 std::pair<int32_t, Results> RdbStore::ExecuteExt(const std::string &sql, const Values &args)
 {
+    (void)sql;
+    (void)args;
     return { E_NOT_SUPPORT, -1 };
 }
 
@@ -477,10 +532,16 @@ int RdbStore::Backup(const std::string &databasePath, const std::vector<uint8_t>
 
 int RdbStore::Backup(const std::string &databasePath, const std::vector<uint8_t> &encryptKey, bool verifyDb)
 {
+    return BackupWithDetail(databasePath, encryptKey, verifyDb).code;
+}
+
+RdbErr RdbStore::BackupWithDetail(
+    const std::string &databasePath, const std::vector<uint8_t> &encryptKey, bool verifyDb)
+{
     (void)verifyDb;
     (void)databasePath;
     (void)encryptKey;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::Attach(const std::string &alias, const std::string &pathName, const std::vector<uint8_t> encryptKey)
@@ -500,40 +561,99 @@ int RdbStore::Count(int64_t &outValue, const AbsRdbPredicates &predicates)
 
 std::pair<int32_t, std::shared_ptr<Transaction>> RdbStore::CreateTransaction(int32_t type)
 {
+    auto [err, transaction] = CreateTransactionWithDetail(type);
+    return { err.code, transaction };
+}
+
+std::pair<RdbErr, std::shared_ptr<Transaction>> RdbStore::CreateTransactionWithDetail(int32_t type)
+{
     (void)type;
-    return { E_NOT_SUPPORT, nullptr };
+    return { RdbErr{ E_NOT_SUPPORT }, nullptr };
 }
 
 int RdbStore::BeginTransaction()
 {
-    return E_NOT_SUPPORT;
+    return BeginTransactionWithDetail().code;
+}
+
+RdbErr RdbStore::BeginTransactionWithDetail()
+{
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 std::pair<int, int64_t> RdbStore::BeginTrans()
 {
-    return { E_NOT_SUPPORT, 0 };
+    auto [err, trxId] = BeginTransWithDetail();
+    return { err.code, trxId };
+}
+
+std::pair<RdbErr, int64_t> RdbStore::BeginTransWithDetail()
+{
+    return { RdbErr{ E_NOT_SUPPORT }, 0 };
 }
 
 int RdbStore::RollBack()
 {
-    return E_NOT_SUPPORT;
+    return RollBackWithDetail().code;
+}
+
+RdbErr RdbStore::RollBackWithDetail()
+{
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::RollBack(int64_t trxId)
 {
+    return RollBackWithDetail(trxId).code;
+}
+
+RdbErr RdbStore::RollBackWithDetail(int64_t trxId)
+{
     (void)trxId;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::Commit()
 {
-    return E_NOT_SUPPORT;
+    return CommitWithDetail().code;
+}
+
+RdbErr RdbStore::CommitWithDetail()
+{
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::Commit(int64_t trxId)
 {
+    return CommitWithDetail(trxId).code;
+}
+
+RdbErr RdbStore::CommitWithDetail(int64_t trxId)
+{
     (void)trxId;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
+}
+
+int RdbStore::GetVersion(int &version)
+{
+    return GetVersionWithDetail(version).code;
+}
+
+RdbErr RdbStore::GetVersionWithDetail(int &version)
+{
+    (void)version;
+    return RdbErr{ E_NOT_SUPPORT };
+}
+
+int RdbStore::SetVersion(int version)
+{
+    return SetVersionWithDetail(version).code;
+}
+
+RdbErr RdbStore::SetVersionWithDetail(int version)
+{
+    (void)version;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 bool RdbStore::IsInTransaction()
@@ -568,9 +688,14 @@ bool RdbStore::IsMemoryRdb() const
 
 int RdbStore::Restore(const std::string &backupPath, const std::vector<uint8_t> &newKey)
 {
+    return RestoreWithDetail(backupPath, newKey).code;
+}
+
+RdbErr RdbStore::RestoreWithDetail(const std::string &backupPath, const std::vector<uint8_t> &newKey)
+{
     (void)backupPath;
     (void)newKey;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::ForceRestore(const std::string &backupPath, const std::vector<uint8_t> &newKey)
@@ -583,28 +708,49 @@ int RdbStore::ForceRestore(const std::string &backupPath, const std::vector<uint
 int RdbStore::SetDistributedTables(
     const std::vector<std::string> &tables, int32_t type, const DistributedRdb::DistributedConfig &distributedConfig)
 {
+    return SetDistributedTablesWithDetail(tables, type, distributedConfig).code;
+}
+
+RdbErr RdbStore::SetDistributedTablesWithDetail(const std::vector<std::string> &tables, int32_t type,
+    const DistributedRdb::DistributedConfig &distributedConfig)
+{
     (void)tables;
     (void)type;
     (void)distributedConfig;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::RetainDeviceData(const std::map<std::string, std::vector<std::string>> &retainDevices)
 {
+    return RetainDeviceDataWithDetail(retainDevices).code;
+}
+
+RdbErr RdbStore::RetainDeviceDataWithDetail(const std::map<std::string, std::vector<std::string>> &retainDevices)
+{
     (void)retainDevices;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::Rekey(const RdbStoreConfig::CryptoParam &cryptoParam)
 {
+    return RekeyWithDetail(cryptoParam).code;
+}
+
+RdbErr RdbStore::RekeyWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam)
+{
     (void)cryptoParam;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam)
 {
+    return RekeyExWithDetail(cryptoParam).code;
+}
+
+RdbErr RdbStore::RekeyExWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam)
+{
     (void)cryptoParam;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::Release(const ReleaseOption &option)
@@ -616,47 +762,87 @@ int RdbStore::Release(const ReleaseOption &option)
 std::pair<int32_t, int32_t> RdbStore::UpdateDistributedInfo(
     const DistributedRdb::DistributedInfo &distributedInfo, const AbsRdbPredicates &predicates)
 {
+    auto [err, changed] = UpdateDistributedInfoWithDetail(distributedInfo, predicates);
+    return { err.code, changed };
+}
+
+std::pair<RdbErr, int32_t> RdbStore::UpdateDistributedInfoWithDetail(
+    const DistributedRdb::DistributedInfo &distributedInfo, const AbsRdbPredicates &predicates)
+{
     (void)distributedInfo;
     (void)predicates;
-    return { E_NOT_SUPPORT, 0 };
+    return { RdbErr{ E_NOT_SUPPORT }, 0 };
 }
 
 std::string RdbStore::ObtainDistributedTableName(const std::string &device, const std::string &table, int &errCode)
 {
-    errCode = E_NOT_SUPPORT;
-    return table + "_" + device;
+    auto [err, tableName] = ObtainDistributedTableNameWithDetail(device, table);
+    errCode = err.code;
+    return tableName;
+}
+
+std::pair<RdbErr, std::string> RdbStore::ObtainDistributedTableNameWithDetail(
+    const std::string &device, const std::string &table)
+{
+    (void)device;
+    (void)table;
+    return { RdbErr{ E_NOT_SUPPORT }, table + "_" + device };
 }
 
 int RdbStore::SyncEx(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback)
 {
+    return SyncExWithDetail(option, predicate, callback).code;
+}
+
+RdbErr RdbStore::SyncExWithDetail(
+    const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback)
+{
     (void)option;
     (void)predicate;
     (void)callback;
-    return 0;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async)
 {
+    return SyncWithDetail(option, predicate, async).code;
+}
+
+RdbErr RdbStore::SyncWithDetail(
+    const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async)
+{
     (void)option;
     (void)predicate;
     (void)async;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async)
 {
+    return SyncWithDetail(option, tables, async).code;
+}
+
+RdbErr RdbStore::SyncWithDetail(
+    const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async)
+{
     (void)option;
     (void)tables;
     (void)async;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async)
 {
+    return SyncWithDetail(option, predicate, async).code;
+}
+
+RdbErr RdbStore::SyncWithDetail(
+    const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async)
+{
     (void)option;
     (void)predicate;
     (void)async;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::StopCloudSync()
@@ -732,7 +918,12 @@ std::pair<int32_t, uint32_t> RdbStore::LockCloudContainer()
 
 int32_t RdbStore::UnlockCloudContainer()
 {
-    return E_OK;
+    return UnlockCloudContainerWithDetail().code;
+}
+
+RdbErr RdbStore::UnlockCloudContainerWithDetail()
+{
+    return RdbErr{ E_OK };
 }
 
 int RdbStore::InterruptBackup()
@@ -756,16 +947,26 @@ RdbStore::ModifyTime RdbStore::GetModifyTime(
 
 int RdbStore::CleanDirtyData(const std::string &table, uint64_t cursor)
 {
+    return CleanDirtyDataWithDetail(table, cursor).code;
+}
+
+RdbErr RdbStore::CleanDirtyDataWithDetail(const std::string &table, uint64_t cursor)
+{
     (void)table;
     (void)cursor;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::CleanDeviceDirtyData(const std::string &table, uint64_t cursor)
 {
+    return CleanDeviceDirtyDataWithDetail(table, cursor).code;
+}
+
+RdbErr RdbStore::CleanDeviceDirtyDataWithDetail(const std::string &table, uint64_t cursor)
+{
     (void)table;
     (void)cursor;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::GetRebuilt(RebuiltType &rebuilt)
@@ -777,24 +978,42 @@ int RdbStore::GetRebuilt(RebuiltType &rebuilt)
 std::pair<int32_t, int32_t> RdbStore::Attach(
     const RdbStoreConfig &config, const std::string &attachName, int32_t waitTime)
 {
+    auto [err, attached] = AttachWithDetail(config, attachName, waitTime);
+    return { err.code, attached };
+}
+
+std::pair<RdbErr, int32_t> RdbStore::AttachWithDetail(
+    const RdbStoreConfig &config, const std::string &attachName, int32_t waitTime)
+{
     (void)config;
     (void)attachName;
     (void)waitTime;
-    return { E_NOT_SUPPORT, 0 };
+    return { RdbErr{ E_NOT_SUPPORT }, 0 };
 }
 
 std::pair<int32_t, int32_t> RdbStore::Detach(const std::string &attachName, int32_t waitTime)
 {
+    auto [err, attached] = DetachWithDetail(attachName, waitTime);
+    return { err.code, attached };
+}
+
+std::pair<RdbErr, int32_t> RdbStore::DetachWithDetail(const std::string &attachName, int32_t waitTime)
+{
     (void)attachName;
     (void)waitTime;
-    return { E_NOT_SUPPORT, 0 };
+    return { RdbErr{ E_NOT_SUPPORT }, 0 };
 }
 
 int RdbStore::ModifyLockStatus(const AbsRdbPredicates &predicates, bool isLock)
 {
+    return ModifyLockStatusWithDetail(predicates, isLock).code;
+}
+
+RdbErr RdbStore::ModifyLockStatusWithDetail(const AbsRdbPredicates &predicates, bool isLock)
+{
     (void)predicates;
     (void)isLock;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 int RdbStore::SetSearchable(bool isSearchable)
@@ -805,8 +1024,13 @@ int RdbStore::SetSearchable(bool isSearchable)
 
 int RdbStore::RequestFullDataDonation(const std::vector<std::string> &tables)
 {
+    return RequestFullDataDonationWithDetail(tables).code;
+}
+
+RdbErr RdbStore::RequestFullDataDonationWithDetail(const std::vector<std::string> &tables)
+{
     (void)tables;
-    return E_NOT_SUPPORT;
+    return RdbErr{ E_NOT_SUPPORT };
 }
 
 std::string RdbStore::GetLogTableName(const std::string &tableName)

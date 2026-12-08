@@ -245,11 +245,9 @@ napi_value TransactionProxy::Commit(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->transaction_ != nullptr);
         auto trans = context->StealTransaction();
-        auto code = trans->Commit();
-        if (code != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return code;
+        auto rdbErr = trans->CommitWithDetail();
+        context->errorMsg_ = rdbErr.msg;
+        return rdbErr.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_get_undefined(env, &result);
@@ -286,11 +284,9 @@ napi_value TransactionProxy::Rollback(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->transaction_ != nullptr);
         auto trans = context->StealTransaction();
-        auto code = trans->Rollback();
-        if (code != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return code;
+        auto rdbErr = trans->RollbackWithDetail();
+        context->errorMsg_ = rdbErr.msg;
+        return rdbErr.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_get_undefined(env, &result);
@@ -332,12 +328,10 @@ napi_value TransactionProxy::Delete(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         auto trans = context->StealTransaction();
         CHECK_RETURN_ERR(trans != nullptr && context->rdbPredicates != nullptr);
-        auto [code, deleteRows] = trans->Delete(*(context->rdbPredicates));
-        context->deleteRows = deleteRows;
-        if (code != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return code;
+        auto [err, deleteResult] = trans->DeleteWithDetail(*(context->rdbPredicates), NativeRdb::DeleteConfig{});
+        context->errorMsg_ = err.msg;
+        context->deleteRows = deleteResult.changed;
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_create_int64(env, context->deleteRows, &result);
@@ -387,13 +381,13 @@ napi_value TransactionProxy::Update(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         auto trans = context->StealTransaction();
         CHECK_RETURN_ERR(trans != nullptr && context->rdbPredicates != nullptr);
-        auto [code, updateRows] =
-            trans->Update(context->valuesBucket, *context->rdbPredicates, context->conflictResolution);
-        context->updateRows = updateRows;
-        if (code != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return code;
+        NativeRdb::UpdateConfig updateConfig;
+        updateConfig.resolution = context->conflictResolution;
+        auto [err, updateResult] =
+            trans->UpdateWithDetail(context->valuesBucket, *context->rdbPredicates, updateConfig);
+        context->errorMsg_ = err.msg;
+        context->updateRows = updateResult.changed;
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_create_int64(env, context->updateRows, &result);
@@ -443,12 +437,12 @@ napi_value TransactionProxy::Insert(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         auto trans = context->StealTransaction();
         CHECK_RETURN_ERR(trans != nullptr);
-        auto [code, insertRows] = trans->Insert(context->tableName, context->valuesBucket, context->conflictResolution);
+        NativeRdb::InsertConfig insertConfig;
+        insertConfig.resolution = context->conflictResolution;
+        auto [err, insertRows] = trans->InsertWithDetail(context->tableName, context->valuesBucket, insertConfig);
+        context->errorMsg_ = err.msg;
         context->insertRows = insertRows;
-        if (code != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return code;
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_create_int64(env, context->insertRows, &result);
@@ -495,12 +489,10 @@ napi_value TransactionProxy::BatchInsert(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         auto trans = context->StealTransaction();
         CHECK_RETURN_ERR(trans != nullptr);
-        auto [code, insertRows] = trans->BatchInsert(context->tableName, context->valuesBuckets);
+        auto [err, insertRows] = trans->BatchInsertWithDetail(context->tableName, context->valuesBuckets);
+        context->errorMsg_ = err.msg;
         context->insertRows = insertRows;
-        if (code != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return code;
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_create_int64(env, context->insertRows, &result);
@@ -553,13 +545,12 @@ napi_value TransactionProxy::BatchInsertWithConflictResolution(napi_env env, nap
     auto exec = [context]() -> int {
         auto trans = context->StealTransaction();
         CHECK_RETURN_ERR(trans != nullptr);
-        auto [code, insertRows] =
-            trans->BatchInsert(context->tableName, context->valuesBuckets, context->conflictResolution);
-        context->insertRows = insertRows;
-        if (code != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return code;
+        NativeRdb::BatchInsertConfig batchConfig;
+        batchConfig.resolution = context->conflictResolution;
+        auto [err, result] = trans->BatchInsertWithDetail(context->tableName, context->valuesBuckets, batchConfig);
+        context->errorMsg_ = err.msg;
+        context->insertRows = result.changed;
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_create_int64(env, context->insertRows, &result);
@@ -635,8 +626,8 @@ napi_value TransactionProxy::QueryWithoutRowCount(napi_env env, napi_callback_in
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->transaction_ != nullptr && context->rdbPredicates != nullptr);
         DistributedRdb::QueryOptions options{ .preCount = false, .isGotoNextRowReturnLastError = true };
-        context->resultSet =
-            context->StealTransaction()->QueryByStep(*(context->rdbPredicates), context->columns, options);
+        context->resultSet = context->StealTransaction()->QueryByStep(
+            *(context->rdbPredicates), context->columns, options);
         return (context->resultSet != nullptr) ? E_OK : E_ALREADY_CLOSED;
     };
     auto output = [context](napi_env env, napi_value &result) {
@@ -716,7 +707,8 @@ napi_value TransactionProxy::QuerySqlWithoutRowCount(napi_env env, napi_callback
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->transaction_ != nullptr);
         DistributedRdb::QueryOptions options{ .preCount = false, .isGotoNextRowReturnLastError = true };
-        context->resultSet = context->StealTransaction()->QueryByStep(context->sql, context->bindArgs, options);
+        context->resultSet =
+            context->StealTransaction()->QueryByStep(context->sql, context->bindArgs, options);
         return (context->resultSet != nullptr) ? E_OK : E_ALREADY_CLOSED;
     };
     auto output = [context](napi_env env, napi_value &result) {
@@ -764,12 +756,10 @@ napi_value TransactionProxy::Execute(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         auto trans = context->StealTransaction();
         CHECK_RETURN_ERR(trans != nullptr);
-        auto status = E_ERROR;
-        std::tie(status, context->output) = trans->Execute(context->sql, context->bindArgs);
-        if (status != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return status;
+        auto [err, value] = trans->ExecuteWithDetail(context->sql, context->bindArgs);
+        context->errorMsg_ = err.msg;
+        context->output = std::move(value);
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         result = JSUtils::Convert2JSValue(env, context->output);
@@ -837,13 +827,13 @@ napi_value TransactionProxy::BatchInsertWithReturning(napi_env env, napi_callbac
     auto exec = [context]() -> int {
         auto trans = context->StealTransaction();
         CHECK_RETURN_ERR(trans != nullptr);
-        auto result = trans->BatchInsert(
-            context->tableName, context->valuesBuckets, context->config, context->conflictResolution);
-        context->result = result.second;
-        if (result.first != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return result.first;
+        NativeRdb::BatchInsertConfig batchConfig;
+        batchConfig.returning = context->config;
+        batchConfig.resolution = context->conflictResolution;
+        auto [err, result] = trans->BatchInsertWithDetail(context->tableName, context->valuesBuckets, batchConfig);
+        context->errorMsg_ = err.msg;
+        context->result = std::move(result);
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_value resultSet = LiteResultSetProxy::NewInstance(env, std::move(context->result.results));
@@ -915,13 +905,13 @@ napi_value TransactionProxy::UpdateWithReturning(napi_env env, napi_callback_inf
     auto exec = [context]() -> int {
         auto trans = context->StealTransaction();
         CHECK_RETURN_ERR(trans != nullptr && context->rdbPredicates != nullptr);
-        auto result = trans->Update(
-            context->valuesBucket, *context->rdbPredicates, context->config, context->conflictResolution);
-        context->result = result.second;
-        if (result.first != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return result.first;
+        NativeRdb::UpdateConfig updateConfig;
+        updateConfig.returning = context->config;
+        updateConfig.resolution = context->conflictResolution;
+        auto [err, result] = trans->UpdateWithDetail(context->valuesBucket, *context->rdbPredicates, updateConfig);
+        context->errorMsg_ = err.msg;
+        context->result = std::move(result);
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_value resultSet = LiteResultSetProxy::NewInstance(env, std::move(context->result.results));
@@ -979,12 +969,12 @@ napi_value TransactionProxy::DeleteWithReturning(napi_env env, napi_callback_inf
     auto exec = [context]() -> int {
         auto trans = context->StealTransaction();
         CHECK_RETURN_ERR(trans != nullptr && context->rdbPredicates != nullptr);
-        auto result = trans->Delete(*(context->rdbPredicates), context->config);
-        context->result = result.second;
-        if (result.first != E_OK) {
-            context->errorMsg_ = trans->GetLastErrorMsg();
-        }
-        return result.first;
+        NativeRdb::DeleteConfig deleteConfig;
+        deleteConfig.returning = context->config;
+        auto [err, result] = trans->DeleteWithDetail(*(context->rdbPredicates), deleteConfig);
+        context->errorMsg_ = err.msg;
+        context->result = std::move(result);
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_value resultSet = LiteResultSetProxy::NewInstance(env, std::move(context->result.results));

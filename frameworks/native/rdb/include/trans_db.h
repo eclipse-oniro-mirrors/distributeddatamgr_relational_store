@@ -19,43 +19,41 @@
 #include <mutex>
 
 #include "connection.h"
+#include "rdb_errno.h"
 #include "rdb_store.h"
 #include "statement.h"
 namespace OHOS::NativeRdb {
 class TransDB : public RdbStore {
 public:
     TransDB(std::shared_ptr<Connection> conn, const std::string &path);
-    std::pair<int, int64_t> Insert(
+
+    using RdbStore::BatchInsert;
+    using RdbStore::QueryByStep;
+    using RdbStore::QuerySql;
+
+    std::pair<RdbErr, int64_t> InsertWithDetail(
         const std::string &table, const Row &row, const InsertConfig &config = {}) override;
-    std::pair<int, int64_t> BatchInsert(const std::string &table, const RefRows &rows) override;
-    // No default argument (the base declaration has none either): with one,
-    // a two-argument qualified call would be ambiguous against the
-    // two-parameter overload above.
-    std::pair<int32_t, Results> BatchInsert(const std::string &table, const RefRows &rows,
+    std::pair<RdbErr, int64_t> BatchInsertWithDetail(const std::string &table, const RefRows &rows) override;
+    std::pair<RdbErr, Results> BatchInsertWithDetail(const std::string &table, const RefRows &rows,
         const BatchInsertConfig &config) override;
-    std::pair<int32_t, Results> Update(const Row &row, const AbsRdbPredicates &predicates,
-        const UpdateConfig &config = {}) override;
-    std::pair<int32_t, Results> Delete(
+    std::pair<RdbErr, Results> UpdateWithDetail(
+        const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config = {}) override;
+    std::pair<RdbErr, Results> DeleteWithDetail(
         const AbsRdbPredicates &predicates, const DeleteConfig &config = {}) override;
     std::shared_ptr<AbsSharedResultSet> QuerySql(
         const std::string &sql, const Values &args, const QueryConfig &config = {}) override;
     std::shared_ptr<ResultSet> QueryByStep(const std::string &sql, const Values &args,
         const QueryOptions &options, const QueryConfig &config = {}) override;
-    std::pair<int32_t, ValueObject> Execute(
-        const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config) override;
+    std::pair<RdbErr, ValueObject> ExecuteWithDetail(
+        const std::string &sql, const Values &args = {}, int64_t trxId = 0,
+        const ExecuteConfig &config = {}) override;
     std::pair<int32_t, Results> ExecuteExt(const std::string &sql, const Values &args) override;
     int GetVersion(int &version) override;
     int SetVersion(int version) override;
     int Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async) override;
-    std::string GetLastErrorMsg() const override;
-    void SetErrorMsg(const std::string &msg)
-    {
-        std::lock_guard<std::mutex> lock(errMsgMutex_);
-        lastErrMsg_ = msg;
-    }
 
 private:
-    std::pair<int32_t, std::shared_ptr<Statement>> GetStatement(
+    std::pair<RdbErr, std::shared_ptr<Statement>> GetStatement(
         const std::string &sql, const std::string &returningSql = "") const;
     void HandleSchemaDDL(std::shared_ptr<Statement> statement);
     static std::pair<int32_t, Results> GenerateResult(int32_t code, std::shared_ptr<Statement> statement,
@@ -65,8 +63,6 @@ private:
     int64_t vSchema_ = 0;
     std::weak_ptr<Connection> conn_;
     std::string path_;
-    mutable std::string lastErrMsg_;
-    mutable std::mutex errMsgMutex_;
 };
 } // namespace OHOS::NativeRdb
 #endif // NATIVE_RDB_TRANS_DB_H

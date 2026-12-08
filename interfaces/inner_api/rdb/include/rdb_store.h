@@ -529,6 +529,12 @@ public:
         const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns, int &errCode);
 
     /**
+     * @brief Query data on a remote device; returns {error, result} with the error context.
+     */
+    virtual std::pair<RdbErr, std::shared_ptr<ResultSet>> RemoteQueryWithDetail(
+        const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns = {});
+
+    /**
      * @brief Queries data in the database based on specified conditions.
      *
      * @param predicates Indicates the specified query condition by the instance object of {@link AbsRdbPredicates}.
@@ -651,12 +657,12 @@ public:
     /**
      * @brief Gets the version of the database.
      */
-    virtual int GetVersion(int &version) = 0;
+    virtual int GetVersion(int &version);
 
     /**
      * @brief Sets the version of a new database.
      */
-    virtual int SetVersion(int version) = 0;
+    virtual int SetVersion(int version);
 
     /**
      * @brief Create a transaction of a new database connection.
@@ -669,6 +675,11 @@ public:
     [[deprecated("Use CreateTransaction(int32_t) instead.")]]
     virtual int BeginTransaction();
     virtual std::pair<int, int64_t> BeginTrans();
+
+    /**
+     * @brief Begin a vector store transaction; returns {error, transaction id} with the error context.
+     */
+    virtual std::pair<RdbErr, int64_t> BeginTransWithDetail();
 
     /**
      * @brief Rollback a transaction in EXCLUSIVE mode.
@@ -780,12 +791,23 @@ public:
         const DistributedRdb::DistributedInfo &distributedInfo, const AbsRdbPredicates &predicates);
 
     /**
+     * @brief update distributed table info; the returned RdbErr carries the error context on failure.
+     */
+    virtual std::pair<RdbErr, int32_t> UpdateDistributedInfoWithDetail(
+        const DistributedRdb::DistributedInfo &distributedInfo, const AbsRdbPredicates &predicates);
+
+    /**
      * @brief Remove distributed table remote data.
      *
      * @param retainDevices Indicates the tables name you want to remove and devices you want to keep.
      */
     virtual int RetainDeviceData(
         const std::map<std::string, std::vector<std::string>> &retainDevices);
+
+    /**
+     * @brief Retain data of the specified devices; the returned RdbErr carries the error context.
+     */
+    virtual RdbErr RetainDeviceDataWithDetail(const std::map<std::string, std::vector<std::string>> &retainDevices);
 
     /**
      * @brief Obtain distributed table name of specified remote device according to local table name.
@@ -796,6 +818,12 @@ public:
      * @return Returns the distributed table name.
      */
     virtual std::string ObtainDistributedTableName(const std::string &device, const std::string &table, int &errCode);
+
+    /**
+     * @brief Get the distributed table name; returns {error, table name} with the error context.
+     */
+    virtual std::pair<RdbErr, std::string> ObtainDistributedTableNameWithDetail(
+        const std::string &device, const std::string &table);
 
     /**
      * @brief SyncEx data between devices.
@@ -886,6 +914,11 @@ public:
 
     virtual int32_t UnlockCloudContainer();
 
+    /**
+     * @brief Unlock the cloud container; the returned RdbErr carries the error context.
+     */
+    virtual RdbErr UnlockCloudContainerWithDetail();
+
     virtual int InterruptBackup();
 
     virtual int32_t GetBackupStatus() const;
@@ -952,6 +985,11 @@ public:
     virtual int ModifyLockStatus(const AbsRdbPredicates &predicates, bool isLock);
 
     /**
+     * @brief Locks/Unlocks data; the returned RdbErr carries the exact sqlite context.
+     */
+    virtual RdbErr ModifyLockStatusWithDetail(const AbsRdbPredicates &predicates, bool isLock);
+
+    /**
      * @brief Set search enable or disable.
      *
      * @param isSearchable Indicates enable or disable.
@@ -959,6 +997,11 @@ public:
     virtual int SetSearchable(bool isSearchable);
 
     virtual int RequestFullDataDonation(const std::vector<std::string> &tables);
+
+    /**
+     * @brief Request a full data donation; the returned RdbErr carries the error context.
+     */
+    virtual RdbErr RequestFullDataDonationWithDetail(const std::vector<std::string> &tables);
 
     virtual int CleanDirtyLog(const std::string &table, uint64_t cursor = 0);
 
@@ -1033,8 +1076,6 @@ public:
      */
     virtual int RemovePolicy(const std::string &policyName);
 
-    virtual std::string GetLastErrorMsg() const { return ""; }
-
 protected:
     virtual std::string GetLogTableName(const std::string &tableName);
 
@@ -1056,6 +1097,164 @@ public:
     {
         return { E_NOT_SUPPORT, {} };
     }
+
+public:
+    /**
+     * @brief Insert a row into a table; returns {error, rowId} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, int64_t> InsertWithDetail(
+        const std::string &table, const Row &row, const InsertConfig &config = {});
+
+    /**
+     * @brief Batch insert rows; returns {error, count} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, int64_t> BatchInsertWithDetail(const std::string &table, const ValuesBuckets &rows);
+
+    /**
+     * @brief Batch insert rows with a batch config; returns {error, results} with the exact sqlite context.
+     */
+    virtual std::pair<RdbErr, Results> BatchInsertWithDetail(
+        const std::string &table, const RefRows &rows, const BatchInsertConfig &config);
+
+    /**
+     * @brief Update rows; returns {error, results} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, Results> UpdateWithDetail(
+        const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config);
+
+    /**
+     * @brief Delete rows; returns {error, results} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, Results> DeleteWithDetail(
+        const AbsRdbPredicates &predicates, const DeleteConfig &config = {});
+
+    /**
+     * @brief Execute a statement that returns no rows; the returned RdbErr carries the exact sqlite context.
+     */
+    virtual RdbErr ExecuteSqlWithDetail(const std::string &sql, const Values &args = {});
+
+    /**
+     * @brief Execute a statement; returns {error, value} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, ValueObject> ExecuteWithDetail(
+        const std::string &sql, const Values &args = {}, int64_t trxId = 0, const ExecuteConfig &config = {});
+
+    /**
+     * @brief Back up the database; the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr BackupWithDetail(
+        const std::string &databasePath, const std::vector<uint8_t> &encryptKey, bool verifyDb);
+
+    /**
+     * @brief Restore the database from a backup file; the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr RestoreWithDetail(const std::string &backupPath, const std::vector<uint8_t> &newKey = {});
+
+    /**
+     * @brief Attach another database file to this store; returns {error, attached count} on the path.
+     */
+    virtual std::pair<RdbErr, int32_t> AttachWithDetail(
+        const RdbStoreConfig &config, const std::string &attachName, int32_t waitTime = 2);
+
+    /**
+     * @brief Detach a previously attached database; returns {error, attached count} with the error context.
+     */
+    virtual std::pair<RdbErr, int32_t> DetachWithDetail(const std::string &attachName, int32_t waitTime = 2);
+
+    /**
+     * @brief Get the database version; the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr GetVersionWithDetail(int &version);
+
+    /**
+     * @brief Set the database version; the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr SetVersionWithDetail(int version);
+
+    /**
+     * @brief Clean the dirty data of the specified table; the returned RdbErr carries the error context.
+     */
+    virtual RdbErr CleanDirtyDataWithDetail(const std::string &table, uint64_t cursor = UINT64_MAX);
+
+    /**
+     * @brief Clean the device dirty data; the returned RdbErr carries the error context.
+     */
+    virtual RdbErr CleanDeviceDirtyDataWithDetail(const std::string &table, uint64_t cursor = UINT64_MAX);
+
+    /**
+     * @brief Begin an exclusive transaction; the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr BeginTransactionWithDetail();
+
+    /**
+     * @brief Roll back the current transaction; the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr RollBackWithDetail();
+
+    /**
+     * @brief Roll back the transaction identified by trxId; the returned RdbErr carries the error context.
+     */
+    virtual RdbErr RollBackWithDetail(int64_t trxId);
+
+    /**
+     * @brief Commit the current transaction; the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr CommitWithDetail();
+
+    /**
+     * @brief Commit the transaction identified by trxId; the returned RdbErr carries the error context.
+     */
+    virtual RdbErr CommitWithDetail(int64_t trxId);
+
+    /**
+     * @brief Create a transaction object; returns {error, transaction} with the error context on failure.
+     */
+    virtual std::pair<RdbErr, std::shared_ptr<Transaction>> CreateTransactionWithDetail(int32_t type);
+
+    /**
+     * @brief Re-encrypt the database; the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr RekeyWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam);
+
+    /**
+     * @brief Re-encrypt the database (extended form); the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr RekeyExWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam);
+
+    /**
+     * @brief Set distributed tables; the returned RdbErr carries the error context on failure.
+     */
+    virtual RdbErr SetDistributedTablesWithDetail(const std::vector<std::string> &tables,
+        int32_t type = DistributedRdb::DistributedTableType::DISTRIBUTED_DEVICE,
+        const DistributedRdb::DistributedConfig &distributedConfig = { true });
+
+    /**
+     * @brief Synchronize distributed data (brief callback form); the returned RdbErr carries the error context.
+     */
+    virtual RdbErr SyncWithDetail(
+        const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async);
+
+    /**
+     * @brief Synchronize distributed data (extended brief callback form); the returned RdbErr carries it.
+     */
+    virtual RdbErr SyncExWithDetail(
+        const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback);
+
+    /**
+     * @brief Synchronize distributed tables (detail callback form); the returned RdbErr carries the context.
+     */
+    virtual RdbErr SyncWithDetail(
+        const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async);
+
+    /**
+     * @brief Synchronize distributed data (detail callback form); the returned RdbErr carries the error context.
+     */
+    virtual RdbErr SyncWithDetail(
+        const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async);
+
+
+
+
 };
 } // namespace OHOS::NativeRdb
 #endif
