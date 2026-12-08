@@ -43,7 +43,7 @@ constexpr char K_IDENTIFIER_ALPHABET[] =
 // escaping/compositing paths of predicate field and table names stay reachable.
 constexpr const char *K_IDENTIFIER_BOUNDARIES[] = {
     "", " ", "'", "\"", "%", "_", "*", ";", "\\", "/*x*/", "--", "' OR 1=1 --",
-    "tbl%", "\\x80\\xff", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tbl%", "\x80\xff", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 };
 constexpr size_t K_IDENTIFIER_BOUNDARY_COUNT =
     sizeof(K_IDENTIFIER_BOUNDARIES) / sizeof(K_IDENTIFIER_BOUNDARIES[0]);
