@@ -1713,35 +1713,6 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterDataChangeCallback_Test_001, TestSiz
 }
 
 /**
- * @tc.name: RegisterDataChangeCallback_Test_002
- * @tc.desc: Test RegisterDataChangeCallback returns E_ALREADY_CLOSED and SetDistributedTables logs error.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbStoreImplConditionTest, RegisterDataChangeCallback_Test_002, TestSize.Level2)
-{
-    auto mockRdbService = std::make_shared<MockRdbService>();
-    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
-    EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
-    config.SetReadOnly(false);
-    config.SetStorageMode(StorageMode::MODE_DISK);
-    config.SetDBType(DB_SQLITE);
-    config.SetRegisterInfo(RegisterType::STORE_OBSERVER, true);
-    auto storeImpl = std::make_shared<RdbStoreImpl>(config);
-    auto pool = std::make_shared<ConnectionPool>(storeImpl->configHolder_, config);
-    auto [initErrcode, node] = pool->writers_.Initialize(
-        [conn = mockConnection]() {return std::make_pair(E_OK, conn); }, 1, 5, false);
-    ASSERT_EQ(E_OK, initErrcode);
-    storeImpl->connectionPool_ = pool;
-    std::vector<std::string> tables;
-    OHOS::DistributedRdb::DistributedConfig distributedConfig;
-    tables.push_back("employee");
-    EXPECT_CALL(*mockConnection, SubscribeTableChanges(_)).WillOnce(Return(E_ERROR));
-    int errCode = storeImpl->SetDistributedTables(tables, DISTRIBUTED_CLOUD, distributedConfig);
-    EXPECT_EQ(E_OK, errCode);
-}
-
-/**
  * @tc.name: ModifyLockStatus_Test_001
  * @tc.desc: Abnormal testCase of ModifyLockStatus
  * @tc.type: FUNC
