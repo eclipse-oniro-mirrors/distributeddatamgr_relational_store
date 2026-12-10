@@ -3022,9 +3022,11 @@ RdbErr RdbStoreImpl::RollBackWithDetail()
     if (rdbErr.code != E_OK) {
         rdbErr.msg = statement->GetLastErrorMsg();
         if (rdbErr.code == E_SQLITE_BUSY || rdbErr.code == E_SQLITE_LOCKED) {
-            Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "RollBusy"));
+            Reportor::ReportFault(
+                RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "RollBusy"));
         }
-        LOG_ERROR("failed. [%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), rdbErr.code);
+        LOG_ERROR(
+            "failed. [%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), rdbErr.code);
         auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", rdbErr.code, outer);
         return rdbErr;
     }
