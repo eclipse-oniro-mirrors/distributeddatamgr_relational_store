@@ -3016,18 +3016,16 @@ RdbErr RdbStoreImpl::RollBackWithDetail()
         // size + 1 means the number of transactions in process
         LOG_ERROR("statement err. [%{public}zu, %{public}s]", id + 1, SqliteUtils::Anonymous(name_).c_str());
         auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", E_DATABASE_BUSY, outer);
-        rdbErr.code = E_DATABASE_BUSY;
-        return rdbErr;
+        return { E_DATABASE_BUSY, rdbErr.msg };
     }
-    int err = statement->Execute();
-    if (err != E_OK) {
-        rdbErr.code = err;
+    rdbErr.code = statement->Execute();
+    if (rdbErr.code != E_OK) {
         rdbErr.msg = statement->GetLastErrorMsg();
-        if (err == E_SQLITE_BUSY || err == E_SQLITE_LOCKED) {
-            Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_CURD, err, config_.GetBundleName(), "RollBusy"));
+        if (rdbErr.code == E_SQLITE_BUSY || rdbErr.code == E_SQLITE_LOCKED) {
+            Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "RollBusy"));
         }
-        LOG_ERROR("failed. [%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), err);
-        auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", err, outer);
+        LOG_ERROR("failed. [%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), rdbErr.code);
+        auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", rdbErr.code, outer);
         return rdbErr;
     }
     if (pool->GetTransactionStack().empty()) {
@@ -3035,7 +3033,7 @@ RdbErr RdbStoreImpl::RollBackWithDetail()
     }
     // 1 means the number of transactions in process
     if (id > 1) {
-        LOG_WARN("[%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), err);
+        LOG_WARN("[%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), rdbErr.code);
     }
     auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", E_OK, outer);
     return RdbErr{ E_OK };
