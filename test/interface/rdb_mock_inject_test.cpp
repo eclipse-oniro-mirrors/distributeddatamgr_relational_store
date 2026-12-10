@@ -1385,3 +1385,34 @@ HWTEST_F(RdbMockInjectTest, RdbFaultInject_SingleEntryOnce_052, TestSize.Level1)
     EXPECT_GT(outRowId, 0);
     EXPECT_EQ(QueryRowCount(store), 1) << "the injected insert must not reach the database";
 }
+
+/**
+ * @tc.name: RdbFaultInject_BeginTransWithDetailDecorator_053
+ * @tc.desc: Verify BeginTransWithDetail passes through RdbStoreDecorator:
+ *           with a transaction entry configured both the RdbErr-carrying
+ *           entry and the legacy BeginTrans entry report the injected
+ *           corruption code through the RdbStore base pointer, and after
+ *           the budget is exhausted the non-vector store falls back to the
+ *           real E_NOT_SUPPORT verdict of the implementation.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbMockInjectTest, RdbFaultInject_BeginTransWithDetailDecorator_053, TestSize.Level1)
+{
+    WriteConfig(R"({"databases": {"mock_inject_store.db": {"operations": {"transaction": {"count": 2}}}}})");
+    int errCode = E_ERROR;
+    auto store = OpenMockStore(errCode);
+    ASSERT_NE(store, nullptr) << "open must succeed with only a transaction entry";
+    EXPECT_EQ(errCode, E_OK);
+
+    auto [injErr, injTrxId] = store->BeginTransWithDetail();
+    EXPECT_EQ(injErr.code, E_SQLITE_CORRUPT) << "injected verdict on the WithDetail interface";
+    EXPECT_EQ(injTrxId, 0);
+
+    auto [legacyRet, legacyTrxId] = store->BeginTrans();
+    EXPECT_EQ(legacyRet, E_SQLITE_CORRUPT) << "legacy entry routes through the same decorated override";
+    EXPECT_EQ(legacyTrxId, 0);
+
+    auto [ret, trxId] = store->BeginTransWithDetail();
+    EXPECT_EQ(ret.code, E_NOT_SUPPORT) << "budget exhausted, the real non-vector verdict";
+    EXPECT_EQ(trxId, 0);
+}

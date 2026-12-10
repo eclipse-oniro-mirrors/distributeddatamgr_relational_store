@@ -805,23 +805,23 @@ RdbErr RdbStoreImpl::RetainDeviceDataWithDetail(const std::map<std::string, std:
     return RdbErr{ SqliteUtils::ConvertRdbStatusNative(errorCode) };
 }
 
-std::pair<int32_t, std::vector<std::string>> RdbStoreImpl::ConvertToUuids(const std::vector<std::string> &devices)
+std::pair<RdbErr, std::vector<std::string>> RdbStoreImpl::ConvertToUuids(const std::vector<std::string> &devices)
 {
     if (devices.empty()) {
-        return { E_OK, devices };
+        return { RdbErr{ E_OK }, devices };
     }
     auto [errCode, service] = RdbMgr::GetInstance().GetRdbService(syncerParam_);
     if (errCode != E_OK || service == nullptr) {
-        return { errCode != E_OK ? errCode : E_ERROR, {} };
+        return { RdbErr{ errCode != E_OK ? errCode : E_ERROR }, {} };
     }
     auto [errorCode, uuids] = service->ObtainUuid(syncerParam_, devices);
     if (errorCode != RdbStatus::RDB_OK) {
-        return { SqliteUtils::ConvertRdbStatusNative(errorCode), {} };
+        return { RdbErr{ SqliteUtils::ConvertRdbStatusNative(errorCode) }, {} };
     }
     if (uuids.empty() || uuids.size() != devices.size()) {
-        return { E_INVALID_ARGS, {} };
+        return { RdbErr{ E_INVALID_ARGS, "Invalid args: uuids do not match devices for primary replica info" }, {} };
     }
-    return { E_OK, uuids };
+    return { RdbErr{ E_OK }, uuids };
 }
 
 std::pair<RdbErr, int32_t> RdbStoreImpl::UpdateDistributedInfoWithDetail(
@@ -843,9 +843,13 @@ std::pair<RdbErr, int32_t> RdbStoreImpl::UpdateDistributedInfoWithDetail(
         args.push_back(ValueObject(""));
     }
     if (distributedInfo.oriDevice.has_value() && !distributedInfo.oriDevice->empty()) {
-        auto [errorCode, uuids] = ConvertToUuids({ distributedInfo.oriDevice.value() });
-        if (errorCode != E_OK || uuids.empty() || uuids[0].empty()) {
-            return { RdbErr{ errorCode != E_OK ? errorCode : E_INVALID_ARGS }, -1 };
+        auto [err, uuids] = ConvertToUuids({ distributedInfo.oriDevice.value() });
+        if (err.code != E_OK) {
+            return { err, -1 };
+        }
+        if (uuids.empty() || uuids[0].empty()) {
+            return { RdbErr{ E_INVALID_ARGS, "Invalid args: uuids do not match devices for primary replica info" },
+                -1 };
         }
         args.push_back(ValueObject(uuids[0]));
     }
@@ -1510,7 +1514,7 @@ RdbErr RdbStoreImpl::GetHashKeyForLockRow(const AbsRdbPredicates &predicates, st
     while (result->GoToNextRow() == E_OK) {
         std::vector<uint8_t> hashKey;
         if (result->GetBlob(0, hashKey) != E_OK) {
-            return RdbErr{ E_ERROR };
+            return RdbErr{ E_ERROR, "Failed to get blob from hash key" };
         }
         hashKeys.push_back(std::move(hashKey));
     }
@@ -1570,6 +1574,11 @@ std::pair<int32_t, uint32_t> RdbStoreImpl::LockCloudContainer()
         LOG_ERROR("LockCloudContainer failed, err is %{public}d.", result.first);
     }
     return result;
+}
+
+int32_t RdbStoreImpl::UnlockCloudContainer()
+{
+    return UnlockCloudContainerWithDetail().code;
 }
 
 RdbErr RdbStoreImpl::UnlockCloudContainerWithDetail()
@@ -1955,7 +1964,7 @@ std::pair<RdbErr, Results> RdbStoreImpl::ExecuteBatchInsertReturning(
         statement->ExecuteForRows(std::ref(bindArgs.front()), config.maxReturningCount);
     if (errCode == E_SQLITE_LOCKED || errCode == E_SQLITE_BUSY) {
         TryDump(errCode, "BATCH");
-        return { RdbErr{ errCode }, -1 };
+        return { RdbErr{ errCode, statement->GetLastErrorMsg() }, -1 };
     }
     if (errCode != E_OK) {
         err.code = errCode;
@@ -2748,17 +2757,21 @@ RdbErr RdbStoreImpl::AttachInner(const RdbStoreConfig &config, const std::string
             return err;
         }
         err.code = statement->Execute(bindArgs);
+        if (err.code != E_OK) {
+            err.msg = statement->GetLastErrorMsg();
+        }
         return err;
     }
 
     auto [err, statement] = GetStatement(GlobalExpr::ATTACH_SQL, conn);
     if (statement == nullptr || err.code != E_OK) {
         LOG_ERROR("Attach get statement failed, code is %{public}d", err.code);
-        err.code = E_ERROR;
-        err.msg = conn->GetLastErrorMsg();
         return err;
     }
     err.code = statement->Execute(bindArgs);
+    if (err.code != E_OK) {
+        err.msg = statement->GetLastErrorMsg();
+    }
     return err;
 }
 
@@ -2839,7 +2852,7 @@ std::pair<RdbErr, int32_t> RdbStoreImpl::DetachWithDetail(const std::string &att
     if (errCode != E_OK) {
         LOG_ERROR("failed, errCode[%{public}d] fileName[%{public}s] attachName[%{public}s] attach", errCode,
             SqliteUtils::Anonymous(config_.GetName()).c_str(), SqliteUtils::Anonymous(attachName).c_str());
-        return { RdbErr{ errCode }, 0 };
+        return { RdbErr{ errCode, statement->GetLastErrorMsg() }, 0 };
     }
     attachedInfo_.Erase(attachName);
     if (!attachedInfo_.Empty()) {
@@ -3006,11 +3019,13 @@ RdbErr RdbStoreImpl::RollBackWithDetail()
         // size + 1 means the number of transactions in process
         LOG_ERROR("statement err. [%{public}zu, %{public}s]", id + 1, SqliteUtils::Anonymous(name_).c_str());
         auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", E_DATABASE_BUSY, outer);
+        rdbErr.code = E_DATABASE_BUSY;
         return rdbErr;
     }
     int err = statement->Execute();
     if (err != E_OK) {
         rdbErr.code = err;
+        rdbErr.msg = statement->GetLastErrorMsg();
         if (err == E_SQLITE_BUSY || err == E_SQLITE_LOCKED) {
             Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_CURD, err, config_.GetBundleName(), "RollBusy"));
         }
@@ -3080,11 +3095,13 @@ RdbErr RdbStoreImpl::ExecuteCommitStatement(const std::string &sqlStr, size_t id
             Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "ComBusy"));
         }
         LOG_ERROR("statement error. [%{public}zu, %{public}s]", id, SqliteUtils::Anonymous(name_).c_str());
+        rdbErr.code = E_DATABASE_BUSY;
         return rdbErr;
     }
     int err = statement->Execute();
     if (err != E_OK) {
         rdbErr.code = err;
+        rdbErr.msg = statement->GetLastErrorMsg();
         if (err == E_SQLITE_BUSY || err == E_SQLITE_LOCKED) {
             Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_CURD, err, config_.GetBundleName(), "ComBusy"));
         }
@@ -3285,7 +3302,7 @@ std::pair<RdbErr, int64_t> RdbStoreImpl::ExecuteBatchArgs(const std::shared_ptr<
         if (errCode != E_OK) {
             LOG_ERROR("failed, errCode:%{public}d,args:%{public}zu,table:%{public}s,app self can check the SQL",
                 errCode, bindArgs.size(), SqliteUtils::Anonymous(table).c_str());
-            return { RdbErr{ errCode, statement->GetLastErrorMsg() }, -1 };
+            return { RdbErr{ E_OK }, -1 };
         }
     }
     return { RdbErr{ E_OK }, 0 };
@@ -3550,8 +3567,8 @@ std::pair<int32_t, std::shared_ptr<Connection>> RdbStoreImpl::CreateWritableConn
 std::pair<RdbErr, std::shared_ptr<Statement>> RdbStoreImpl::AdoptCreateResult(
     std::pair<int32_t, std::shared_ptr<Statement>> result, const std::shared_ptr<Connection> &conn) const
 {
-    if (result.second == nullptr && result.first != E_OK) {
-        return { RdbErr{ result.first, conn->GetLastErrorMsg() }, nullptr };
+    if (result.first != E_OK || result.second == nullptr) {
+        return { RdbErr{ result.first != E_OK ? result.first : E_ERROR, conn->GetLastErrorMsg() }, nullptr };
     }
     return { RdbErr{ E_OK }, result.second };
 }
@@ -3777,8 +3794,10 @@ std::pair<RdbErr, std::shared_ptr<Transaction>> RdbStoreImpl::CreateTransactionW
     }
     auto [errCode, conn] = pool->CreateTransConn();
     if (conn == nullptr) {
-        // Keep the failing database identifiable in the 14800015 message
-        return { RdbErr{ E_DATABASE_BUSY, "Database busy, dbName: " + name_ }, nullptr };
+        if (errCode == E_DATABASE_BUSY) {
+            return { RdbErr{ E_DATABASE_BUSY, "Database busy, dbName: " + name_ }, nullptr };
+        }
+        return { RdbErr{ errCode }, nullptr };
     }
     std::shared_ptr<Transaction> trans;
     std::tie(errCode, trans) = CreateTransactionObj(type, conn);

@@ -25,6 +25,8 @@
 #include <string>
 #include <thread>
 
+#include "rdb_store_impl.h"
+
 #include "block_data.h"
 #include "common.h"
 #include "file_ex.h"
@@ -716,3 +718,31 @@ HWTEST_F(RdbRekeyTest, Rdb_Rekey_042, TestSize.Level1)
     ASSERT_EQ(ret, E_OK);
     ASSERT_EQ(rowCount, 1);
 }
+
+/**
+ * @tc.name: CovBranch_RekeyOnUninitializedStore_001
+ * @tc.desc: Rekey on a store whose pool was never created returns E_ALREADY_CLOSED.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbRekeyTest, CovBranch_RekeyOnUninitializedStore_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_rekey.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig::CryptoParam cfgParam;
+    cfgParam.encryptAlgo = EncryptAlgo::AES_256_CBC;
+    cfgParam.iterNum = 500;
+    cfgParam.hmacAlgo = HmacAlgo::SHA512;
+    cfgParam.kdfAlgo = KdfAlgo::KDF_SHA512;
+    cfgParam.cryptoPageSize = 2048;
+    RdbStoreConfig config(dbPath);
+    config.SetStorageMode(StorageMode::MODE_DISK);
+    config.SetCryptoParam(cfgParam);
+    config.SetEncryptKey(std::vector<uint8_t>(32, 1));
+    RdbStoreImpl store(config);
+    RdbStoreConfig::CryptoParam rekeyParam = cfgParam;
+    auto err = store.RekeyWithDetail(rekeyParam);
+    EXPECT_EQ(err.code, E_ALREADY_CLOSED);
+    auto errEx = store.RekeyExWithDetail(rekeyParam);
+    EXPECT_EQ(errEx.code, E_ALREADY_CLOSED);
+}
+

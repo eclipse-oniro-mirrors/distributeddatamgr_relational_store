@@ -157,6 +157,7 @@ public:
     RdbErr ModifyLockStatusWithDetail(const AbsRdbPredicates &predicates, bool isLock) override;
     int32_t GetDbType() const override;
     std::pair<int32_t, uint32_t> LockCloudContainer() override;
+    int32_t UnlockCloudContainer() override;
     RdbErr UnlockCloudContainerWithDetail() override;
     int InterruptBackup() override;
     int32_t GetBackupStatus() const override;
@@ -387,7 +388,7 @@ private:
     static bool IsCloudTableChanged(
         const DistributedRdb::RdbChangedData &rdbChangedData, const std::shared_ptr<CloudTables> &cloudInfo);
     static void ReplayCallbackImpl(const RdbStoreConfig &config, std::weak_ptr<ConnectionPool> pool = {});
-    std::pair<int32_t, std::vector<std::string>> ConvertToUuids(const std::vector<std::string> &devices);
+    std::pair<RdbErr, std::vector<std::string>> ConvertToUuids(const std::vector<std::string> &devices);
 
     static constexpr char SCHEME_RDB[] = "rdb://";
     static constexpr uint32_t EXPANSION = 2;

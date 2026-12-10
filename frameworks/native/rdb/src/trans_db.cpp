@@ -108,6 +108,7 @@ std::pair<RdbErr, int64_t> TransDB::BatchInsertWithDetail(const std::string &tab
             LOG_ERROR("failed(0x%{public}x) db:%{public}s table:%{public}s args:%{public}zu", errCode,
                 SqliteUtils::Anonymous(path_).c_str(), SqliteUtils::Anonymous(table).c_str(), args.size());
             err.code = errCode;
+            err.msg = statement->GetLastErrorMsg();
             return { err, -1 };
         }
     }
@@ -197,6 +198,8 @@ std::pair<RdbErr, Results> TransDB::UpdateWithDetail(
     int32_t errCode = E_OK;
     std::tie(errCode, values) = statement->ExecuteForRows(totalArgs, config.maxReturningCount);
     if (errCode != E_OK) {
+        err.code = errCode;
+        err.msg = statement->GetLastErrorMsg();
         LOG_ERROR("failed,errCode:%{public}d,table:%{public}s,returningFields:%{public}zu,resolution:%{public}d.",
             errCode, SqliteUtils::Anonymous(table).c_str(), config.columns.size(),
             static_cast<int32_t>(cfg.resolution));
@@ -233,6 +236,8 @@ std::pair<RdbErr, Results> TransDB::DeleteWithDetail(
     int32_t errCode = E_OK;
     std::tie(errCode, values) = statement->ExecuteForRows(predicates.GetBindArgs(), config.maxReturningCount);
     if (errCode != E_OK) {
+        err.code = errCode;
+        err.msg = statement->GetLastErrorMsg();
         LOG_ERROR("failed,errCode:%{public}d,table:%{public}s,returningFields:%{public}zu.", errCode,
             SqliteUtils::Anonymous(table).c_str(), config.columns.size());
     }
@@ -382,8 +387,8 @@ std::pair<RdbErr, std::shared_ptr<Statement>> TransDB::GetStatement(
         return { RdbErr{ E_ALREADY_CLOSED }, nullptr };
     }
     auto result = connection->CreateStatement(sql, connection, returningSql);
-    if (result.second == nullptr && result.first != E_OK) {
-        return { RdbErr{ result.first, connection->GetLastErrorMsg() }, nullptr };
+    if (result.first != E_OK || result.second == nullptr) {
+        return { RdbErr{ result.first != E_OK ? result.first : E_ERROR, connection->GetLastErrorMsg() }, nullptr };
     }
     return { RdbErr{ E_OK }, result.second };
 }

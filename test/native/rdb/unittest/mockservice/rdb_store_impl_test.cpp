@@ -25,6 +25,7 @@
 #include "grd_api_manager.h"
 #include "rdb_errno.h"
 #include "rdb_helper.h"
+#include "rdb_predicates.h"
 #include "rdb_manager_mock.h"
 #include "rdb_open_callback.h"
 #include "rdb_service_mock.h"
@@ -1714,8 +1715,8 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterDataChangeCallback_Test_001, TestSiz
 
 /**
  * @tc.name: CovBranch_GetStatementNullWithOk_001
- * @tc.desc: GetStatement leaves err untouched (E_OK) when CreateStatement
- *           reports success but no statement, exercising the defensive guard.
+ * @tc.desc: GetStatement reports E_ERROR when CreateStatement reports
+ *           success but no statement, exercising the defensive guard.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplConditionTest, CovBranch_GetStatementNullWithOk_001, TestSize.Level2)
@@ -1725,7 +1726,7 @@ HWTEST_F(RdbStoreImplConditionTest, CovBranch_GetStatementNullWithOk_001, TestSi
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, nullptr)));
     auto result = store.GetStatement("SELECT 1", mockConnection);
     EXPECT_EQ(result.second, nullptr);
-    EXPECT_EQ(result.first.code, E_OK);
+    EXPECT_NE(result.first.code, E_OK);
 }
 
 /**
@@ -3429,4 +3430,84 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_003, TestSize.Level2)
     EXPECT_EQ(errCode, E_NOT_SUPPORT) << "a vector database must be rejected by the brief sync form";
     EXPECT_EQ(err.code, E_NOT_SUPPORT);
     EXPECT_EQ(err.msg, "") << "the type-gate rejection carries no error context";
+}
+
+/* *
+ * @tc.name: SyncEx_NoSyncPermission_Test_001
+ * @tc.desc: SyncEx returns E_SYNC_PERMISSION_DENIED when the service denies sync permission
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, SyncEx_NoSyncPermission_Test_001, TestSize.Level2)
+{
+    auto mockRdbService = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
+    EXPECT_CALL(*mockRdbService, Sync(_, _, _, _))
+        .WillRepeatedly(Return(static_cast<int32_t>(RdbStatus::RDB_NO_SYNC_PERMISSION)));
+    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    config.SetName("RdbStore_impl_test.db");
+    config.SetBundleName("com.example.distributed.rdb");
+    config.SetDBType(DB_SQLITE);
+    config.SetStorageMode(StorageMode::MODE_DISK);
+    RdbStoreImplConditionTestOpenCallback helper;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->SetDistributedTables({ "test" }), E_OK);
+    RdbStore::SyncOption option{ OHOS::DistributedRdb::SyncMode::TIME_FIRST, false, false };
+    auto err = store->SyncExWithDetail(option, RdbPredicates("test"), nullptr);
+    EXPECT_EQ(err.code, E_SYNC_PERMISSION_DENIED);
+    store = nullptr;
+    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::DATABASE_NAME);
+}
+
+/* *
+ * @tc.name: ExecuteBatchInsertReturning_Busy_Test_001
+ * @tc.desc: A returning batch insert whose statement execution reports busy returns the
+ *           busy branch with the statement message.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ExecuteBatchInsertReturning_Busy_Test_001, TestSize.Level2)
+{
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+        .WillOnce(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement,
+        ExecuteForRows(An<const std::vector<std::reference_wrapper<ValueObject>> &>(), An<int32_t>()))
+        .WillOnce(Return(std::make_pair(E_SQLITE_BUSY, std::vector<ValuesBucket>{})));
+    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    auto storeImpl = std::make_shared<RdbStoreImpl>(config);
+    ValueObject bindArg(1);
+    RdbStoreImpl::BatchSqlArgs sqlArgs = { { "INSERT INTO test (id) VALUES (?)", { { std::ref(bindArg) } } } };
+    ReturningConfig returningConfig;
+    auto [err, result] = storeImpl->ExecuteBatchInsertReturning(
+        sqlArgs, mockConnection, returningConfig, ConflictResolution::ON_CONFLICT_NONE);
+    EXPECT_EQ(err.code, E_SQLITE_BUSY);
+}
+
+/* *
+ * @tc.name: SetKnowledgeSchema_NoSchema_Test_001
+ * @tc.desc: SetKnowledgeSchema takes the early return when no knowledge schema is
+ *           configured for the store.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, SetKnowledgeSchema_NoSchema_Test_001, TestSize.Level2)
+{
+    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    auto storeImpl = std::make_shared<RdbStoreImpl>(config);
+    storeImpl->SetKnowledgeSchema();
+    SUCCEED();
+}
+
+/* *
+ * @tc.name: InitKnowledgeSchema_Closed_Test_001
+ * @tc.desc: InitKnowledgeSchema on a never-opened store returns E_ALREADY_CLOSED from the
+ *           connection-acquire failure branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, InitKnowledgeSchema_Closed_Test_001, TestSize.Level2)
+{
+    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    auto storeImpl = std::make_shared<RdbStoreImpl>(config);
+    OHOS::DistributedRdb::RdbKnowledgeSchema schema;
+    EXPECT_EQ(storeImpl->InitKnowledgeSchema(schema), E_ALREADY_CLOSED);
 }

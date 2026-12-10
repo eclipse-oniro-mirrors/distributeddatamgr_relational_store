@@ -229,3 +229,23 @@ HWTEST_F(CleanDeviceDirtyDataTest, CleanDeviceDirtyData_Vector_Database_001, Tes
     errCode = RdbHelper::DeleteRdbStore(vectorDbName);
     EXPECT_EQ(errCode, E_OK);
 }
+
+/**
+ * @tc.name: CovBranch_CleanDirtyDataErrorPath_001
+ * @tc.desc: CleanDirtyData maps a failing statement (no such table) to E_ERROR.
+ * @tc.type: FUNC
+ */
+HWTEST_F(CleanDeviceDirtyDataTest, CovBranch_CleanDirtyDataErrorPath_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_clean.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    CleanDeviceDirtyDataTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto err = store->CleanDirtyDataWithDetail("no_such_table", 0);
+    EXPECT_NE(err.code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+

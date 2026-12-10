@@ -73,7 +73,7 @@ public:
     int Count(int64_t &outValue, const AbsRdbPredicates &predicates) override;
     std::pair<RdbErr, std::shared_ptr<Transaction>> CreateTransactionWithDetail(int32_t type) override;
     RdbErr BeginTransactionWithDetail() override;
-    std::pair<int, int64_t> BeginTrans() override;
+    std::pair<RdbErr, int64_t> BeginTransWithDetail() override;
     RdbErr RollBackWithDetail() override;
     RdbErr RollBackWithDetail(int64_t trxId) override;
     RdbErr CommitWithDetail() override;

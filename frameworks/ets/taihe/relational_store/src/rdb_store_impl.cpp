@@ -1371,7 +1371,7 @@ int32_t RdbStoreImpl::DetachSync(string_view attachName, optional_view<int32_t> 
         CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, output);
         return output;
     } else {
-        auto [rdbErr, output] = store->DetachWithDetail(std::string(attachName), 0);
+        auto [rdbErr, output] = store->DetachWithDetail(std::string(attachName));
         CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, output);
         return output;
     }

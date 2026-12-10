@@ -93,7 +93,7 @@ std::pair<std::shared_ptr<Statement>, int> SqliteSharedResultSet::PrepareStep()
     auto [errCode, statement] = conn_->CreateStatement(qrySql_, conn_);
     if (statement == nullptr) {
         lastErr_ = errCode;
-        SetLastErrorMsg(conn_->GetLastErrorMsg());
+        lastErrMsg_ = conn_->GetLastErrorMsg();
         return { statement, errCode };
     }
 

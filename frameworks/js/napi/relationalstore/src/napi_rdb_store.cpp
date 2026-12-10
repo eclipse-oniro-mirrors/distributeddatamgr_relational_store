@@ -2168,7 +2168,9 @@ napi_value RdbStoreProxy::CleanDirtyData(napi_env env, napi_callback_info info)
     auto exec = [context]() -> int {
         LOG_DEBUG("RdbStoreProxy::CleanDirtyData Async.");
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
-        return context->StealRdbStore()->CleanDirtyData(context->tableName, context->cursor);
+        auto err = context->StealRdbStore()->CleanDirtyDataWithDetail(context->tableName, context->cursor);
+        context->errorMsg_ = err.msg;
+        return err.code;
     };
 
     auto output = [context](napi_env env, napi_value &result) {
@@ -2231,8 +2233,9 @@ napi_value RdbStoreProxy::CleanDeviceDirtyData(napi_env env, napi_callback_info 
     };
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
-        auto result = context->StealRdbStore()->CleanDeviceDirtyData(context->tableName, context->cursor);
-        return result != E_NOT_SUPPORT ? result : E_NOT_SUPPORT_NEW;
+        auto err = context->StealRdbStore()->CleanDeviceDirtyDataWithDetail(context->tableName, context->cursor);
+        context->errorMsg_ = err.msg;
+        return err.code != E_NOT_SUPPORT ? err.code : E_NOT_SUPPORT_NEW;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_get_undefined(env, &result);
@@ -2350,7 +2353,9 @@ napi_value RdbStoreProxy::ModifyLockStatus(napi_env env, napi_callback_info info
     };
     auto exec = [context, isLock]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr && context->rdbPredicates != nullptr);
-        return context->StealRdbStore()->ModifyLockStatus(*(context->rdbPredicates), isLock);
+        auto err = context->StealRdbStore()->ModifyLockStatusWithDetail(*(context->rdbPredicates), isLock);
+        context->errorMsg_ = err.msg;
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_status status = napi_get_undefined(env, &result);
@@ -2576,10 +2581,14 @@ napi_value RdbStoreProxy::BatchInsertWithReturning(napi_env env, napi_callback_i
     };
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
-        auto result = context->StealRdbStore()->BatchInsert(
-            context->tableName, context->valuesBuckets, context->config, context->conflictResolution);
-        context->result = result.second;
-        return result.first;
+        NativeRdb::BatchInsertConfig insertConfig;
+        insertConfig.returning = context->config;
+        insertConfig.resolution = context->conflictResolution;
+        auto [err, result] = context->StealRdbStore()->BatchInsertWithDetail(
+            context->tableName, context->valuesBuckets, insertConfig);
+        context->errorMsg_ = err.msg;
+        context->result = result;
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_value resultSet = LiteResultSetProxy::NewInstance(env, std::move(context->result.results));
@@ -2651,10 +2660,14 @@ napi_value RdbStoreProxy::UpdateWithReturning(napi_env env, napi_callback_info i
     };
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr && context->rdbPredicates != nullptr);
-        auto result = context->StealRdbStore()->Update(
-            context->valuesBucket, *context->rdbPredicates, context->config, context->conflictResolution);
-        context->result = result.second;
-        return result.first;
+        NativeRdb::UpdateConfig updateConfig;
+        updateConfig.returning = context->config;
+        updateConfig.resolution = context->conflictResolution;
+        auto [err, result] = context->StealRdbStore()->UpdateWithDetail(
+            context->valuesBucket, *context->rdbPredicates, updateConfig);
+        context->errorMsg_ = err.msg;
+        context->result = result;
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_value resultSet = LiteResultSetProxy::NewInstance(env, std::move(context->result.results));
@@ -2712,9 +2725,12 @@ napi_value RdbStoreProxy::DeleteWithReturning(napi_env env, napi_callback_info i
     };
     auto exec = [context]() -> int {
         CHECK_RETURN_ERR(context->rdbStore != nullptr && context->rdbPredicates != nullptr);
-        auto result = context->StealRdbStore()->Delete(*(context->rdbPredicates), context->config);
-        context->result = result.second;
-        return result.first;
+        NativeRdb::DeleteConfig deleteConfig;
+        deleteConfig.returning = context->config;
+        auto [err, result] = context->StealRdbStore()->DeleteWithDetail(*(context->rdbPredicates), deleteConfig);
+        context->errorMsg_ = err.msg;
+        context->result = result;
+        return err.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
         napi_value resultSet = LiteResultSetProxy::NewInstance(env, std::move(context->result.results));

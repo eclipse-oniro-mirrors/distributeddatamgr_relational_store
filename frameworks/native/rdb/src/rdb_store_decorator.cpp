@@ -216,11 +216,11 @@ RdbErr RdbStoreDecorator::BeginTransactionWithDetail()
     return RdbStoreImpl::BeginTransactionWithDetail();
 }
 
-std::pair<int, int64_t> RdbStoreDecorator::BeginTrans()
+std::pair<RdbErr, int64_t> RdbStoreDecorator::BeginTransWithDetail()
 {
-    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "BeginTrans", { E_SQLITE_CORRUPT, 0 })
+    RDB_FAULT_INJECT_HIT(injector_, TRANSACTION, "BeginTrans", { RdbErr{ E_SQLITE_CORRUPT }, 0 })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return RdbStoreImpl::BeginTrans();
+    return RdbStoreImpl::BeginTransWithDetail();
 }
 
 RdbErr RdbStoreDecorator::RollBackWithDetail()

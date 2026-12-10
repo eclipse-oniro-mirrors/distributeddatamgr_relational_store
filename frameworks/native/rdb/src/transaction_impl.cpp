@@ -150,7 +150,7 @@ RdbErr TransactionImpl::CommitWithDetail()
     }
     CloseInner();
     auditLogger_.OnTransactionEvent(path_, "COMMIT", E_OK);
-    return err;
+    return RdbErr{ E_OK };
 }
 
 RdbErr TransactionImpl::RollbackWithDetail()
