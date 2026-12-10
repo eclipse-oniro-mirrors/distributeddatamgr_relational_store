@@ -188,18 +188,14 @@ std::pair<RdbErr, Results> TransDB::UpdateWithDetail(
     auto returningSql = SqliteSqlBuilder::GetReturningSql(config.columns);
     totalArgs.insert(totalArgs.end(), args.begin(), args.end());
     auto [err, statement] = GetStatement(sql, returningSql);
-    if (err.code != E_OK || statement == nullptr) {
-        if (err.code == E_OK) {
-            err.code = E_ERROR;
-        }
+    if (err.code != E_OK) {
         return { err, -1 };
     }
     std::vector<ValuesBucket> values;
     int32_t errCode = E_OK;
     std::tie(errCode, values) = statement->ExecuteForRows(totalArgs, config.maxReturningCount);
     if (errCode != E_OK) {
-        err.code = errCode;
-        err.msg = statement->GetLastErrorMsg();
+        err = RdbErr{ errCode, statement->GetLastErrorMsg() };
         LOG_ERROR("failed,errCode:%{public}d,table:%{public}s,returningFields:%{public}zu,resolution:%{public}d.",
             errCode, SqliteUtils::Anonymous(table).c_str(), config.columns.size(),
             static_cast<int32_t>(cfg.resolution));

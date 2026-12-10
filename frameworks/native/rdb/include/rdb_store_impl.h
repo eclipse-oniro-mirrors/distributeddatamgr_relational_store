@@ -339,6 +339,8 @@ private:
         const std::string &sql, bool read = false, const std::string &returningSql = "") const;
     std::pair<RdbErr, Stmt> AdoptCreateResult(
         std::pair<int32_t, Stmt> result, const std::shared_ptr<Connection> &conn) const;
+    RdbErr ExecuteAttachStatement(const std::string &sql, const std::shared_ptr<Connection> &conn,
+        const std::vector<ValueObject> &bindArgs, bool forceErrorOnPrepare);
     RdbErr AttachInner(const RdbStoreConfig &config, const std::string &attachName, const std::string &dbPath,
         const std::vector<uint8_t> &key, int32_t waitTime);
     RdbErr SetDefaultEncryptSql(

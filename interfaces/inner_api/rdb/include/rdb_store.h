@@ -1252,9 +1252,6 @@ public:
     virtual RdbErr SyncWithDetail(
         const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async);
 
-
-
-
 };
 } // namespace OHOS::NativeRdb
 #endif

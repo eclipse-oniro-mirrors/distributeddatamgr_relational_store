@@ -781,13 +781,10 @@ RdbErr RdbStoreImpl::RetainDeviceDataWithDetail(const std::map<std::string, std:
         if (table.empty()) {
             return { E_INVALID_ARGS, "Invalid args: table is empty for retain device data" };
         }
-        if (devices.empty()) {
-            continue;
-        }
-        for (auto &device : devices) {
-            if (device.empty()) {
-                return RdbErr{ E_INVALID_ARGS, "Invalid args: device is empty for retain device data" };
-            }
+        bool hasEmptyDevice = std::any_of(devices.begin(), devices.end(),
+            [](const std::string &device) { return device.empty(); });
+        if (hasEmptyDevice) {
+            return RdbErr{ E_INVALID_ARGS, "Invalid args: device is empty for retain device data" };
         }
     }
     auto [errCode, service] = RdbMgr::GetInstance().GetRdbService(syncerParam_);
@@ -1483,7 +1480,8 @@ void RdbStoreImpl::RegisterDataChangeCallback(
     }
 }
 
-RdbErr RdbStoreImpl::GetHashKeyForLockRow(const AbsRdbPredicates &predicates, std::vector<std::vector<uint8_t>> &hashKeys)
+RdbErr RdbStoreImpl::GetHashKeyForLockRow(
+    const AbsRdbPredicates &predicates, std::vector<std::vector<uint8_t>> &hashKeys)
 {
     std::string table = predicates.GetTableName();
     if (table.empty()) {
@@ -2749,23 +2747,21 @@ RdbErr RdbStoreImpl::AttachInner(const RdbStoreConfig &config, const std::string
             return rdbErr;
         }
         bindArgs.emplace_back(ValueObject(key));
-        auto [err, statement] = GetStatement(GlobalExpr::ATTACH_WITH_KEY_SQL, conn);
-        if (statement == nullptr || err.code != E_OK) {
-            LOG_ERROR("Attach get statement failed, code is %{public}d", err.code);
-            err.code = E_ERROR;
-            err.msg = conn->GetLastErrorMsg();
-            return err;
-        }
-        err.code = statement->Execute(bindArgs);
-        if (err.code != E_OK) {
-            err.msg = statement->GetLastErrorMsg();
-        }
-        return err;
+        return ExecuteAttachStatement(GlobalExpr::ATTACH_WITH_KEY_SQL, conn, bindArgs, true);
     }
+    return ExecuteAttachStatement(GlobalExpr::ATTACH_SQL, conn, bindArgs, false);
+}
 
-    auto [err, statement] = GetStatement(GlobalExpr::ATTACH_SQL, conn);
+RdbErr RdbStoreImpl::ExecuteAttachStatement(const std::string &sql, const std::shared_ptr<Connection> &conn,
+    const std::vector<ValueObject> &bindArgs, bool forceErrorOnPrepare)
+{
+    auto [err, statement] = GetStatement(sql, conn);
     if (statement == nullptr || err.code != E_OK) {
         LOG_ERROR("Attach get statement failed, code is %{public}d", err.code);
+        if (forceErrorOnPrepare) {
+            err.code = E_ERROR;
+            err.msg = conn->GetLastErrorMsg();
+        }
         return err;
     }
     err.code = statement->Execute(bindArgs);
@@ -3014,7 +3010,8 @@ RdbErr RdbStoreImpl::RollBackWithDetail()
     auto [rdbErr, statement] = GetStatement(transaction.GetRollbackStr());
     if (statement == nullptr) {
         if (rdbErr.code == E_DATABASE_BUSY) {
-            Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "RollBusy"));
+            Reportor::ReportFault(
+                RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "RollBusy"));
         }
         // size + 1 means the number of transactions in process
         LOG_ERROR("statement err. [%{public}zu, %{public}s]", id + 1, SqliteUtils::Anonymous(name_).c_str());
@@ -3092,7 +3089,8 @@ RdbErr RdbStoreImpl::ExecuteCommitStatement(const std::string &sqlStr, size_t id
     auto [rdbErr, statement] = GetStatement(sqlStr);
     if (statement == nullptr) {
         if (rdbErr.code == E_DATABASE_BUSY) {
-            Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "ComBusy"));
+            Reportor::ReportFault(
+                RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "ComBusy"));
         }
         LOG_ERROR("statement error. [%{public}zu, %{public}s]", id, SqliteUtils::Anonymous(name_).c_str());
         rdbErr.code = E_DATABASE_BUSY;
