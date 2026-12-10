@@ -3007,35 +3007,33 @@ RdbErr RdbStoreImpl::RollBackWithDetail()
     if (transaction.GetType() != TransType::ROLLBACK_SELF && !pool->GetTransactionStack().empty()) {
         pool->GetTransactionStack().top().SetChildFailure(true);
     }
-    auto [rdbErr, statement] = GetStatement(transaction.GetRollbackStr());
+    auto [err, statement] = GetStatement(transaction.GetRollbackStr());
     if (statement == nullptr) {
-        if (rdbErr.code == E_DATABASE_BUSY) {
+        if (err.code == E_DATABASE_BUSY) {
             Reportor::ReportFault(
-                RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "RollBusy"));
+                RdbFaultEvent(RdbFaultType::FT_CURD, err.code, config_.GetBundleName(), "RollBusy"));
         }
         // size + 1 means the number of transactions in process
         LOG_ERROR("statement err. [%{public}zu, %{public}s]", id + 1, SqliteUtils::Anonymous(name_).c_str());
         auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", E_DATABASE_BUSY, outer);
-        return { E_DATABASE_BUSY, rdbErr.msg };
+        return { E_DATABASE_BUSY, err.msg };
     }
-    rdbErr.code = statement->Execute();
-    if (rdbErr.code != E_OK) {
-        rdbErr.msg = statement->GetLastErrorMsg();
-        if (rdbErr.code == E_SQLITE_BUSY || rdbErr.code == E_SQLITE_LOCKED) {
-            Reportor::ReportFault(
-                RdbFaultEvent(RdbFaultType::FT_CURD, rdbErr.code, config_.GetBundleName(), "RollBusy"));
+    err.code = statement->Execute();
+    if (err.code != E_OK) {
+        err.msg = statement->GetLastErrorMsg();
+        if (err.code == E_SQLITE_BUSY || err.code == E_SQLITE_LOCKED) {
+            Reportor::ReportFault(RdbFaultEvent(RdbFaultType::FT_CURD, err.code, config_.GetBundleName(), "RollBusy"));
         }
-        LOG_ERROR(
-            "failed. [%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), rdbErr.code);
-        auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", rdbErr.code, outer);
-        return rdbErr;
+        LOG_ERROR("failed. [%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), err.code);
+        auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", err.code, outer);
+        return err;
     }
     if (pool->GetTransactionStack().empty()) {
         pool->SetInTransaction(false);
     }
     // 1 means the number of transactions in process
     if (id > 1) {
-        LOG_WARN("[%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), rdbErr.code);
+        LOG_WARN("[%{public}zu, %{public}s, %{public}d]", id, SqliteUtils::Anonymous(name_).c_str(), err.code);
     }
     auditLogger_.OnTransaction(config_.GetPath(), "ROLLBACK", E_OK, outer);
     return RdbErr{ E_OK };
