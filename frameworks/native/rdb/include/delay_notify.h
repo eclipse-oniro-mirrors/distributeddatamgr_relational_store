@@ -57,6 +57,7 @@ private:
     DistributedRdb::RdbChangedData changedData_;
 
     void StartTimer();
+    // The caller must hold mutex_.
     void StopTimer();
     void ExecuteTask();
     void MergeChangeData(const DistributedRdb::RdbChangedData &changedData);
