@@ -223,7 +223,8 @@ HWTEST_F(RdbStoreImplConditionTest, NotifyDataChangeTest_005, TestSize.Level2)
     config.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     storeImpl->NotifyDataChange();
-    EXPECT_EQ(storeImpl->config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER), true);
+    EXPECT_EQ(storeImpl->config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER), true)
+        << "CLIENT_OBSERVER should remain true when RegisterDataChangeCallback fails on closed pool";
 }
 
 /* *
@@ -274,7 +275,8 @@ HWTEST_F(RdbStoreImplConditionTest, NotifyDataChangeTest_009, TestSize.Level2)
     config.SetRegisterInfo(RegisterType::OBSERVER_END, true);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     storeImpl->NotifyDataChange();
-    EXPECT_EQ(storeImpl->config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER), true);
+    EXPECT_EQ(storeImpl->config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER), false)
+        << "out-of-range OBSERVER_END must not fold into CLIENT_OBSERVER";
 }
 
 /* *
@@ -3246,7 +3248,8 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateMatrixTest_001, TestSize.Level2)
     EXPECT_EQ(conn, nullptr);
  
     storeImpl->NotifyDataChange();
-    EXPECT_EQ(storeImpl->config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER), true);
+    EXPECT_EQ(storeImpl->config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER), true)
+        << "CLIENT_OBSERVER should remain true when RegisterDataChangeCallback fails on closed pool";
 }
  
 /**

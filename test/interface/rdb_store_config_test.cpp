@@ -1499,3 +1499,78 @@ HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_045, TestSize.Level1)
     store = nullptr;
     RdbHelper::DeleteRdbStore(dbPath);
 }
+
+/**
+ * @brief 验证 RegisterInfo 中 STORE_OBSERVER 与 CLIENT_OBSERVER 标志位互不折叠
+ * @tc.name: RdbStoreConfig_RegisterInfo_IndependentFlags_001
+ * @tc.desc: verify STORE_OBSERVER and CLIENT_OBSERVER flags are independent in RegisterInfo
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_RegisterInfo_IndependentFlags_001, TestSize.Level1)
+{
+    // 1. 准备：构造两个默认配置对象
+    const std::string dbPath = RDB_TEST_PATH + "config_register_info_001.db";
+    RdbStoreConfig storeObsConfig(dbPath);
+    RdbStoreConfig clientObsConfig(dbPath);
+    EXPECT_FALSE(storeObsConfig.GetRegisterInfo(RegisterType::STORE_OBSERVER))
+        << "STORE_OBSERVER should default to false";
+    EXPECT_FALSE(storeObsConfig.GetRegisterInfo(RegisterType::CLIENT_OBSERVER))
+        << "CLIENT_OBSERVER should default to false";
+
+    // 2. 执行：分别设置不同的注册标志位
+    storeObsConfig.SetRegisterInfo(RegisterType::STORE_OBSERVER, true);
+    clientObsConfig.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
+
+    // 3. 验证：两种标志位独立且不相互覆盖
+    EXPECT_TRUE(storeObsConfig.GetRegisterInfo(RegisterType::STORE_OBSERVER))
+        << "STORE_OBSERVER should be true after setting";
+    EXPECT_FALSE(storeObsConfig.GetRegisterInfo(RegisterType::CLIENT_OBSERVER))
+        << "setting STORE_OBSERVER must not fold into CLIENT_OBSERVER";
+    EXPECT_FALSE(clientObsConfig.GetRegisterInfo(RegisterType::STORE_OBSERVER))
+        << "setting CLIENT_OBSERVER must not fold into STORE_OBSERVER";
+    EXPECT_TRUE(clientObsConfig.GetRegisterInfo(RegisterType::CLIENT_OBSERVER))
+        << "CLIENT_OBSERVER should be true after setting";
+    EXPECT_FALSE(storeObsConfig.IsEqualRegisterInfo(clientObsConfig))
+        << "configs with different register flags must not compare equal";
+
+    storeObsConfig.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
+    clientObsConfig.SetRegisterInfo(RegisterType::STORE_OBSERVER, true);
+    EXPECT_TRUE(storeObsConfig.IsEqualRegisterInfo(clientObsConfig))
+        << "configs with both flags set should compare equal";
+}
+
+/**
+ * @brief 验证 RegisterInfo 支持按位清除标志并安全忽略越界 RegisterType
+ * @tc.name: RdbStoreConfig_RegisterInfo_ClearAndInvalidType_002
+ * @tc.desc: verify RegisterInfo clears individual flags and ignores out-of-range RegisterType
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_RegisterInfo_ClearAndInvalidType_002, TestSize.Level1)
+{
+    // 1. 准备：同时置位 STORE_OBSERVER 与 CLIENT_OBSERVER
+    const std::string dbPath = RDB_TEST_PATH + "config_register_info_002.db";
+    RdbStoreConfig config(dbPath);
+    config.SetRegisterInfo(RegisterType::STORE_OBSERVER, true);
+    config.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
+    ASSERT_TRUE(config.GetRegisterInfo(RegisterType::STORE_OBSERVER)) << "precondition STORE_OBSERVER";
+    ASSERT_TRUE(config.GetRegisterInfo(RegisterType::CLIENT_OBSERVER)) << "precondition CLIENT_OBSERVER";
+
+    // 2. 执行：单独清除 CLIENT_OBSERVER，并尝试设置越界枚举值 OBSERVER_END
+    config.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, false);
+    config.SetRegisterInfo(RegisterType::OBSERVER_END, true);
+
+    // 3. 验证：仅 CLIENT_OBSERVER 被清除，STORE_OBSERVER 不受影响，越界类型返回 false
+    EXPECT_TRUE(config.GetRegisterInfo(RegisterType::STORE_OBSERVER))
+        << "clearing CLIENT_OBSERVER must not affect STORE_OBSERVER";
+    EXPECT_FALSE(config.GetRegisterInfo(RegisterType::CLIENT_OBSERVER))
+        << "CLIENT_OBSERVER should be false after clearing";
+    EXPECT_FALSE(config.GetRegisterInfo(RegisterType::OBSERVER_END))
+        << "out-of-range RegisterType must return false";
+
+    config.SetRegisterInfo(RegisterType::STORE_OBSERVER, false);
+    EXPECT_FALSE(config.GetRegisterInfo(RegisterType::STORE_OBSERVER))
+        << "STORE_OBSERVER should be false after clearing";
+    RdbStoreConfig emptyConfig(dbPath);
+    EXPECT_TRUE(config.IsEqualRegisterInfo(emptyConfig))
+        << "invalid RegisterType must not leave hidden bits after clearing valid flags";
+}

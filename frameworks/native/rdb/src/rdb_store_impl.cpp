@@ -687,7 +687,6 @@ void RdbStoreImpl::NotifyDataChange()
     if (isReadOnly_ || (config_.GetDBType() == DB_VECTOR) || !config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER)) {
         return;
     }
-    config_.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, false);
     int errCode = RegisterDataChangeCallback();
     if (errCode != E_OK) {
         LOG_ERROR("RegisterDataChangeCallback is failed, err is %{public}d.", errCode);
