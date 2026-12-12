@@ -1020,8 +1020,8 @@ int PrepareGenerateKey(const RdbStoreConfig &config, const RdbStoreConfig::Crypt
     return E_OK;
 }
 
-int RekeyToEncrypt(const RdbStoreConfig &config, CodecConfig &rekeyCfg, CodecRekeyConfig &rekeyConfig,
-    const RdbStoreConfig::CryptoParam &cryptoParam)
+int RekeyToEncrypt(
+    const RdbStoreConfig &config, CodecRekeyConfig &rekeyConfig, const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     std::vector<uint8_t> key = cryptoParam.encryptKey_;
     if (key.empty()) {
@@ -1037,13 +1037,8 @@ int RekeyToEncrypt(const RdbStoreConfig &config, CodecConfig &rekeyCfg, CodecRek
         LOG_ERROR("key is empty, name = %{public}s", SqliteUtils::Anonymous(config.GetName()).c_str());
         return E_ERROR;
     }
-    rekeyCfg.pKey = static_cast<const void *>(key.data());
-    rekeyCfg.nKey = static_cast<int>(key.size());
-    auto err = memcpy_s(&rekeyConfig.rekeyCfg, sizeof(rekeyConfig.rekeyCfg), &rekeyCfg, sizeof(rekeyCfg));
-    if (err != 0) {
-        LOG_ERROR("memcpy_s rekeyConfig.rekeyCfg failed, err = %{public}d", err);
-        return E_ERROR;
-    }
+    rekeyConfig.rekeyCfg.pKey = static_cast<const void *>(key.data());
+    rekeyConfig.rekeyCfg.nKey = static_cast<int>(key.size());
 
     int errCode = sqlite3_rekey_v3(&rekeyConfig);
     if (errCode != SQLITE_OK) {
@@ -1065,9 +1060,6 @@ int RekeyToEncrypt(const RdbStoreConfig &config, CodecConfig &rekeyCfg, CodecRek
 
 int SqliteConnection::RekeyEx(const RdbStoreConfig &config, const RdbStoreConfig::CryptoParam &cryptoParam)
 {
-    std::vector<uint8_t> key;
-    RdbPassword rdbPwd;
-    int errCode = E_OK;
     auto path = config.GetPath();
     const char *dbPath = path.c_str();
     auto param = config.GetCryptoParam();
@@ -1078,8 +1070,7 @@ int SqliteConnection::RekeyEx(const RdbStoreConfig &config, const RdbStoreConfig
     if (cryptoParam.encryptAlgo == EncryptAlgo::PLAIN_TEXT) {
         return RekeyToPlainText(config, rekeyConfig, cryptoParam);
     }
-    errCode = RekeyToEncrypt(config, rekeyConfig.rekeyCfg, rekeyConfig, cryptoParam);
-    return errCode;
+    return RekeyToEncrypt(config, rekeyConfig, cryptoParam);
 }
 
 void SqliteConnection::SetDwrEnable(const RdbStoreConfig &config)
