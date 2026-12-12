@@ -87,6 +87,9 @@ HWTEST_F(RdbSqliteStatementTest, SqliteStatement001, TestSize.Level0)
     info.totalRows = -1;
     SqliteStatement statem;
     statem.stmt_ = stmt;
+    // Use a prepared statement so only the null block argument can cause E_INVALID_ARGS.
+    EXPECT_NE(stmt, nullptr) << "Failed to prepare the query, rc=" << rc;
+    EXPECT_EQ(statem.FillBlockInfo(nullptr), E_INVALID_ARGS) << "A null block argument must be rejected";
     int errCode = statem.FillBlockInfo(&info);
     EXPECT_EQ(errCode, E_ERROR);
     statem.stmt_ = nullptr;
@@ -412,4 +415,22 @@ HWTEST_F(RdbSqliteStatementTest, S_ErrMsg_007, TestSize.Level0)
 
     conn = nullptr;
     RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: S_EmptyStatement_RejectsBlockCount_001
+ * @tc.desc: Verify that a null statement reports no shared block support and Count returns E_INVALID_ARGS.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbSqliteStatementTest, S_EmptyStatement_RejectsBlockCount_001, TestSize.Level3)
+{
+    // A fresh statement has the same null handle as a successfully prepared comment-only SQL string.
+    RdbStoreConfig config(RDB_TEST_PATH + "S_EmptyStatement_RejectsBlockCount_001.db");
+    SqliteStatement statement(&config);
+
+    // Count rejects the null handle before reaching SupportBlockInfo, so exercise both guards directly.
+    EXPECT_FALSE(statement.SupportBlockInfo()) << "Unexpected block support without a prepared statement";
+    auto [errCode, count] = statement.Count();
+    EXPECT_EQ(errCode, E_INVALID_ARGS) << "Unexpected count error for a null statement";
+    EXPECT_EQ(count, Statement::INVALID_COUNT) << "Unexpected row count for a null statement";
 }
