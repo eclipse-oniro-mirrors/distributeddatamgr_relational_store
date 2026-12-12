@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <thread>
 
 #include "rdb_test_common.h"
 #include "logger.h"
@@ -1573,4 +1574,51 @@ HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_RegisterInfo_ClearAndInvalidType_002
     RdbStoreConfig emptyConfig(dbPath);
     EXPECT_TRUE(config.IsEqualRegisterInfo(emptyConfig))
         << "invalid RegisterType must not leave hidden bits after clearing valid flags";
+}
+
+/**
+ * @tc.name: RdbStoreConfig_RegisterInfo_CopyPreservesFlags_003
+ * @tc.desc: Verify that a copied configuration keeps both registration flags after the source changes.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_RegisterInfo_CopyPreservesFlags_003, TestSize.Level1)
+{
+    RdbStoreConfig source(RDB_TEST_PATH + "config_register_info_003.db");
+    source.SetRegisterInfo(RegisterType::STORE_OBSERVER, true);
+    source.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
+
+    RdbStoreConfig copy = source;
+    EXPECT_TRUE(copy.IsEqualRegisterInfo(source)) << "The copy must start with the same flags";
+    source.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, false);
+
+    EXPECT_TRUE(copy.GetRegisterInfo(RegisterType::STORE_OBSERVER)) << "Missing store observer in copy";
+    EXPECT_TRUE(copy.GetRegisterInfo(RegisterType::CLIENT_OBSERVER)) << "Source update changed the copy";
+    EXPECT_FALSE(source.IsEqualRegisterInfo(copy)) << "The client observer flags now differ";
+}
+
+/**
+ * @tc.name: RdbStoreConfig_RegisterInfo_ConcurrentReadPreservesStoreFlag_004
+ * @tc.desc: Copy and compare a registration state while another thread updates its client observer flag.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_RegisterInfo_ConcurrentReadPreservesStoreFlag_004, TestSize.Level1)
+{
+    RegisterInfo source;
+    RegisterInfo empty;
+    source.Set(RegisterType::STORE_OBSERVER, true);
+    constexpr int iterations = 1000;
+    std::thread writer([&source]() {
+        for (int i = 0; i < iterations; ++i) {
+            source.Set(RegisterType::CLIENT_OBSERVER, i % 2 == 0);
+        }
+    });
+
+    // The client flag can change between reads. Only the store flag is stable across snapshots.
+    for (int i = 0; i < iterations; ++i) {
+        RegisterInfo copy(source);
+        EXPECT_TRUE(copy.Get(RegisterType::STORE_OBSERVER)) << "Lost store flag at iteration " << i;
+        EXPECT_FALSE(empty == source) << "Concurrent right operand lost store flag at iteration " << i;
+        EXPECT_TRUE(source == source) << "Self-comparison failed at iteration " << i;
+    }
+    writer.join();
 }

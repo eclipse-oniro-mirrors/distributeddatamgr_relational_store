@@ -251,9 +251,8 @@ public:
         info_ = 0;
     }
 
-    RegisterInfo(const RegisterInfo &info)
+    RegisterInfo(const RegisterInfo &info) : info_(info.GetInfo())
     {
-        info_ = info.info_;
     }
 
     bool Get(RegisterType type)
@@ -261,8 +260,7 @@ public:
         if (type >= RegisterType::OBSERVER_END) {
             return false;
         }
-        std::lock_guard<std::mutex> lockGuard(mutex_);
-        return (info_ & (1U << type)) != 0;
+        return (GetInfo() & (1U << type)) != 0;
     }
 
     void Set(RegisterType type, bool state)
@@ -279,14 +277,20 @@ public:
         }
     }
 
-    bool operator==(const RegisterInfo& info)
+    bool operator==(const RegisterInfo &info)
+    {
+        return this == &info || GetInfo() == info.GetInfo();
+    }
+
+private:
+    uint8_t GetInfo() const
     {
         std::lock_guard<std::mutex> lockGuard(mutex_);
-        return info_ == info.info_;
+        return info_;
     }
-private:
+
     uint8_t info_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
 };
 
 struct CollatorLocales {
