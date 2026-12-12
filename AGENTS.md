@@ -144,6 +144,7 @@ Commit 信息 **MUST** 包含 `Co-Authored-By` 协作者署名，依据 git 实�
 - **读写链接选用**：`RdbStore::BeginTransaction()` 的写事务只作用于写连接，读连接为独立快照、不在事务内。因此 **NEVER** 将存量代码的连接从写改读或从读改写（读操作看似应走读连接，但会破坏事务内 read-your-writes、并发与锁行为），否则属改变接口行为语义的破坏性变更。
 - **临时链接管理**：临时连接 **MUST** 通过 `ConnectionPool::CreateConn` 创建并纳入 `temps_` 统一管理；**NEVER** 直接调用 `Connection::Create` 创建游离临时连接。
 - **文件描述符管理**：禁止使用裸 `open()`/`close()` 操作 fd。优先使用 C++ 文件流（`std::ifstream`/`std::ofstream`/`std::fstream`）或 `fopen()`/`fclose()` 等带缓冲的高级接口。如确需直接操作 fd（如 `SQLite` 底层文件操作、IPC 数据传递），**MUST** 使用 `fdsan` 接口（`fdsan_exchange_tag`/`fdsan_close`）管理 fd 生命周期，防止 fd 泄漏和 use-after-close。
+- 修复崩溃时 **MUST** 核对共用逻辑的各调用路径，用例须说明兼容性意图并断言原有错误码和报错时机。例如，纯注释 SQL 的预统计崩溃应在填充结果块时拦截。在 `Prepare` 统一拒绝会改变 `ExecuteSql`、关闭预统计后调用 `GoToNextRow()`和参数绑定的错误码。
 
 | Agent 会说的借口       | 现实                                                |
 | ---------------------- | --------------------------------------------------- |

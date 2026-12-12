@@ -814,14 +814,14 @@ bool SqliteStatement::ReadOnly() const
 bool SqliteStatement::SupportBlockInfo() const
 {
     auto db = sqlite3_db_handle(stmt_);
-    return (sqlite3_db_config(db, SQLITE_USE_SHAREDBLOCK) == SQLITE_OK);
+    return db != nullptr && sqlite3_db_config(db, SQLITE_USE_SHAREDBLOCK) == SQLITE_OK;
 }
 
 int32_t SqliteStatement::FillBlockInfo(SharedBlockInfo *info, int retryTime) const
 {
     SqlStatistic sqlStatistic("", SqlStatistic::Step::STEP_EXECUTE, seqId_);
     PerfStat perfStat((config_ != nullptr) ? config_->GetPath() : "", "", PerfStat::Step::STEP_EXECUTE, seqId_);
-    if (info == nullptr) {
+    if (info == nullptr || stmt_ == nullptr) {
         return E_INVALID_ARGS;
     }
     int32_t errCode = E_OK;

@@ -172,11 +172,11 @@ HWTEST_F(RdbStoreImplTest, Rdb_QueryTest_WithEmptyTable_001, TestSize.Level3)
 
 ```cpp
 /**
- * @brief 测试 RdbStore 批量插入功能，验证插入 1000 行数据后行数正确
- * @param TestCaseName Rdb_BatchInsertTest_001
- * @since 1.0
+ * @tc.name: Rdb_ExecuteSql_InsertOneRow_001
+ * @tc.desc: 验证 ExecuteSql 插入一行后，查询返回的行数为 1。
+ * @tc.type: FUNC
  */
-HWTEST_F(RdbStoreImplTest, Rdb_BatchInsertTest_001, TestSize.Level1)
+HWTEST_F(RdbStoreImplTest, Rdb_ExecuteSql_InsertOneRow_001, TestSize.Level1)
 {
     // 1. 准备：创建数据库和表
     auto store = GetRdbStore();
@@ -205,7 +205,9 @@ HWTEST_F(RdbStoreImplTest, Rdb_BatchInsertTest_001, TestSize.Level1)
 
 | 注释类型 | 要求 | 位置 |
 |---|---|---|
-| `@brief` | 用例摘要：测什么功能、验证什么结果 | 用例宏上方 |
+| `@tc.name` | 与用例宏的第二个参数完全一致 | 用例宏上方 |
+| `@tc.desc` | 描述测试场景和预期结果，兼容性用例须说明要保留的行为 | 用例宏上方 |
+| `@tc.type` | 用例类型，功能测试填写 `FUNC` | 用例宏上方 |
 | `@since` | 引入版本（可选） | 用例宏上方 |
 | 步骤注释 | `// 1. 准备：` / `// 2. 执行：` / `// 3. 验证：` | 用例体内 |
 | 关键断言注释 | 解释非显而易见的断言意图 | 断言上方 |
@@ -602,7 +604,7 @@ HWTEST_F(RdbStoreImplTest, Rdb_BatchInsertTest_001, TestSize.Level1)
 |---|---|---|
 | 文件命名 | `功能域_功能点_test.cpp` 格式 | |
 | 用例命名 | `Module_Function_Description_序号` 格式 | |
-| 用例注释 | `@brief` 描述测试目的和预期结果 | |
+| 用例注释 | `@tc.name` 与用例名一致，`@tc.desc` 写明场景和预期结果，`@tc.type` 标明类型 | |
 | 用例结构 | Arrange-Act-Assert 三段式 | |
 | 用例隔离 | 独立数据库文件、无用例间依赖 | |
 | TearDown | 使用 `DeleteRdbStore` 接口清理数据库（自动清理 -journal/-wal/-shm） | |
