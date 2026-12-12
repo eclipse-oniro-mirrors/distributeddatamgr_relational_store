@@ -60,8 +60,8 @@ describe('rdbStoreMemoryDbTest', function () {
 
     /**
      * @tc.number SUB_DDM_JSRDB_MEMORY_DB_NOT_SUPPORT_0001
-     * @tc.name nor support test case of memory db
-     * @tc.desc
+     * @tc.name Unsupported memory database operations
+     * @tc.desc Sync requests must independently report 801 through the callback and Promise APIs.
      */
     it('testMemoryDbNotSupport0001', 0, async function (done) {
         console.log(TAG + "************* testMemoryDbNotSupport0001 start *************");
@@ -94,13 +94,20 @@ describe('rdbStoreMemoryDbTest', function () {
             console.log("setDistributedTables catch err: failed, err: code=" + err.code + " message=" + err.message)
             expect(true).assertEqual(err.code == 801);
         }
-        try {
-            await rdbStore.sync(data_relationalStore.SyncMode.SYNC_MODE_PUSH, predicates);
-            expect(null).assertFail();
-        } catch (err) {
-            console.log("sync catch err: failed, err: code=" + err.code + " message=" + err.message)
-            expect(true).assertEqual(err.code == 801);
-        }
+        const mode = data_relationalStore.SyncMode.SYNC_MODE_PUSH;
+        let callbackCount = 0;
+        const callbackError = await new Promise((resolve) => {
+            rdbStore.sync(mode, predicates, (err) => {
+                callbackCount++;
+                resolve(err);
+            });
+        });
+        expect(callbackError.code).assertEqual(801);
+        const syncCode = await rdbStore.sync(mode, predicates).then(() => 0, err => err.code);
+        const syncExCode = await rdbStore.syncEx(mode, predicates).then(() => 0, err => err.code);
+        expect(syncCode).assertEqual(801);
+        expect(syncExCode).assertEqual(801);
+        expect(callbackCount).assertEqual(1);
         done();
         console.log(TAG + "************* testMemoryDbNotSupport0001 end *************");
     })
