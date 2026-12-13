@@ -740,9 +740,9 @@ HWTEST_F(RdbRekeyTest, CovBranch_RekeyOnUninitializedStore_001, TestSize.Level1)
     config.SetEncryptKey(std::vector<uint8_t>(32, 1));
     RdbStoreImpl store(config);
     RdbStoreConfig::CryptoParam rekeyParam = cfgParam;
-    auto err = store.RekeyWithDetail(rekeyParam);
-    EXPECT_EQ(err.code, E_ALREADY_CLOSED);
-    auto errEx = store.RekeyExWithDetail(rekeyParam);
-    EXPECT_EQ(errEx.code, E_ALREADY_CLOSED);
+    auto err = store.Rekey(rekeyParam);
+    EXPECT_EQ(err, E_ALREADY_CLOSED);
+    auto errEx = store.RekeyEx(rekeyParam);
+    EXPECT_EQ(errEx, E_ALREADY_CLOSED);
 }
 

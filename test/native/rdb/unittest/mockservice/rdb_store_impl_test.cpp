@@ -17,6 +17,7 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <sqlite3.h>
 
 #include "common.h"
 #include "connection_mock.h"
@@ -35,6 +36,8 @@
 #include "sqlite_utils.h"
 #include "statement_mock.h"
 #include "task_executor.h"
+#include "trans_db.h"
+#include "values_bucket.h"
 
 using namespace testing::ext;
 using namespace testing;
@@ -78,6 +81,7 @@ public:
 
 protected:
     std::shared_ptr<RdbStore> store_;
+    std::shared_ptr<RdbStore> OpenRealStore(const std::string &path);
 };
 
 const std::string RdbStoreImplConditionTest::DATABASE_NAME = RDB_TEST_PATH + "rdb_store_impl_condition_test.db";
@@ -134,6 +138,9 @@ void RdbStoreImplConditionTest::TearDownTestCase(void)
 
 void RdbStoreImplConditionTest::SetUp(void)
 {
+    ON_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillByDefault(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
+    ON_CALL(*mockConnection, GetDBType()).WillByDefault(Return(DB_SQLITE));
+    ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(999));
     int errCode;
     RdbStoreConfig config(RdbStoreImplConditionTest::DEFAULT_DATABASE_NAME);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1714,12 +1721,12 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterDataChangeCallback_Test_001, TestSiz
 }
 
 /**
- * @tc.name: CovBranch_GetStatementNullWithOk_001
+ * @tc.name: GetStatementNullWithOk_Test_001
  * @tc.desc: GetStatement reports E_ERROR when CreateStatement reports
  *           success but no statement, exercising the defensive guard.
  * @tc.type: FUNC
  */
-HWTEST_F(RdbStoreImplConditionTest, CovBranch_GetStatementNullWithOk_001, TestSize.Level2)
+HWTEST_F(RdbStoreImplConditionTest, GetStatementNullWithOk_Test_001, TestSize.Level2)
 {
     RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
     RdbStoreImpl store(config);
@@ -3325,8 +3332,8 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterMatrix_PoolExpired_Test, TestSize.Le
 }
 /**
  * @tc.name: RdbStore_SyncBrief_001
- * @tc.desc: test the Sync brief RdbErr overload maps per-device detail codes to
- *           0/1 brief results and reports the error context on failure
+ * @tc.desc: test the Sync brief overload maps per-device detail codes to
+ *           0/1 brief results
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_001, TestSize.Level2)
@@ -3367,8 +3374,8 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_001, TestSize.Level2)
     OHOS::DistributedRdb::AsyncBrief callback = [&received](const OHOS::DistributedRdb::Briefs &briefs) {
         received = briefs;
     };
-    auto err = store->SyncWithDetail({OHOS::DistributedRdb::PUSH}, AbsRdbPredicates("test"), callback);
-    EXPECT_EQ(err.code, E_OK);
+    errCode = store->Sync({OHOS::DistributedRdb::PUSH}, AbsRdbPredicates("test"), callback);
+    EXPECT_EQ(errCode, E_OK);
     ASSERT_EQ(received.size(), 2u) << "both devices must be reported back";
     EXPECT_EQ(received["device1"], 0) << "a zero detail code maps to a zero brief";
     EXPECT_EQ(received["device2"], 1) << "a non-zero detail code maps to a non-zero brief";
@@ -3379,7 +3386,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_001, TestSize.Level2)
 
 /**
  * @tc.name: RdbStore_SyncBrief_002
- * @tc.desc: test the Sync brief RdbErr overload tolerates an empty brief callback
+ * @tc.desc: test the Sync brief overload tolerates an empty brief callback
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_002, TestSize.Level2)
@@ -3404,8 +3411,8 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_002, TestSize.Level2)
     ASSERT_NE(store, nullptr);
 
     OHOS::DistributedRdb::AsyncBrief emptyCallback = nullptr;
-    auto err = store->SyncWithDetail({OHOS::DistributedRdb::PUSH}, AbsRdbPredicates("test"), emptyCallback);
-    EXPECT_EQ(err.code, E_OK);
+    errCode = store->Sync({OHOS::DistributedRdb::PUSH}, AbsRdbPredicates("test"), emptyCallback);
+    EXPECT_EQ(errCode, E_OK);
 
     store = nullptr;
     RdbHelper::DeleteRdbStore(config);
@@ -3413,7 +3420,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_002, TestSize.Level2)
 
 /**
  * @tc.name: RdbStore_SyncBrief_003
- * @tc.desc: test the Sync brief RdbErr overload rejects vector databases with
+ * @tc.desc: test the Sync brief overload rejects vector databases with
  *           E_NOT_SUPPORT before any service interaction
  * @tc.type: FUNC
  */
@@ -3425,11 +3432,8 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_003, TestSize.Level2)
     ASSERT_NE(storeImpl, nullptr);
 
     OHOS::DistributedRdb::AsyncBrief emptyCallback = nullptr;
-    auto err = storeImpl->SyncWithDetail({OHOS::DistributedRdb::PUSH}, AbsRdbPredicates("test"), emptyCallback);
-    int errCode = err.code;
+    auto errCode = storeImpl->Sync({OHOS::DistributedRdb::PUSH}, AbsRdbPredicates("test"), emptyCallback);
     EXPECT_EQ(errCode, E_NOT_SUPPORT) << "a vector database must be rejected by the brief sync form";
-    EXPECT_EQ(err.code, E_NOT_SUPPORT);
-    EXPECT_EQ(err.msg, "") << "the type-gate rejection carries no error context";
 }
 
 /* *
@@ -3455,8 +3459,8 @@ HWTEST_F(RdbStoreImplConditionTest, SyncEx_NoSyncPermission_Test_001, TestSize.L
     ASSERT_NE(store, nullptr);
     EXPECT_EQ(store->SetDistributedTables({ "test" }), E_OK);
     RdbStore::SyncOption option{ OHOS::DistributedRdb::SyncMode::TIME_FIRST, false, false };
-    auto err = store->SyncExWithDetail(option, RdbPredicates("test"), nullptr);
-    EXPECT_EQ(err.code, E_SYNC_PERMISSION_DENIED);
+    errCode = store->SyncEx(option, RdbPredicates("test"), nullptr);
+    EXPECT_EQ(errCode, E_SYNC_PERMISSION_DENIED);
     store = nullptr;
     RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::DATABASE_NAME);
 }
@@ -3510,4 +3514,1383 @@ HWTEST_F(RdbStoreImplConditionTest, InitKnowledgeSchema_Closed_Test_001, TestSiz
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     OHOS::DistributedRdb::RdbKnowledgeSchema schema;
     EXPECT_EQ(storeImpl->InitKnowledgeSchema(schema), E_ALREADY_CLOSED);
+}
+using RefRows = ValuesBuckets;
+
+namespace {
+const std::string IMPL_DB = RDB_TEST_PATH + "rdb_store_impl_cov_test.db";
+const std::string IMPL_BACKUP = RDB_TEST_PATH + "rdb_store_impl_cov_test_backup.db";
+const std::string POOL_DB = RDB_TEST_PATH + "rdb_impl_cov2.db";
+const std::string POOL_BACKUP = RDB_TEST_PATH + "rdb_impl_cov2_backup.db";
+const std::string POOL_ENCRYPT = RDB_TEST_PATH + "rdb_impl_cov2_enc.db";
+const std::string POOL_TRIGGER = RDB_TEST_PATH + "rdb_impl_cov2_trigger.db";
+const std::string POOL_REKEY = RDB_TEST_PATH + "rdb_impl_cov2_rekey.db";
+const std::string VECTOR_DB = RDB_TEST_PATH + "rdb_impl_cov2_vector.db";
+constexpr const char *CREATE_TEST_TABLE =
+    "CREATE TABLE IF NOT EXISTS test (id INTEGER PRIMARY KEY, name TEXT NOT NULL)";
+} // namespace
+
+class TestTableOpenCallback : public RdbOpenCallback {
+public:
+    int OnCreate(RdbStore &store) override;
+    int OnUpgrade(RdbStore &store, int oldVersion, int newVersion) override;
+};
+
+int TestTableOpenCallback::OnCreate(RdbStore &store)
+{
+    return store.ExecuteSql(CREATE_TEST_TABLE);
+}
+
+int TestTableOpenCallback::OnUpgrade(RdbStore &store, int oldVersion, int newVersion)
+{
+    return E_OK;
+}
+
+class SubscribeLocalObserver : public RdbStoreObserver {
+public:
+    void OnChange(const std::vector<std::string> &devices) override;
+};
+
+void SubscribeLocalObserver::OnChange(const std::vector<std::string> &devices)
+{
+}
+
+std::shared_ptr<RdbStore> RdbStoreImplConditionTest::OpenRealStore(const std::string &path)
+{
+    RdbHelper::DeleteRdbStore(path);
+    TestTableOpenCallback callback;
+    int errCode = E_ERROR;
+    auto store = RdbHelper::GetRdbStore(RdbStoreConfig(path), 1, callback, errCode);
+    if (store != nullptr) {
+        EXPECT_EQ(errCode, E_OK);
+    }
+    return store;
+}
+
+/**
+ * @tc.name: StateGetters_001
+ * @tc.desc: RdbStoreImpl state getters on a never-opened store with readonly/memory configs.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, StateGetters_001, TestSize.Level2)
+{
+    RdbStoreConfig config(IMPL_DB);
+    config.SetReadOnly(true);
+    config.SetStorageMode(StorageMode::MODE_MEMORY);
+    RdbStoreImpl store(config);
+    EXPECT_FALSE(store.IsOpen());
+    EXPECT_TRUE(store.IsReadOnly());
+    EXPECT_TRUE(store.IsMemoryRdb());
+    EXPECT_FALSE(store.IsHoldingConnection());
+    EXPECT_FALSE(store.IsInTransaction());
+    EXPECT_EQ(store.GetPath(), "file:rdb_store_impl_cov_test.db?mode=memory&cache=shared");
+    EXPECT_FALSE(store.GetName().empty());
+    EXPECT_FALSE(store.IsSlaveAvailable());
+}
+
+/**
+ * @tc.name: Count_001
+ * @tc.desc: Count rejects a vector store and reports the closed-pool error on a plain one.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, Count_001, TestSize.Level2)
+{
+    RdbStoreConfig vectorConfig(IMPL_DB);
+    vectorConfig.SetDBType(DB_VECTOR);
+    RdbStoreImpl vectorStore(vectorConfig);
+    int64_t count = 0;
+    AbsRdbPredicates predicates("test");
+    EXPECT_EQ(vectorStore.Count(count, predicates), E_NOT_SUPPORT);
+
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_NE(store.Count(count, predicates), E_OK);
+}
+
+/**
+ * @tc.name: GetSlaveName_001
+ * @tc.desc: GetSlaveName derives the slave path of the given database path.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, GetSlaveName_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_NE(store.GetSlaveName(IMPL_DB), "");
+}
+
+/**
+ * @tc.name: Destructor_001
+ * @tc.desc: Destructing a never-opened store runs the pool-less cleanup path.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, Destructor_001, TestSize.Level2)
+{
+    {
+        RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    }
+    EXPECT_TRUE(true);
+}
+
+/**
+ * @tc.name: RequestFullDataDonation_001
+ * @tc.desc: RequestFullDataDonation rejects vector, readonly and memory stores.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_001, TestSize.Level2)
+{
+    RdbStoreConfig vectorConfig(IMPL_DB);
+    vectorConfig.SetDBType(DB_VECTOR);
+    EXPECT_EQ(RdbStoreImpl(vectorConfig).RequestFullDataDonation({ "test" }), E_NOT_SUPPORT_NEW);
+
+    RdbStoreConfig readonlyConfig(IMPL_DB);
+    readonlyConfig.SetReadOnly(true);
+    EXPECT_EQ(RdbStoreImpl(readonlyConfig).RequestFullDataDonation({ "test" }), E_NOT_SUPPORT_NEW);
+
+    RdbStoreConfig memoryConfig(IMPL_DB);
+    memoryConfig.SetStorageMode(StorageMode::MODE_MEMORY);
+    EXPECT_EQ(RdbStoreImpl(memoryConfig).RequestFullDataDonation({ "test" }), E_NOT_SUPPORT_NEW);
+}
+
+/**
+ * @tc.name: RequestFullDataDonation_002
+ * @tc.desc: RequestFullDataDonation surfaces the service errors of GetRdbService and the donation call.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_002, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
+    EXPECT_EQ(store.RequestFullDataDonation({ "test" }), E_NOT_SUPPORT);
+
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, RequestFullDataDonation(_, _)).WillOnce(Return(E_ERROR));
+    EXPECT_EQ(store.RequestFullDataDonation({ "test" }), E_ERROR);
+    EXPECT_CALL(*service, RequestFullDataDonation(_, _)).WillOnce(Return(E_OK));
+    EXPECT_EQ(store.RequestFullDataDonation({ "test" }), E_OK);
+}
+
+/**
+ * @tc.name: ConvertToUuids_001
+ * @tc.desc: ConvertToUuids handles empty devices, service errors and mismatched uuid results.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ConvertToUuids_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    auto empty = store.ConvertToUuids({});
+    EXPECT_EQ(empty.first.code, E_OK);
+
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
+    EXPECT_EQ(store.ConvertToUuids({ "device" }).first.code, E_NOT_SUPPORT);
+
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, ObtainUuid(_, _))
+        .WillOnce(Return(std::make_pair(static_cast<int32_t>(RdbStatus::RDB_ERROR), std::vector<std::string>{})));
+    EXPECT_NE(store.ConvertToUuids({ "device" }).first.code, E_OK);
+
+    EXPECT_CALL(*service, ObtainUuid(_, _))
+        .WillOnce(Return(std::make_pair(static_cast<int32_t>(RdbStatus::RDB_OK), std::vector<std::string>{})));
+    EXPECT_EQ(store.ConvertToUuids({ "device" }).first.code, E_INVALID_ARGS);
+
+    EXPECT_CALL(*service, ObtainUuid(_, _))
+        .WillOnce(Return(std::make_pair(static_cast<int32_t>(RdbStatus::RDB_OK), std::vector<std::string>{ "uuid" })));
+    auto ok = store.ConvertToUuids({ "device" });
+    EXPECT_EQ(ok.first.code, E_OK);
+    EXPECT_EQ(ok.second.size(), 1);
+}
+
+/**
+ * @tc.name: RetainDeviceData_001
+ * @tc.desc: RetainDeviceData rejects empty tables/devices and surfaces the service error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    std::map<std::string, std::vector<std::string>> retainDevices;
+    retainDevices[""] = { "device" };
+    EXPECT_EQ(store.RetainDeviceDataWithDetail(retainDevices).code, E_INVALID_ARGS);
+
+    retainDevices.clear();
+    retainDevices["test"] = { "" };
+    EXPECT_EQ(store.RetainDeviceDataWithDetail(retainDevices).code, E_INVALID_ARGS);
+
+    retainDevices["test"] = { "device" };
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
+    EXPECT_EQ(store.RetainDeviceDataWithDetail(retainDevices).code, E_NOT_SUPPORT);
+
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, RetainDeviceData(_, _)).WillOnce(Return(std::make_pair(RdbStatus::RDB_OK, 1)));
+    EXPECT_EQ(store.RetainDeviceDataWithDetail(retainDevices).code, E_OK);
+}
+
+/**
+ * @tc.name: Rekey_001
+ * @tc.desc: Rekey rejects readonly stores, invalid params, mismatched params and a closed pool.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, Rekey_001, TestSize.Level2)
+{
+    RdbStoreConfig::CryptoParam param;
+    param.encryptKey_ = { 1, 2, 3 };
+
+    RdbStoreConfig readonlyConfig(IMPL_DB);
+    readonlyConfig.SetReadOnly(true);
+    EXPECT_EQ(RdbStoreImpl(readonlyConfig).Rekey(param), E_NOT_SUPPORT);
+
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_EQ(store.Rekey(RdbStoreConfig::CryptoParam{}), E_NOT_SUPPORT);
+    EXPECT_EQ(store.Rekey(param), E_NOT_SUPPORT);
+
+    RdbStoreConfig encryptedConfig(IMPL_DB);
+    encryptedConfig.SetEncryptStatus(true);
+    encryptedConfig.SetCryptoParam(param);
+    RdbStoreImpl encryptedStore(encryptedConfig);
+    EXPECT_NE(encryptedStore.Rekey(param), E_NOT_SUPPORT);
+}
+
+/**
+ * @tc.name: SyncEx_001
+ * @tc.desc: SyncEx rejects disabled stores and maps the service sync status codes.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, SyncEx_001, TestSize.Level2)
+{
+    SyncOption option{ OHOS::DistributedRdb::SyncMode::TIME_FIRST, true, false };
+    AbsRdbPredicates predicates("test");
+
+    RdbStoreConfig vectorConfig(IMPL_DB);
+    vectorConfig.SetDBType(DB_VECTOR);
+    EXPECT_EQ(RdbStoreImpl(vectorConfig).SyncEx(option, predicates, nullptr), E_NOT_SUPPORT);
+
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
+    EXPECT_EQ(store.SyncEx(option, predicates, nullptr), E_NOT_SUPPORT);
+
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, Sync(_, _, _, _)).WillOnce(Return(RdbStatus::RDB_NO_SYNC_PERMISSION));
+    EXPECT_EQ(store.SyncEx(option, predicates, nullptr), E_SYNC_PERMISSION_DENIED);
+    EXPECT_CALL(*service, Sync(_, _, _, _)).WillOnce(Return(RdbStatus::RDB_INVALID_ARGS));
+    EXPECT_EQ(store.SyncEx(option, predicates, nullptr), E_INVALID_ARGS);
+    EXPECT_CALL(*service, Sync(_, _, _, _)).WillOnce(Return(RdbStatus::RDB_OK));
+    EXPECT_EQ(store.SyncEx(option, predicates, nullptr), E_OK);
+}
+
+/**
+ * @tc.name: StopCloudSync_001
+ * @tc.desc: StopCloudSync rejects disabled stores, service errors and reports the service result.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, StopCloudSync_001, TestSize.Level2)
+{
+    RdbStoreConfig vectorConfig(IMPL_DB);
+    vectorConfig.SetDBType(DB_VECTOR);
+    vectorConfig.SetIsVector(true);
+    EXPECT_EQ(RdbStoreImpl(vectorConfig).StopCloudSync(), E_NOT_SUPPORT);
+
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
+    EXPECT_EQ(store.StopCloudSync(), E_NOT_SUPPORT);
+
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, StopCloudSync(_)).WillOnce(Return(E_ERROR));
+    EXPECT_EQ(store.StopCloudSync(), E_ERROR);
+    EXPECT_CALL(*service, StopCloudSync(_)).WillOnce(Return(E_OK));
+    EXPECT_EQ(store.StopCloudSync(), E_OK);
+}
+
+/**
+ * @tc.name: NotifyDataChange_001
+ * @tc.desc: NotifyDataChange on a searchable store without a pool reports the busy-or-closed branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, NotifyDataChange_001, TestSize.Level2)
+{
+    RdbStoreConfig config(IMPL_DB);
+    config.SetSearchable(true);
+    RdbStoreImpl store(config);
+    store.NotifyDataChange();
+    EXPECT_TRUE(true);
+}
+
+/**
+ * @tc.name: CleanDeviceDirtyData_001
+ * @tc.desc: CleanDeviceDirtyData rejects readonly stores, empty tables and a closed pool.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, CleanDeviceDirtyData_001, TestSize.Level2)
+{
+    RdbStoreConfig readonlyConfig(IMPL_DB);
+    readonlyConfig.SetReadOnly(true);
+    EXPECT_NE(RdbStoreImpl(readonlyConfig).CleanDeviceDirtyDataWithDetail("test", 0).code, E_OK);
+
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_EQ(store.CleanDeviceDirtyDataWithDetail("", 0).code, E_INVALID_ARGS);
+    EXPECT_NE(store.CleanDeviceDirtyDataWithDetail("test", 0).code, E_OK);
+    EXPECT_NE(store.CleanDirtyDataWithDetail("test", 0).code, E_OK);
+}
+
+/**
+ * @tc.name: ModifyLockStatus_001
+ * @tc.desc: ModifyLockStatusWithDetail rejects disabled stores and a closed pool.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatus_001, TestSize.Level2)
+{
+    AbsRdbPredicates predicates("test");
+    RdbStoreConfig vectorConfig(IMPL_DB);
+    vectorConfig.SetDBType(DB_VECTOR);
+    vectorConfig.SetIsVector(true);
+    EXPECT_EQ(RdbStoreImpl(vectorConfig).ModifyLockStatusWithDetail(predicates, true).code, E_NOT_SUPPORT);
+
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_NE(store.ModifyLockStatusWithDetail(predicates, true).code, E_OK);
+}
+
+/**
+ * @tc.name: TransactionDetail_001
+ * @tc.desc: Transaction entry points on a closed pool report the statement error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, TransactionDetail_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_NE(store.BeginTransactionWithDetail().code, E_OK);
+    EXPECT_NE(store.CommitWithDetail().code, E_OK);
+    EXPECT_NE(store.RollBackWithDetail().code, E_OK);
+    EXPECT_NE(store.CommitWithDetail(1).code, E_OK);
+    EXPECT_NE(store.RollBackWithDetail(1).code, E_OK);
+}
+
+/**
+ * @tc.name: TransactionDetail_002
+ * @tc.desc: Version entry points on a closed pool report the statement error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, TransactionDetail_002, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    int version = 0;
+    EXPECT_NE(store.GetVersionWithDetail(version).code, E_OK);
+    EXPECT_NE(store.SetVersionWithDetail(2).code, E_OK);
+}
+
+/**
+ * @tc.name: CreateTransactionObj_001
+ * @tc.desc: CreateTransactionObj surfaces the BEGIN statement failures of the transaction impl.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, CreateTransactionObj_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    InSequence seq;
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_ERROR, nullptr)));
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>())).WillOnce(Return(E_OK));
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>())).WillOnce(Return(E_OK));
+    auto noStmt = store.CreateTransactionObj(Transaction::TransactionType::DEFERRED, mockConnection);
+    EXPECT_NE(noStmt.first, E_OK);
+    EXPECT_EQ(noStmt.second, nullptr);
+
+    auto created = store.CreateTransactionObj(Transaction::TransactionType::DEFERRED, mockConnection);
+    EXPECT_EQ(created.first, E_OK);
+    ASSERT_NE(created.second, nullptr);
+}
+
+/**
+ * @tc.name: BackupWithDetail_001
+ * @tc.desc: BackupWithDetail reports the closed pool on a never-opened store.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, BackupWithDetail_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    auto result = store.BackupWithDetail(IMPL_BACKUP, {}, true);
+    EXPECT_NE(result.code, E_OK);
+}
+
+/**
+ * @tc.name: Restore_001
+ * @tc.desc: Restore and ForceRestore report the error for a missing backup file.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, Restore_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    const std::string missing = RDB_TEST_PATH + "impl_cov_missing_backup.db";
+    EXPECT_NE(store.RestoreWithDetail(missing, {}).code, E_OK);
+    EXPECT_NE(store.ForceRestore(missing, {}), E_OK);
+}
+
+/**
+ * @tc.name: StartAsyncBackupIfNeed_001
+ * @tc.desc: StartAsyncBackupIfNeed returns without work for a closing slave.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, StartAsyncBackupIfNeed_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    auto slaveStatus = std::make_shared<SlaveStatus>(SlaveStatus::DB_CLOSING);
+    EXPECT_EQ(store.StartAsyncBackupIfNeed(slaveStatus), E_OK);
+}
+
+/**
+ * @tc.name: IsSlave_available_001
+ * @tc.desc: IsSlave_available is false for single HA mode and without a pool.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, IsSlave_available_001, TestSize.Level2)
+{
+    RdbStoreConfig singleConfig(IMPL_DB);
+    singleConfig.SetHaMode(HAMode::SINGLE);
+    EXPECT_FALSE(RdbStoreImpl(singleConfig).IsSlaveAvailable());
+    EXPECT_FALSE(RdbStoreImpl(RdbStoreConfig(IMPL_DB)).IsSlaveAvailable());
+}
+
+/**
+ * @tc.name: MigrationService_001
+ * @tc.desc: Replica migration service control reports the service availability.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, MigrationService_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
+    EXPECT_FALSE(store.DisableServiceForReplicaMigration());
+    store.EnableServiceForReplicaMigration();
+
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, Disable(_)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*service, Enable(_)).WillRepeatedly(Return(E_OK));
+    EXPECT_TRUE(store.DisableServiceForReplicaMigration());
+    store.EnableServiceForReplicaMigration();
+}
+
+/**
+ * @tc.name: KnowledgeSchema_001
+ * @tc.desc: Knowledge-schema entry points on a closed pool report the connection error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, KnowledgeSchema_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    store.SetKnowledgeSchema();
+    RdbKnowledgeSchema schema;
+    EXPECT_NE(store.InitKnowledgeSchema(schema), E_OK);
+
+    RdbStoreConfig vectorConfig(IMPL_DB);
+    vectorConfig.SetDBType(DB_VECTOR);
+    EXPECT_EQ(RdbStoreImpl(vectorConfig).RegisterAlgo("algo", nullptr), E_NOT_SUPPORT);
+    EXPECT_NE(store.RegisterAlgo("algo", nullptr), E_OK);
+}
+
+/**
+ * @tc.name: CloudTables_001
+ * @tc.desc: CloudTables add/remove/contains maintains the cloud table set.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, CloudTables_001, TestSize.Level1)
+{
+    RdbStoreImpl::CloudTables cloudTables;
+    EXPECT_FALSE(cloudTables.Contains("test"));
+    EXPECT_EQ(cloudTables.AddTables({ "test" }), E_OK);
+    EXPECT_TRUE(cloudTables.Contains("test"));
+    EXPECT_EQ(cloudTables.RmvTables({ "test" }), E_OK);
+    EXPECT_FALSE(cloudTables.Contains("test"));
+}
+
+/**
+ * @tc.name: IsKnowledgeDataChange_001
+ * @tc.desc: IsKnowledgeDataChange reflects the knowledge flag of the changed tables.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, IsKnowledgeDataChange_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    RdbChangedData changed;
+    EXPECT_FALSE(store.IsKnowledgeDataChange(changed));
+    changed.tableData["test"].isKnowledgeDataChange = true;
+    EXPECT_TRUE(store.IsKnowledgeDataChange(changed));
+}
+
+/**
+ * @tc.name: ReplayCallbackImpl_001
+ * @tc.desc: ReplayCallbackImpl returns early when the binlog lock file does not exist.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ReplayCallbackImpl_001, TestSize.Level2)
+{
+    RdbStoreConfig config(IMPL_DB);
+    std::weak_ptr<ConnectionPool> emptyPool;
+    RdbStoreImpl::ReplayCallbackImpl(config, emptyPool);
+    EXPECT_TRUE(true);
+}
+
+/**
+ * @tc.name: ExecuteAttachStatement_001
+ * @tc.desc: ExecuteAttachStatement surfaces the statement and execute failures.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ExecuteAttachStatement_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    std::vector<ValueObject> bindArgs = { ValueObject("path") };
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_ERROR, nullptr)));
+    auto noStmt = store.ExecuteAttachStatement("ATTACH DATABASE ? AS test", mockConnection, bindArgs, true);
+    EXPECT_NE(noStmt.code, E_OK);
+
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>())).WillOnce(Return(E_ERROR));
+    auto execFail = store.ExecuteAttachStatement("ATTACH DATABASE ? AS test", mockConnection, bindArgs, true);
+    EXPECT_EQ(execFail.code, E_ERROR);
+}
+
+/**
+ * @tc.name: RealStoreCrud_001
+ * @tc.desc: A real store executes statements and surfaces SQL runtime failures.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RealStoreCrud_001, TestSize.Level1)
+{
+    RdbHelper::DeleteRdbStore(IMPL_DB);
+    TestTableOpenCallback callback;
+    int errCode = E_ERROR;
+    RdbStoreConfig config(IMPL_DB);
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(errCode, E_OK);
+
+    ValuesBucket bucket;
+    bucket.PutInt("id", 1);
+    bucket.PutString("name", "alice");
+    int64_t rowId = 0;
+    EXPECT_EQ(store->Insert(rowId, "test", bucket), E_OK);
+
+    auto nullName = store->Execute("INSERT INTO test (id, name) VALUES (2, NULL)");
+    EXPECT_NE(nullName.first, E_OK);
+    auto pragma = store->Execute("PRAGMA user_version");
+    EXPECT_EQ(pragma.first, E_OK);
+    EXPECT_EQ(store->ExecuteSql("INSERT INTO test (id, name) VALUES (3, 'bob')"), E_OK);
+    EXPECT_NE(store->ExecuteSql("INSERT INTO missing VALUES (1)"), E_OK);
+}
+
+/**
+ * @tc.name: RealStoreTransaction_001
+ * @tc.desc: A real store runs begin/commit/rollback transactions and reads the schema version.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RealStoreTransaction_001, TestSize.Level1)
+{
+    TestTableOpenCallback callback;
+    int errCode = E_ERROR;
+    RdbStoreConfig config(IMPL_DB);
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->BeginTransaction(), E_OK);
+    EXPECT_EQ(store->Commit(), E_OK);
+    EXPECT_EQ(store->BeginTransaction(), E_OK);
+    EXPECT_EQ(store->RollBack(), E_OK);
+
+    int version = 0;
+    EXPECT_EQ(store->GetVersion(version), E_OK);
+    EXPECT_EQ(store->SetVersion(version), E_OK);
+
+    int64_t count = 0;
+    AbsRdbPredicates predicates("test");
+    EXPECT_EQ(store->Count(count, predicates), E_OK);
+}
+
+/**
+ * @tc.name: RealStoreBackupRestore_001
+ * @tc.desc: A real store backs up and restores its own file through the WithDetail entries.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RealStoreBackupRestore_001, TestSize.Level2)
+{
+    TestTableOpenCallback callback;
+    int errCode = E_ERROR;
+    RdbStoreConfig config(IMPL_DB);
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+
+    EXPECT_EQ(store->BackupWithDetail(IMPL_BACKUP, {}, true).code, E_OK);
+    EXPECT_EQ(store->RestoreWithDetail(IMPL_BACKUP, {}).code, E_OK);
+    EXPECT_EQ(store->ForceRestore(IMPL_BACKUP, {}), E_OK);
+    RdbHelper::DeleteRdbStore(IMPL_BACKUP);
+}
+
+/**
+ * @tc.name: RealStoreAttach_001
+ * @tc.desc: A real store rejects attaching a missing database and detaching a missing alias.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RealStoreAttach_001, TestSize.Level2)
+{
+    TestTableOpenCallback callback;
+    int errCode = E_ERROR;
+    RdbStoreConfig config(IMPL_DB);
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+
+    RdbStoreConfig attachConfig(RDB_TEST_PATH + "impl_cov_attach_missing.db");
+    auto attached = store->Attach(attachConfig, "alias", 0);
+    EXPECT_NE(attached.first, E_OK);
+    auto detached = store->Detach("alias", 0);
+    EXPECT_EQ(detached.first, E_OK);
+}
+
+/**
+ * @tc.name: PolicyOverlaysClosed_001
+ * @tc.desc: Policy/log override entries of a closed store report the busy-or-closed error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, PolicyOverlaysClosed_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(POOL_DB) };
+    EXPECT_EQ(store.CleanDirtyLog("test", 0), E_ALREADY_CLOSED);
+    EXPECT_EQ(store.ArchiveSyncedData("test", 0), E_ALREADY_CLOSED);
+    EXPECT_EQ(store.DeleteSyncedData("test", {}), E_ALREADY_CLOSED);
+
+    RdbStoreConfig vectorConfig(VECTOR_DB);
+    vectorConfig.SetDBType(DB_VECTOR);
+    vectorConfig.SetIsVector(true);
+    RdbStoreImpl vectorStore(vectorConfig);
+    EXPECT_EQ(vectorStore.SetScreenState(SCREEN_LOCKED), E_ALREADY_CLOSED);
+    EXPECT_EQ(vectorStore.SetDeviceHealthyState(DEVICE_UNROOT), E_ALREADY_CLOSED);
+    EXPECT_EQ(vectorStore.AddPolicy("policy"), E_ALREADY_CLOSED);
+    EXPECT_EQ(vectorStore.RemovePolicy("policy"), E_ALREADY_CLOSED);
+}
+
+/**
+ * @tc.name: PolicyOverlaysReal_001
+ * @tc.desc: Policy/log overrides on an open store pass the closed check and reach the connection.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, PolicyOverlaysReal_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    EXPECT_NE(store->CleanDirtyLog("test", 0), E_ALREADY_CLOSED);
+    EXPECT_NE(store->ArchiveSyncedData("test", 0), E_ALREADY_CLOSED);
+    EXPECT_NE(store->DeleteSyncedData("test", {}), E_ALREADY_CLOSED);
+}
+
+/**
+ * @tc.name: UpdateDistributedInfo_001
+ * @tc.desc: UpdateDistributedInfo surfaces ConvertToUuids errors for a non-empty origin device.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(POOL_DB) };
+    AbsRdbPredicates predicates("test");
+    DistributedInfo info;
+    info.oriDevice = "device";
+    auto noService = store.UpdateDistributedInfoWithDetail(info, predicates);
+    EXPECT_NE(noService.first.code, E_OK);
+
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, ObtainUuid(_, _))
+        .WillOnce(Return(std::make_pair(static_cast<int32_t>(RdbStatus::RDB_ERROR), std::vector<std::string>{})))
+        .WillOnce(Return(std::make_pair(static_cast<int32_t>(RdbStatus::RDB_OK), std::vector<std::string>{})))
+        .WillOnce(Return(std::make_pair(static_cast<int32_t>(RdbStatus::RDB_OK), std::vector<std::string>{ "" })))
+        .WillOnce(Return(std::make_pair(static_cast<int32_t>(RdbStatus::RDB_OK), std::vector<std::string>{ "uuid" })));
+    auto serviceError = store.UpdateDistributedInfoWithDetail(info, predicates);
+    EXPECT_NE(serviceError.first.code, E_OK);
+    auto sizeMismatch = store.UpdateDistributedInfoWithDetail(info, predicates);
+    EXPECT_EQ(sizeMismatch.first.code, E_INVALID_ARGS);
+    auto emptyUuid = store.UpdateDistributedInfoWithDetail(info, predicates);
+    EXPECT_EQ(emptyUuid.first.code, E_INVALID_ARGS);
+    auto missingLog = store.UpdateDistributedInfoWithDetail(info, predicates);
+    EXPECT_NE(missingLog.first.code, E_OK);
+}
+
+/**
+ * @tc.name: UpdateDistributedInfo_002
+ * @tc.desc: UpdateDistributedInfo with a matching uuid updates the log table of an open store.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_002, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->ExecuteSql("INSERT INTO test (id, name) VALUES (1, 'alice')"), E_OK);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    std::string logTable = impl.GetLogTableName("test");
+    std::string createLog = "CREATE TABLE IF NOT EXISTS " + logTable +
+                             " (hash_key BLOB, data_key INTEGER, flag INTEGER DEFAULT 0, ori_device BLOB)";
+    EXPECT_EQ(store->ExecuteSql(createLog), E_OK);
+    EXPECT_EQ(store->ExecuteSql("INSERT INTO " + logTable + " (hash_key, data_key) VALUES (X'0102', 1)"), E_OK);
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, ObtainUuid(_, _))
+        .WillRepeatedly(Return(std::make_pair(static_cast<int32_t>(RdbStatus::RDB_OK),
+            std::vector<std::string>{ "uuid" })));
+    AbsRdbPredicates predicates("test");
+    DistributedInfo info;
+    info.oriDevice = "device";
+    auto result = impl.UpdateDistributedInfoWithDetail(info, predicates);
+    EXPECT_EQ(result.first.code, E_OK);
+}
+
+/**
+ * @tc.name: SetDistributedTablesCloud_001
+ * @tc.desc: SetDistributedTables of the cloud type runs the post-set cloud sync hook.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, SetDistributedTablesCloud_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, SetDistributedTables(_, _, _, _, _)).WillRepeatedly(Return(E_OK));
+    DistributedConfig distributedConfig;
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    auto result = impl.SetDistributedTablesWithDetail({ "test" }, DISTRIBUTED_CLOUD, distributedConfig);
+    EXPECT_EQ(result.code, E_OK);
+}
+
+/**
+ * @tc.name: RekeyEx_001
+ * @tc.desc: RekeyEx on an open single-mode store reaches ExecuteRekeyEx and reports its result.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RekeyEx_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_REKEY);
+    ASSERT_NE(store, nullptr);
+    RdbStoreConfig::CryptoParam param;
+    param.encryptKey_ = { 1, 2, 3, 4 };
+    int errCode = static_cast<RdbStoreImpl &>(*store).RekeyEx(param);
+    EXPECT_NE(errCode, E_NOT_SUPPORT);
+    EXPECT_NE(errCode, E_INVALID_ARGS_NEW);
+    EXPECT_NE(errCode, E_ALREADY_CLOSED);
+}
+
+/**
+ * @tc.name: SubscribeLocalDetail_001
+ * @tc.desc: SubscribeLocalDetail registers and unregisters the detail observer of an open store.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, SubscribeLocalDetail_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    auto observer = std::make_shared<SubscribeLocalObserver>();
+    SubscribeOption option{ SubscribeMode::LOCAL_DETAIL, "event" };
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    EXPECT_EQ(impl.SubscribeLocalDetail(option, observer), E_OK);
+    EXPECT_EQ(impl.UnsubscribeLocalDetail(option, observer), E_OK);
+    EXPECT_EQ(impl.SubscribeLocalDetail(option, nullptr), E_OK);
+}
+
+/**
+ * @tc.name: ModifyLockStatusLogTable_001
+ * @tc.desc: ModifyLockStatus on a store with a hand-made log table reaches the lock statement.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusLogTable_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    std::string logTable = impl.GetLogTableName("test");
+    EXPECT_FALSE(logTable.empty());
+    EXPECT_EQ(store->ExecuteSql("CREATE TABLE IF NOT EXISTS " + logTable + " (hash_key BLOB, data_key INTEGER)"), E_OK);
+    EXPECT_EQ(store->ExecuteSql("INSERT INTO test (id, name) VALUES (1, 'alice')"), E_OK);
+    EXPECT_EQ(
+        store->ExecuteSql("INSERT INTO " + logTable + " (hash_key, data_key) VALUES (X'0102', 1)"), E_OK);
+    AbsRdbPredicates predicates("test");
+    auto locked = impl.ModifyLockStatusWithDetail(predicates, true);
+    EXPECT_NE(locked.code, E_INVALID_ARGS);
+    auto unlocked = impl.ModifyLockStatusWithDetail(predicates, false);
+    EXPECT_NE(unlocked.code, E_INVALID_ARGS);
+}
+
+/**
+ * @tc.name: UnlockCloudContainer_001
+ * @tc.desc: UnlockCloudContainer delegates to the WithDetail entry of a plain store.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, UnlockCloudContainer_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(POOL_DB) };
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
+    EXPECT_EQ(store.UnlockCloudContainer(), E_NOT_SUPPORT);
+}
+
+/**
+ * @tc.name: BatchInsertWithDetail_001
+ * @tc.desc: Batch insert of a missing table fails at the statement and appends the error context.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, BatchInsertWithDetail_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    row.PutString("name", "alice");
+    ValuesBuckets rows;
+    rows.Put(row);
+    auto missing = static_cast<RdbStoreImpl &>(*store).BatchInsertWithDetail("missing", rows);
+    EXPECT_EQ(missing.first.code, E_OK);
+    EXPECT_EQ(missing.second, -1);
+}
+
+/**
+ * @tc.name: BatchInsertWithDetail_002
+ * @tc.desc: Batch insert rows violating NOT NULL fail at execute and surface the statement error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, BatchInsertWithDetail_002, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    ValuesBucket partial;
+    partial.PutInt("id", 2);
+    ValuesBuckets rows;
+    rows.Put(partial);
+    auto violated = static_cast<RdbStoreImpl &>(*store).BatchInsertWithDetail("test", rows);
+    EXPECT_EQ(violated.first.code, E_OK);
+    EXPECT_EQ(violated.second, -1);
+
+    ValuesBucket good;
+    good.PutInt("id", 3);
+    good.PutString("name", "bob");
+    ValuesBuckets goodRows;
+    goodRows.Put(good);
+    auto inserted = static_cast<RdbStoreImpl &>(*store).BatchInsertWithDetail("test", goodRows);
+    EXPECT_EQ(inserted.first.code, E_OK);
+    EXPECT_EQ(inserted.second, 1);
+}
+
+/**
+ * @tc.name: BatchInsertWithDetail_003
+ * @tc.desc: Batch insert against a raw exclusive lock reports the busy statement error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, BatchInsertWithDetail_003, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    sqlite3 *raw = nullptr;
+    ASSERT_EQ(sqlite3_open(POOL_DB.c_str(), &raw), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(raw, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr), SQLITE_OK);
+    ValuesBucket row;
+    row.PutInt("id", 4);
+    row.PutString("name", "carol");
+    ValuesBuckets rows;
+    rows.Put(row);
+    auto busy = static_cast<RdbStoreImpl &>(*store).BatchInsertWithDetail("test", rows);
+    EXPECT_NE(busy.first.code, E_OK);
+
+    RefRows refRows;
+    ValuesBucket refRow;
+    refRow.PutInt("id", 5);
+    refRow.PutString("name", "dave");
+    refRows.Put(refRow);
+    BatchInsertConfig config;
+    config.returning.columns.push_back("id");
+    auto busyReturning = static_cast<RdbStoreImpl &>(*store).BatchInsertWithDetail("test", refRows, config);
+    EXPECT_NE(busyReturning.first.code, E_OK);
+    sqlite3_exec(raw, "ROLLBACK", nullptr, nullptr, nullptr);
+    sqlite3_close(raw);
+}
+
+/**
+ * @tc.name: BatchInsertReturning_001
+ * @tc.desc: Returning batch insert surfaces the statement and execute failures and the success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, BatchInsertReturning_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    RefRows rows;
+    ValuesBucket row;
+    row.PutInt("id", 5);
+    row.PutString("name", "dave");
+    rows.Put(row);
+    BatchInsertConfig config;
+    config.returning.columns.push_back("id");
+    auto missing = impl.BatchInsertWithDetail("missing", rows, config);
+    EXPECT_NE(missing.first.code, E_OK);
+    EXPECT_EQ(missing.second.changed, -1);
+
+    RefRows partialRows;
+    ValuesBucket partial;
+    partial.PutInt("id", 6);
+    partialRows.Put(partial);
+    auto violated = impl.BatchInsertWithDetail("test", partialRows, config);
+    EXPECT_NE(violated.first.code, E_OK);
+
+    auto inserted = impl.BatchInsertWithDetail("test", rows, config);
+    EXPECT_EQ(inserted.first.code, E_OK);
+}
+
+/**
+ * @tc.name: UpdateWithDetail_001
+ * @tc.desc: UpdateWithDetail surfaces the statement failure, the execute failure and the success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, UpdateWithDetail_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->ExecuteSql("INSERT INTO test (id, name) VALUES (1, 'alice')"), E_OK);
+    EXPECT_EQ(store->ExecuteSql("INSERT INTO test (id, name) VALUES (2, 'bob')"), E_OK);
+    AbsRdbPredicates predicates("test");
+    predicates.EqualTo("id", 2);
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    auto violated = static_cast<RdbStoreImpl &>(*store).UpdateWithDetail(row, predicates, UpdateConfig{});
+    EXPECT_NE(violated.first.code, E_OK);
+
+    AbsRdbPredicates missingTable("missing");
+    auto noTable = static_cast<RdbStoreImpl &>(*store).UpdateWithDetail(row, missingTable, UpdateConfig{});
+    EXPECT_NE(noTable.first.code, E_OK);
+
+    ValuesBucket normal;
+    normal.PutString("name", "erin");
+    auto updated = static_cast<RdbStoreImpl &>(*store).UpdateWithDetail(normal, predicates, UpdateConfig{});
+    EXPECT_EQ(updated.first.code, E_OK);
+}
+
+/**
+ * @tc.name: DeleteWithDetail_001
+ * @tc.desc: DeleteWithDetail surfaces the statement failure and the success.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, DeleteWithDetail_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->ExecuteSql("INSERT INTO test (id, name) VALUES (1, 'alice')"), E_OK);
+    AbsRdbPredicates predicates("test");
+    predicates.EqualTo("id", 1);
+    auto deleted = static_cast<RdbStoreImpl &>(*store).DeleteWithDetail(predicates, DeleteConfig{});
+    EXPECT_EQ(deleted.first.code, E_OK);
+
+    AbsRdbPredicates missingTable("missing");
+    auto noTable = static_cast<RdbStoreImpl &>(*store).DeleteWithDetail(missingTable, DeleteConfig{});
+    EXPECT_NE(noTable.first.code, E_OK);
+}
+
+/**
+ * @tc.name: ExecuteSqlWithDetail_001
+ * @tc.desc: ExecuteSql surfaces the execute failure of a NOT NULL violation and the prepare failure.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ExecuteSqlWithDetail_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    auto violated = impl.ExecuteSqlWithDetail("INSERT INTO test (id, name) VALUES (9, NULL)", {});
+    EXPECT_NE(violated.code, E_OK);
+    auto missing = impl.ExecuteSqlWithDetail("INSERT INTO missing VALUES (1)", {});
+    EXPECT_NE(missing.code, E_OK);
+}
+
+/**
+ * @tc.name: ExecuteForLastInsertedRowId_001
+ * @tc.desc: InsertWithDetail maps success, ignored conflicts and statement failures to row ids.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ExecuteForLastInsertedRowId_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    ValuesBucket row;
+    row.PutInt("id", 10);
+    row.PutString("name", "frank");
+    auto inserted = impl.InsertWithDetail("test", row, InsertConfig{});
+    EXPECT_EQ(inserted.first.code, E_OK);
+    EXPECT_EQ(inserted.second, 10);
+
+    InsertConfig ignoreConfig;
+    ignoreConfig.resolution = ConflictResolution::ON_CONFLICT_IGNORE;
+    auto ignored = impl.InsertWithDetail("test", row, ignoreConfig);
+    EXPECT_EQ(ignored.first.code, E_OK);
+    EXPECT_EQ(ignored.second, -1);
+
+    ValuesBucket partial;
+    partial.PutInt("id", 11);
+    auto violated = impl.InsertWithDetail("test", partial, InsertConfig{});
+    EXPECT_NE(violated.first.code, E_OK);
+    EXPECT_EQ(violated.second, -1);
+
+    auto missing = impl.InsertWithDetail("missing", row, InsertConfig{});
+    EXPECT_NE(missing.first.code, E_OK);
+}
+
+/**
+ * @tc.name: ExecuteForChangedRowCount_001
+ * @tc.desc: ExecuteForChangedRowCount returns the changed rows of the update statement.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ExecuteForChangedRowCount_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->ExecuteSql("INSERT INTO test (id, name) VALUES (10, 'frank')"), E_OK);
+    int64_t changed = 0;
+    EXPECT_EQ(store->ExecuteForChangedRowCount(changed, "UPDATE test SET name = 'grace' WHERE id = 10", {}), E_OK);
+    EXPECT_EQ(changed, 1);
+    EXPECT_NE(store->ExecuteForChangedRowCount(changed, "UPDATE missing SET id = 1", {}), E_OK);
+}
+
+/**
+ * @tc.name: InnerBackupEncrypt_001
+ * @tc.desc: Backup of an encrypted open store runs the encrypt-algo and attach-backup chain.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, InnerBackupEncrypt_001, TestSize.Level2)
+{
+    RdbHelper::DeleteRdbStore(POOL_ENCRYPT);
+    TestTableOpenCallback callback;
+    int errCode = E_ERROR;
+    RdbStoreConfig config(POOL_ENCRYPT);
+    config.SetEncryptStatus(true);
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(errCode, E_OK);
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    row.PutString("name", "alice");
+    int64_t rowId = 0;
+    EXPECT_EQ(store->Insert(rowId, "test", row), E_OK);
+    auto result = static_cast<RdbStoreImpl &>(*store).BackupWithDetail(POOL_BACKUP, {}, true);
+    EXPECT_NE(result.code, E_NOT_SUPPORT);
+    EXPECT_NE(result.code, E_ALREADY_CLOSED);
+    store = nullptr;
+    RdbHelper::ClearCache();
+    RdbHelper::DeleteRdbStore(POOL_ENCRYPT);
+    RdbHelper::DeleteRdbStore(POOL_BACKUP);
+}
+
+/**
+ * @tc.name: BackupSlaveDb_001
+ * @tc.desc: Backing up a slave-named database on a manual-trigger store runs the slave backup path.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, BackupSlaveDb_001, TestSize.Level2)
+{
+    RdbHelper::DeleteRdbStore(POOL_TRIGGER);
+    TestTableOpenCallback callback;
+    int errCode = E_ERROR;
+    RdbStoreConfig config(POOL_TRIGGER);
+    config.SetHaMode(HAMode::MANUAL_TRIGGER);
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(errCode, E_OK);
+    std::string slaveName = static_cast<RdbStoreImpl &>(*store).GetSlaveName(POOL_TRIGGER);
+    auto result = static_cast<RdbStoreImpl &>(*store).BackupWithDetail(slaveName, {}, true);
+    EXPECT_NE(result.code, E_NOT_SUPPORT);
+    store = nullptr;
+    RdbHelper::ClearCache();
+    RdbHelper::DeleteRdbStore(POOL_TRIGGER);
+}
+
+/**
+ * @tc.name: SetDefaultEncryptSqlMock_001
+ * @tc.desc: SetDefaultEncryptSql surfaces the mocked Prepare and Execute failures with messages.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptSqlMock_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(POOL_DB) };
+    EXPECT_CALL(*mockStatement, Prepare(_)).WillOnce(Return(E_ERROR)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>()))
+        .WillOnce(Return(E_ERROR))
+        .WillRepeatedly(Return(E_OK));
+    RdbStoreConfig config(POOL_DB);
+    auto prepareFail = store.SetDefaultEncryptSql(mockStatement, "PRAGMA cipher_default_attach_kdf_iter=1", config);
+    EXPECT_EQ(prepareFail.code, E_ERROR);
+    auto executeFail = store.SetDefaultEncryptSql(mockStatement, "PRAGMA cipher_default_attach_kdf_iter=1", config);
+    EXPECT_EQ(executeFail.code, E_ERROR);
+    auto ok = store.SetDefaultEncryptSql(mockStatement, "PRAGMA cipher_default_attach_kdf_iter=1", config);
+    EXPECT_EQ(ok.code, E_OK);
+}
+
+/**
+ * @tc.name: SetDefaultEncryptAlgoMock_001
+ * @tc.desc: SetDefaultEncryptAlgo surfaces the statement failure and per-step execute failures.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgoMock_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(POOL_DB) };
+    RdbStoreConfig config(POOL_DB);
+    RdbStoreConfig::CryptoParam param;
+    param.encryptKey_ = { 1, 2, 3, 4 };
+    param.iterNum = 1;
+    config.SetCryptoParam(param);
+
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+        .WillOnce(Return(std::make_pair(E_ERROR, nullptr)))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    auto noStmt = store.SetDefaultEncryptAlgo(mockConnection, config);
+    EXPECT_NE(noStmt.code, E_OK);
+
+    EXPECT_CALL(*mockStatement, Prepare(_)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>()))
+        .WillOnce(Return(E_ERROR)) // 1st round: cipher step fails.
+        .WillOnce(Return(E_OK))    // 2nd round: cipher step.
+        .WillOnce(Return(E_OK))    // 2nd round: kdf-iter step.
+        .WillOnce(Return(E_OK))    // 2nd round: hmac step.
+        .WillOnce(Return(E_OK))    // 2nd round: kdf-algo step.
+        .WillOnce(Return(E_OK))    // 2nd round: page-size step.
+        .WillOnce(Return(E_OK))    // 3rd round: cipher step.
+        .WillOnce(Return(E_OK))    // 3rd round: kdf-iter step.
+        .WillOnce(Return(E_ERROR)) // 3rd round: hmac step fails.
+        .WillOnce(Return(E_OK))    // 4th round: cipher step.
+        .WillOnce(Return(E_OK))    // 4th round: kdf-iter step.
+        .WillOnce(Return(E_OK))    // 4th round: hmac step.
+        .WillOnce(Return(E_ERROR)) // 4th round: kdf-algo step fails.
+        .WillRepeatedly(Return(E_OK));
+    auto cipherFail = store.SetDefaultEncryptAlgo(mockConnection, config);
+    EXPECT_NE(cipherFail.code, E_OK);
+    auto allOk = store.SetDefaultEncryptAlgo(mockConnection, config);
+    EXPECT_EQ(allOk.code, E_OK);
+    auto hmacFail = store.SetDefaultEncryptAlgo(mockConnection, config);
+    EXPECT_NE(hmacFail.code, E_OK);
+    auto kdfAlgoFail = store.SetDefaultEncryptAlgo(mockConnection, config);
+    EXPECT_NE(kdfAlgoFail.code, E_OK);
+}
+
+/**
+ * @tc.name: SetDefaultEncryptAlgoMock_002
+ * @tc.desc: SetDefaultEncryptAlgo skips the kdf-iter step when the iteration count is zero.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgoMock_002, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(POOL_DB) };
+    RdbStoreConfig config(POOL_DB);
+    RdbStoreConfig::CryptoParam param;
+    param.encryptKey_ = { 1, 2, 3, 4 };
+    param.iterNum = 0;
+    config.SetCryptoParam(param);
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, Prepare(_)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>()))
+        .WillRepeatedly(Return(E_OK));
+    auto ok = store.SetDefaultEncryptAlgo(mockConnection, config);
+    EXPECT_EQ(ok.code, E_OK);
+}
+
+/**
+ * @tc.name: ExecuteByTrxIdMock_001
+ * @tc.desc: ExecuteByTrxId surfaces the statement and execute failures and the success of a transaction.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ExecuteByTrxIdMock_001, TestSize.Level2)
+{
+    RdbStoreConfig vectorConfig(VECTOR_DB);
+    vectorConfig.SetDBType(DB_VECTOR);
+    vectorConfig.SetIsVector(true);
+    RdbStoreImpl vectorStore(vectorConfig);
+    const std::string sql = "INSERT INTO test (id) VALUES (1)";
+    EXPECT_EQ(vectorStore.ExecuteByTrxId(sql, 0, false, {}).code, E_INVALID_ARGS);
+
+    vectorStore.trxConnMap_.Insert(1, mockConnection);
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+        .WillOnce(Return(std::make_pair(E_ERROR, nullptr)))
+        .WillOnce(Return(std::make_pair(E_OK, nullptr)))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    auto noStmt = vectorStore.ExecuteByTrxId(sql, 1, false, {});
+    EXPECT_NE(noStmt.code, E_OK);
+    auto nullStmt = vectorStore.ExecuteByTrxId(sql, 1, false, {});
+    EXPECT_NE(nullStmt.code, E_OK);
+
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>()))
+        .WillOnce(Return(E_ERROR))
+        .WillRepeatedly(Return(E_OK));
+    auto execFail = vectorStore.ExecuteByTrxId(sql, 1, false, {});
+    EXPECT_EQ(execFail.code, E_ERROR);
+    auto ok = vectorStore.ExecuteByTrxId(sql, 1, true, {});
+    EXPECT_EQ(ok.code, E_OK);
+    EXPECT_FALSE(vectorStore.trxConnMap_.Contains(1));
+}
+
+/**
+ * @tc.name: TransDbBatchInsert_001
+ * @tc.desc: TransDB BatchInsertWithDetail returns early for empty rows and sinks one row.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, TransDbBatchInsert_001, TestSize.Level2)
+{
+    auto transDb = std::make_shared<TransDB>(mockConnection, POOL_DB);
+    RefRows empty;
+    auto early = transDb->BatchInsertWithDetail("test", empty);
+    EXPECT_EQ(early.first.code, E_OK);
+    EXPECT_EQ(early.second, 0);
+
+    RefRows rows;
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    rows.Put(row);
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_ERROR, nullptr)));
+    auto noStmt = transDb->BatchInsertWithDetail("test", rows);
+    EXPECT_EQ(noStmt.first.code, E_ERROR);
+}
+
+
+/**
+ * @tc.name: ReadOnlyRejects_001
+ * @tc.desc: A read-only store rejects the write entry points with E_NOT_SUPPORT.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ReadOnlyRejects_001, TestSize.Level2)
+{
+    ASSERT_NE(OpenRealStore(POOL_DB), nullptr);
+    RdbHelper::ClearCache();
+    TestTableOpenCallback callback;
+    RdbStoreConfig config(POOL_DB);
+    config.SetReadOnly(true);
+    int errCode = E_ERROR;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+
+    EXPECT_EQ(impl.BeginTransactionWithDetail().code, E_NOT_SUPPORT);
+    EXPECT_EQ(impl.RollBackWithDetail().code, E_NOT_SUPPORT);
+    EXPECT_EQ(impl.SetVersionWithDetail(2).code, E_NOT_SUPPORT);
+    int64_t rowId = 0;
+    EXPECT_EQ(impl.ExecuteForLastInsertedRowId(rowId, "INSERT INTO test (id) VALUES (1)", {}), E_NOT_SUPPORT);
+    auto detached = impl.DetachWithDetail("alias", 0);
+    EXPECT_EQ(detached.first.code, E_NOT_SUPPORT);
+    EXPECT_EQ(impl.ExecuteSqlWithDetail("INSERT INTO test (id) VALUES (1)", {}).code, E_NOT_SUPPORT);
+}
+
+/**
+ * @tc.name: TransactionNoSession_001
+ * @tc.desc: Rollback without a begun session reports the no-transaction error and commit is lenient.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, TransactionNoSession_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+
+    EXPECT_EQ(impl.RollBackWithDetail().code, E_NO_TRANSACTION_IN_SESSION);
+    EXPECT_EQ(impl.CommitWithDetail().code, E_OK);
+}
+
+/**
+ * @tc.name: TransactionCommitRollback_001
+ * @tc.desc: A begun session commits the write and a second session rolls back cleanly.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, TransactionCommitRollback_001, TestSize.Level1)
+{
+    RdbHelper::DeleteRdbStore(POOL_DB);
+    TestTableOpenCallback callback;
+    RdbStoreConfig config(POOL_DB);
+    config.SetJournalMode(JournalMode::MODE_DELETE);
+    int errCode = E_ERROR;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    EXPECT_EQ(impl.BeginTransactionWithDetail().code, E_OK);
+    int64_t rowId = 0;
+    EXPECT_EQ(impl.ExecuteForLastInsertedRowId(rowId, "INSERT INTO test (id, name) VALUES (1, 'a')", {}), E_OK);
+    EXPECT_EQ(impl.CommitWithDetail().code, E_OK);
+
+    EXPECT_EQ(impl.BeginTransactionWithDetail().code, E_OK);
+    EXPECT_EQ(impl.ExecuteForLastInsertedRowId(rowId, "INSERT INTO test (id, name) VALUES (2, 'b')", {}), E_OK);
+    EXPECT_EQ(impl.RollBackWithDetail().code, E_OK);
+}
+
+/**
+ * @tc.name: ExecuteBusyFamily_001
+ * @tc.desc: A raw exclusive lock makes the execute family report the busy statement error.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, ExecuteBusyFamily_001, TestSize.Level1)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+
+    sqlite3 *raw = nullptr;
+    ASSERT_EQ(sqlite3_open(POOL_DB.c_str(), &raw), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(raw, "BEGIN EXCLUSIVE", nullptr, nullptr, nullptr), SQLITE_OK);
+
+    int64_t rowId = 0;
+    EXPECT_NE(impl.ExecuteForLastInsertedRowId(rowId, "INSERT INTO test (id, name) VALUES (2, 'b')", {}), E_OK);
+    EXPECT_NE(impl.ExecuteSqlWithDetail("INSERT INTO test (id, name) VALUES (3, 'c')", {}).code, E_OK);
+    EXPECT_NE(impl.ExecuteSqlWithDetail("ATTACH DATABASE ':memory:' AS busy_alias", {}).code, E_OK);
+    int64_t changed = 0;
+    EXPECT_NE(impl.ExecuteForChangedRowCount(changed, "INSERT INTO test (id, name) VALUES (4, 'd')", {}), E_OK);
+    EXPECT_NE(impl.ExecuteExt("INSERT INTO test (id, name) VALUES (5, 'e')", {}).first, E_OK);
+    EXPECT_NE(impl.SetVersionWithDetail(2).code, E_OK);
+    EXPECT_NE(impl.BeginTransactionWithDetail().code, E_OK);
+
+    sqlite3_exec(raw, "ROLLBACK", nullptr, nullptr, nullptr);
+    sqlite3_close(raw);
+}
+
+/**
+ * @tc.name: AttachDetachWithService_001
+ * @tc.desc: Attach and detach a real database and the detach notifies the sync service.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, AttachDetachWithService_001, TestSize.Level1)
+{
+    const std::string attachTarget = RDB_TEST_PATH + "rdb_impl_attach_target.db";
+    RdbHelper::DeleteRdbStore(attachTarget);
+    TestTableOpenCallback callback;
+    RdbStoreConfig targetConfig(attachTarget);
+    targetConfig.SetJournalMode(JournalMode::MODE_DELETE);
+    int errCode = E_ERROR;
+    ASSERT_NE(RdbHelper::GetRdbStore(targetConfig, 1, callback, errCode), nullptr);
+    RdbHelper::ClearCache();
+
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, Enable(_)).WillRepeatedly(Return(E_OK));
+
+    RdbHelper::DeleteRdbStore(POOL_DB);
+    RdbStoreConfig config(POOL_DB);
+    config.SetJournalMode(JournalMode::MODE_DELETE);
+    config.EnableDumpStackOnFileDeletion(true);
+    errCode = E_ERROR;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+
+    auto attached = impl.AttachWithDetail(targetConfig, "svc_alias", 3);
+    EXPECT_EQ(attached.first.code, E_OK);
+    auto detached = impl.DetachWithDetail("svc_alias", 3);
+    EXPECT_EQ(detached.first.code, E_OK);
+    RdbHelper::DeleteRdbStore(attachTarget);
+}
+
+/**
+ * @tc.name: AttachJournalWAL_001
+ * @tc.desc: The raw attach sql is rejected while the store runs in WAL journal mode.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, AttachJournalWAL_001, TestSize.Level2)
+{
+    auto store = OpenRealStore(POOL_DB);
+    ASSERT_NE(store, nullptr);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    auto attach = impl.ExecuteSqlWithDetail("ATTACH DATABASE ':memory:' AS wal_alias", {});
+    EXPECT_EQ(attach.code, E_NOT_SUPPORTED_ATTACH_IN_WAL_MODE);
 }

@@ -3386,39 +3386,33 @@ HWTEST_F(RdbStoreImplTest, StoreImplErrMsg_003, TestSize.Level1)
 }
 
 /**
- * @tc.name: RK_ErrMsg_001
- * @tc.desc: Verify the Rekey RdbErr validation branches: an invalid crypto
- *           param reports the exact message, and a mismatched param (the store
- *           is not encrypted) fills err.code with the returned code.
+ * @tc.name: RK_Branch_001
+ * @tc.desc: Verify the Rekey validation branches: an invalid crypto param
+ *           returns E_INVALID_ARGS_NEW, and a mismatched param (the store is
+ *           not encrypted) returns E_NOT_SUPPORT.
  * @tc.type: FUNC
  */
-HWTEST_F(RdbStoreImplTest, RK_ErrMsg_001, TestSize.Level1)
+HWTEST_F(RdbStoreImplTest, RK_Branch_001, TestSize.Level1)
 {
     RdbStoreConfig::CryptoParam invalid;
     invalid.iterNum = -1;
-    auto err = store_->RekeyWithDetail(invalid);
-    int errCode = err.code;
+    auto errCode = store_->Rekey(invalid);
     EXPECT_EQ(errCode, E_INVALID_ARGS_NEW);
-    EXPECT_EQ(err.code, E_INVALID_ARGS_NEW);
-    EXPECT_EQ(err.msg, "Invalid args: crypto param is invalid");
 
-    RdbErr modeErr;
     RdbStoreConfig::CryptoParam valid;
-    modeErr = store_->RekeyWithDetail(valid);
-    errCode = modeErr.code;
+    errCode = store_->Rekey(valid);
     EXPECT_EQ(errCode, E_NOT_SUPPORT);
-    EXPECT_EQ(modeErr.code, E_NOT_SUPPORT);
 }
 
 /**
- * @tc.name: RK_ErrMsg_002
- * @tc.desc: Verify the Rekey RdbErr branch for a closed store: the pool is
- *           gone and the out-param carries E_ALREADY_CLOSED.
+ * @tc.name: RK_Branch_002
+ * @tc.desc: Verify the Rekey/RekeyEx branches for a closed store: the pool is
+ *           gone and RekeyEx returns E_ALREADY_CLOSED.
  * @tc.type: FUNC
  */
-HWTEST_F(RdbStoreImplTest, RK_ErrMsg_002, TestSize.Level1)
+HWTEST_F(RdbStoreImplTest, RK_Branch_002, TestSize.Level1)
 {
-    const std::string db = RDB_TEST_PATH + "rk_errmsg_closed.db";
+    const std::string db = RDB_TEST_PATH + "rk_branch_closed.db";
     RdbHelper::DeleteRdbStore(db);
     RdbStoreConfig config(db);
     config.SetBundleName("com.example.distributed.rdb");
@@ -3428,25 +3422,21 @@ HWTEST_F(RdbStoreImplTest, RK_ErrMsg_002, TestSize.Level1)
     ASSERT_NE(store, nullptr);
     ASSERT_EQ(E_OK, store->Release());
 
-    auto err = store->RekeyWithDetail({});
-    errCode = err.code;
+    errCode = store->Rekey({});
     EXPECT_EQ(errCode, E_NOT_SUPPORT);
-    EXPECT_EQ(err.code, E_NOT_SUPPORT);
 
-    auto exErr = store->RekeyExWithDetail({});
-    errCode = exErr.code;
+    errCode = store->RekeyEx({});
     EXPECT_EQ(errCode, E_ALREADY_CLOSED);
-    EXPECT_EQ(exErr.code, E_ALREADY_CLOSED);
     RdbHelper::DeleteRdbStore(db);
 }
 
 /**
- * @tc.name: RK_ErrMsg_003
- * @tc.desc: Verify the Rekey/RekeyEx RdbErr mode guards on a memory store:
- *           both fill err.code with E_NOT_SUPPORT.
+ * @tc.name: RK_Branch_003
+ * @tc.desc: Verify the Rekey/RekeyEx mode guards on a memory store:
+ *           both return E_NOT_SUPPORT.
  * @tc.type: FUNC
  */
-HWTEST_F(RdbStoreImplTest, RK_ErrMsg_003, TestSize.Level1)
+HWTEST_F(RdbStoreImplTest, RK_Branch_003, TestSize.Level1)
 {
     RdbStoreConfig config(DATABASE_NAME);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
@@ -3455,15 +3445,11 @@ HWTEST_F(RdbStoreImplTest, RK_ErrMsg_003, TestSize.Level1)
     auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
     ASSERT_NE(store, nullptr);
 
-    auto err = store->RekeyWithDetail({});
-    errCode = err.code;
+    errCode = store->Rekey({});
     EXPECT_EQ(errCode, E_NOT_SUPPORT);
-    EXPECT_EQ(err.code, E_NOT_SUPPORT);
 
-    auto exErr = store->RekeyExWithDetail({});
-    errCode = exErr.code;
+    errCode = store->RekeyEx({});
     EXPECT_EQ(errCode, E_NOT_SUPPORT);
-    EXPECT_EQ(exErr.code, E_NOT_SUPPORT);
     RdbHelper::DeleteRdbStore(config);
 }
 
@@ -4130,9 +4116,9 @@ HWTEST_F(RdbStoreImplTest, CovBranch_DuplicateAliasAttach_001, TestSize.Level1)
 
 /**
  * @tc.name: CovBranch_BareStoreBaseBridges_001
- * @tc.desc: Cover the RdbStore base-class bridges and WithDetail defaults: an
- *           unoverridden store must route every int API through the base
- *           bridge into the E_NOT_SUPPORT WithDetail default.
+ * @tc.desc: Cover the RdbStore base-class defaults on an unoverridden store:
+ *           SyncEx keeps the legacy 0 contract and the other int APIs keep
+ *           their failing defaults.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplTest, CovBranch_BareStoreBaseBridges_001, TestSize.Level1)
@@ -4172,7 +4158,7 @@ HWTEST_F(RdbStoreImplTest, CovBranch_BareStoreBaseBridges_001, TestSize.Level1)
     EXPECT_NE(store.CleanDeviceDirtyData("test", 0), E_OK);
     RdbStore::SyncOption option{ DistributedRdb::SyncMode::TIME_FIRST, false, false };
     EXPECT_NE(store.Sync(option, RdbPredicates("test"), [](const DistributedRdb::Briefs &) {}), E_OK);
-    EXPECT_NE(store.SyncEx(option, RdbPredicates("test"), nullptr), E_OK);
+    EXPECT_EQ(store.SyncEx(option, RdbPredicates("test"), nullptr), 0);
     EXPECT_EQ(nullptr, store.QuerySql("SELECT 1", RdbStore::Values()).get());
     EXPECT_EQ(nullptr, store.Query(RdbPredicates("test")).get());
     EXPECT_EQ(nullptr, store.QueryByStep("SELECT 1", RdbStore::Values()).get());

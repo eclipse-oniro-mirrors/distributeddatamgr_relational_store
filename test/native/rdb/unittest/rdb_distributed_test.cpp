@@ -256,8 +256,8 @@ HWTEST_F(RdbStoreDistributedTest, CovBranch_SyncExWithoutDistributedTable_001, T
     auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
     ASSERT_NE(store, nullptr);
     RdbStore::SyncOption option{ OHOS::DistributedRdb::SyncMode::TIME_FIRST, false, false };
-    auto err = store->SyncExWithDetail(option, RdbPredicates("test"), nullptr);
-    EXPECT_NE(err.code, E_OK);
+    errCode = store->SyncEx(option, RdbPredicates("test"), nullptr);
+    EXPECT_NE(errCode, E_OK);
     RdbHelper::DeleteRdbStore(dbPath);
 }
 
@@ -278,8 +278,8 @@ HWTEST_F(RdbStoreDistributedTest, CovBranch_SyncExDistributedTable_001, TestSize
     ASSERT_NE(store, nullptr);
     store->SetDistributedTablesWithDetail({ "test" });
     RdbStore::SyncOption option{ OHOS::DistributedRdb::SyncMode::TIME_FIRST, false, false };
-    auto err = store->SyncExWithDetail(option, RdbPredicates("test"), nullptr);
-    EXPECT_NE(err.code, E_OK);
+    errCode = store->SyncEx(option, RdbPredicates("test"), nullptr);
+    EXPECT_NE(errCode, E_OK);
     RdbHelper::DeleteRdbStore(dbPath);
 }
 
