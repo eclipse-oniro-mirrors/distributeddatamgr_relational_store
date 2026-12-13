@@ -788,8 +788,8 @@ void RdbStoreImpl::RequestFullDataDonationAsync(array_view<string> tables)
     ASSERT_THROW_INNER_ERROR_EXT(
         !tables.empty() && tables.size() <= TABLE_DONATION_MAX, OHOS::NativeRdb::E_INVALID_ARGS, "", RDB_DO_NOTHING);
     std::vector<std::string> tableList(tables.begin(), tables.end());
-    auto rdbErr = store->RequestFullDataDonationWithDetail(tableList);
-    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
+    int errCode = store->RequestFullDataDonation(tableList);
+    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::RetainDeviceDataAsync(map_view<string, array<string>> retainDevices)
@@ -832,8 +832,9 @@ string RdbStoreImpl::ObtainDistributedTableNameSync(string_view device, string_v
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", "");
     std::string deviceStr(device);
     std::string tableStr(table);
-    auto [rdbErr, distributedTableName] = store->ObtainDistributedTableNameWithDetail(deviceStr, tableStr);
-    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, string(""));
+    int errCode = OHOS::NativeRdb::E_ERROR;
+    std::string distributedTableName = store->ObtainDistributedTableName(deviceStr, tableStr, errCode);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", string(""));
     return distributedTableName;
 }
 
@@ -864,9 +865,9 @@ void RdbStoreImpl::Sync(SyncMode mode, weak::RdbPredicates predicates, uintptr_t
         }
         AniAsyncCall::ReturnResult(context, callbackEnv);
     };
-    auto rdbErr = store->SyncWithDetail(option, *rdbPredicateNative, nativeSyncCallback);
-    if (rdbErr.code != OHOS::NativeRdb::E_OK) {
-        context->error_ = std::make_shared<InnerError>(rdbErr.code, rdbErr.msg);
+    int errCode = store->Sync(option, *rdbPredicateNative, nativeSyncCallback);
+    if (errCode != OHOS::NativeRdb::E_OK) {
+        context->error_ = std::make_shared<InnerError>(errCode);
         AniAsyncCall::ReturnResult(context, env);
         return;
     }
@@ -900,9 +901,9 @@ void RdbStoreImpl::SyncEx(SyncMode mode, weak::RdbPredicates predicates, uintptr
         AniAsyncCall::ReturnResult(context, callbackEnv);
     };
 
-    auto rdbErr = store->SyncExWithDetail(option, *rdbPredicateNative, nativeSyncCallback);
-    if (rdbErr.code != OHOS::NativeRdb::E_OK) {
-        context->error_ = std::make_shared<InnerErrorExt>(rdbErr.code, rdbErr.msg);
+    int errCode = store->SyncEx(option, *rdbPredicateNative, nativeSyncCallback);
+    if (errCode != OHOS::NativeRdb::E_OK) {
+        context->error_ = std::make_shared<InnerErrorExt>(errCode);
         AniAsyncCall::ReturnResult(context, env);
         return;
     }
@@ -942,8 +943,8 @@ void RdbStoreImpl::CloudSyncWithProgress(SyncMode mode, callback_view<void(Progr
             }
         };
     std::vector<std::string> nativeTables;
-    auto rdbErr = store->SyncWithDetail(option, nativeTables, nativeProgressCallback);
-    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
+    int errCode = store->Sync(option, nativeTables, nativeProgressCallback);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::CloudSyncWithTable(
@@ -961,8 +962,8 @@ void RdbStoreImpl::CloudSyncWithTable(
                 holder(taiheProgress);
             }
         };
-    auto rdbErr = store->SyncWithDetail(option, nativeTables, nativeProgressCallback);
-    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
+    int errCode = store->Sync(option, nativeTables, nativeProgressCallback);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::CloudSyncWithPredicates(
@@ -982,8 +983,8 @@ void RdbStoreImpl::CloudSyncWithPredicates(
                 holder(taiheProgress);
             }
         };
-    auto rdbErr = store->SyncWithDetail(option, *rdbPredicateNative, nativeProgressCallback);
-    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
+    int errCode = store->Sync(option, *rdbPredicateNative, nativeProgressCallback);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 void RdbStoreImpl::CloudSyncWithConfig(
     CloudSyncConfig const &config, callback_view<void(ProgressDetails const &)> progress)
@@ -1018,14 +1019,14 @@ void RdbStoreImpl::CloudSyncWithConfig(
             }
         };
 
-    OHOS::NativeRdb::RdbErr rdbErr;
+    int errCode = OHOS::NativeRdb::E_OK;
     if (nativePredicates != nullptr) {
-        rdbErr = store->SyncWithDetail(option, *nativePredicates, nativeProgressCallback);
+        errCode = store->Sync(option, *nativePredicates, nativeProgressCallback);
     } else {
         std::vector<std::string> emptyTables;
-        rdbErr = store->SyncWithDetail(option, emptyTables, nativeProgressCallback);
+        errCode = store->Sync(option, emptyTables, nativeProgressCallback);
     }
-    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 ResultSet RdbStoreImpl::RemoteQuerySync(
@@ -1041,9 +1042,10 @@ ResultSet RdbStoreImpl::RemoteQuerySync(
     for (const auto &column : columns) {
         fields.push_back(std::string(column));
     }
-    auto [rdbErr, resultSetNative] = store->RemoteQueryWithDetail(std::string(device), *rdbPredicateNative, fields);
-    ASSERT_THROW_INNER_ERROR(resultSetNative != nullptr, rdbErr.code, rdbErr.msg,
-        (make_holder<ResultSetImpl, ResultSet>()));
+    errCode = OHOS::NativeRdb::E_ERROR;
+    auto resultSetNative = store->RemoteQuery(std::string(device), *rdbPredicateNative, fields, errCode);
+    ASSERT_THROW_INNER_ERROR(
+        resultSetNative != nullptr, errCode, "", (make_holder<ResultSetImpl, ResultSet>()));
     return make_holder<ResultSetImpl, ResultSet>(resultSetNative);
 }
 
@@ -1511,8 +1513,8 @@ void RdbStoreImpl::RekeySync(taihe::optional_view<ohos::data::relationalStore::C
     }
     ASSERT_THROW_INNER_ERROR(
         cryptoParamNative.IsValid(), NativeRdb::E_INVALID_ARGS_NEW, "Illegal CryptoParam.", RDB_DO_NOTHING);
-    auto rdbErr = store->RekeyWithDetail(cryptoParamNative);
-    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
+    auto errCode = store->Rekey(cryptoParamNative);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::RekeyExSync(ohos::data::relationalStore::CryptoParam const &cryptoParam)
@@ -1522,8 +1524,8 @@ void RdbStoreImpl::RekeyExSync(ohos::data::relationalStore::CryptoParam const &c
     auto cryptoParamNative = ani_rdbutils::CryptoParamToNative(cryptoParam);
     ASSERT_THROW_INNER_ERROR(
         cryptoParamNative.IsValid(), NativeRdb::E_INVALID_ARGS_NEW, "Illegal CryptoParam.", RDB_DO_NOTHING);
-    auto rdbErr = store->RekeyExWithDetail(cryptoParamNative);
-    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
+    auto errCode = store->RekeyEx(cryptoParamNative);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::StopCloudSyncPromise()

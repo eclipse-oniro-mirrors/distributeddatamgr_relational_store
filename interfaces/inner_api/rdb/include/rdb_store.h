@@ -529,12 +529,6 @@ public:
         const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns, int &errCode);
 
     /**
-     * @brief Query data on a remote device; returns {error, result} with the error context.
-     */
-    virtual std::pair<RdbErr, std::shared_ptr<ResultSet>> RemoteQueryWithDetail(
-        const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns = {});
-
-    /**
      * @brief Queries data in the database based on specified conditions.
      *
      * @param predicates Indicates the specified query condition by the instance object of {@link AbsRdbPredicates}.
@@ -820,12 +814,6 @@ public:
     virtual std::string ObtainDistributedTableName(const std::string &device, const std::string &table, int &errCode);
 
     /**
-     * @brief Get the distributed table name; returns {error, table name} with the error context.
-     */
-    virtual std::pair<RdbErr, std::string> ObtainDistributedTableNameWithDetail(
-        const std::string &device, const std::string &table);
-
-    /**
      * @brief SyncEx data between devices.
      *
      * @param device Indicates the remote device.
@@ -997,11 +985,6 @@ public:
     virtual int SetSearchable(bool isSearchable);
 
     virtual int RequestFullDataDonation(const std::vector<std::string> &tables);
-
-    /**
-     * @brief Request a full data donation; the returned RdbErr carries the error context.
-     */
-    virtual RdbErr RequestFullDataDonationWithDetail(const std::vector<std::string> &tables);
 
     virtual int CleanDirtyLog(const std::string &table, uint64_t cursor = 0);
 
@@ -1212,45 +1195,11 @@ public:
     virtual std::pair<RdbErr, std::shared_ptr<Transaction>> CreateTransactionWithDetail(int32_t type);
 
     /**
-     * @brief Re-encrypt the database; the returned RdbErr carries the error context on failure.
-     */
-    virtual RdbErr RekeyWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam);
-
-    /**
-     * @brief Re-encrypt the database (extended form); the returned RdbErr carries the error context on failure.
-     */
-    virtual RdbErr RekeyExWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam);
-
-    /**
      * @brief Set distributed tables; the returned RdbErr carries the error context on failure.
      */
     virtual RdbErr SetDistributedTablesWithDetail(const std::vector<std::string> &tables,
         int32_t type = DistributedRdb::DistributedTableType::DISTRIBUTED_DEVICE,
         const DistributedRdb::DistributedConfig &distributedConfig = { true });
-
-    /**
-     * @brief Synchronize distributed data (brief callback form); the returned RdbErr carries the error context.
-     */
-    virtual RdbErr SyncWithDetail(
-        const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async);
-
-    /**
-     * @brief Synchronize distributed data (extended brief callback form); the returned RdbErr carries it.
-     */
-    virtual RdbErr SyncExWithDetail(
-        const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback);
-
-    /**
-     * @brief Synchronize distributed tables (detail callback form); the returned RdbErr carries the context.
-     */
-    virtual RdbErr SyncWithDetail(
-        const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async);
-
-    /**
-     * @brief Synchronize distributed data (detail callback form); the returned RdbErr carries the error context.
-     */
-    virtual RdbErr SyncWithDetail(
-        const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async);
 
 };
 } // namespace OHOS::NativeRdb

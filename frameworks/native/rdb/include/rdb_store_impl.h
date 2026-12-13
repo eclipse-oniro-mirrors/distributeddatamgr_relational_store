@@ -114,8 +114,8 @@ public:
         const std::string &sql, const Values &args, const QueryConfig &config = {}) override;
     std::shared_ptr<ResultSet> QueryByStep(const std::string &sql, const Values &args, const QueryOptions &options,
         const QueryConfig &config = {}) override;
-    std::pair<RdbErr, std::shared_ptr<ResultSet>> RemoteQueryWithDetail(
-        const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns) override;
+    std::shared_ptr<ResultSet> RemoteQuery(
+        const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns, int &errCode) override;
     std::pair<int32_t, std::shared_ptr<ResultSet>> QuerySharingResource(
         const AbsRdbPredicates &predicates, const Fields &columns) override;
     std::pair<int32_t, Results> ExecuteExt(const std::string &sql, const Values &args) override;
@@ -139,8 +139,7 @@ public:
     RdbErr RetainDeviceDataWithDetail(const std::map<std::string, std::vector<std::string>> &retainDevices) override;
     std::pair<RdbErr, int32_t> UpdateDistributedInfoWithDetail(
         const DistributedRdb::DistributedInfo &distributedInfo, const AbsRdbPredicates &predicates) override;
-    std::pair<RdbErr, std::string> ObtainDistributedTableNameWithDetail(
-        const std::string &device, const std::string &table) override;
+    std::string ObtainDistributedTableName(const std::string &device, const std::string &table, int &errCode) override;
     int StopCloudSync() override;
     int Subscribe(const SubscribeOption &option, std::shared_ptr<RdbStoreObserver> observer) override;
     int UnSubscribe(const SubscribeOption &option, std::shared_ptr<RdbStoreObserver> observer) override;
@@ -150,7 +149,7 @@ public:
     int UnregisterAutoSyncCallback(std::shared_ptr<DetailProgressObserver> observer) override;
     int Notify(const std::string &event) override;
     int SetSearchable(bool isSearchable) override;
-    RdbErr RequestFullDataDonationWithDetail(const std::vector<std::string> &tables) override;
+    int RequestFullDataDonation(const std::vector<std::string> &tables) override;
     ModifyTime GetModifyTime(
         const std::string &table, const std::string &columnName, std::vector<PRIKey> &keys) override;
     int GetRebuilt(RebuiltType &rebuilt) override;
@@ -194,18 +193,14 @@ public:
     std::pair<RdbErr, int32_t> AttachWithDetail(
         const RdbStoreConfig &config, const std::string &attachName, int32_t waitTime) override;
     std::pair<RdbErr, int32_t> DetachWithDetail(const std::string &attachName, int32_t waitTime) override;
-    RdbErr RekeyWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam) override;
-    RdbErr RekeyExWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam) override;
     RdbErr SetDistributedTablesWithDetail(const std::vector<std::string> &tables, int32_t type,
         const DistributedRdb::DistributedConfig &distributedConfig) override;
-    RdbErr SyncWithDetail(
-        const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async) override;
-    RdbErr SyncExWithDetail(
-        const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback) override;
-    RdbErr SyncWithDetail(
-        const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async) override;
-    RdbErr SyncWithDetail(
-        const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async) override;
+    int Rekey(const RdbStoreConfig::CryptoParam &cryptoParam) override;
+    int RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam) override;
+    int Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async) override;
+    int SyncEx(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback) override;
+    int Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async) override;
+    int Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async) override;
 
     std::pair<RdbErr, std::shared_ptr<Transaction>> CreateTransactionWithDetail(int32_t type) override;
     std::pair<RdbErr, int64_t> InsertWithDetail(
@@ -220,9 +215,9 @@ public:
 
 private:
     bool CheckRekeyMode(const RdbStoreConfig::CryptoParam &cryptoParam);
-    RdbErr ExecuteRekey(
+    int ExecuteRekey(
         const std::shared_ptr<ConnectionPool> &pool, const RdbStoreConfig::CryptoParam &cryptoParam);
-    RdbErr ExecuteRekeyEx(
+    int ExecuteRekeyEx(
         const std::shared_ptr<ConnectionPool> &pool, const RdbStoreConfig::CryptoParam &cryptoParam);
 
 public:

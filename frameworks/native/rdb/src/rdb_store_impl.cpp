@@ -654,25 +654,28 @@ std::pair<int32_t, std::shared_ptr<ResultSet>> RdbStoreImpl::QuerySharingResourc
     return { status, resultSet };
 }
 
-std::pair<RdbErr, std::shared_ptr<ResultSet>> RdbStoreImpl::RemoteQueryWithDetail(
-    const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns)
+std::shared_ptr<ResultSet> RdbStoreImpl::RemoteQuery(
+    const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns, int &errCode)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (config_.GetDBType() == DB_VECTOR || isMemoryRdb_) {
-        return { RdbErr{ E_ERROR }, nullptr };
+        return nullptr;
     }
     std::vector<std::string> selectionArgs = predicates.GetWhereArgs();
     std::string sql = SqliteSqlBuilder::BuildQueryString(predicates, columns);
     auto [err, service] = RdbMgr::GetInstance().GetRdbService(syncerParam_);
     if (err == E_NOT_SUPPORT) {
-        return { RdbErr{ err }, nullptr };
+        errCode = err;
+        return nullptr;
     }
     if (err != E_OK) {
         LOG_ERROR("RdbStoreImpl::RemoteQuery get service failed.");
-        return { RdbErr{ err }, nullptr };
+        errCode = err;
+        return nullptr;
     }
     auto [status, resultSet] = service->RemoteQuery(syncerParam_, device, sql, selectionArgs);
-    return { RdbErr{ status }, resultSet };
+    errCode = status;
+    return resultSet;
 }
 
 void RdbStoreImpl::NotifyDataChange()
@@ -703,23 +706,23 @@ void RdbStoreImpl::NotifyDataChange()
     }
 }
 
-RdbErr RdbStoreImpl::RequestFullDataDonationWithDetail(const std::vector<std::string> &tables)
+int RdbStoreImpl::RequestFullDataDonation(const std::vector<std::string> &tables)
 {
     if (config_.GetDBType() == DB_VECTOR || isReadOnly_ || isMemoryRdb_) {
-        return RdbErr{ E_NOT_SUPPORT_NEW };
+        return E_NOT_SUPPORT_NEW;
     }
     WaitAfterOpen();
     auto [errCode, service] = RdbMgr::GetInstance().GetRdbService(syncerParam_);
     if (errCode != E_OK || service == nullptr) {
         LOG_ERROR("GetRdbService is failed, err is %{public}d.", errCode);
-        return RdbErr{ errCode };
+        return errCode;
     }
     int32_t errorCode = service->RequestFullDataDonation(syncerParam_, true);
     if (errorCode != E_OK) {
         LOG_ERROR("Fail to request full donation, error=%{public}d.", errorCode);
-        return RdbErr{ errorCode };
+        return errorCode;
     }
-    return RdbErr{ E_OK };
+    return E_OK;
 }
 
 RdbErr RdbStoreImpl::SetDistributedTablesWithDetail(
@@ -865,24 +868,24 @@ std::pair<RdbErr, int32_t> RdbStoreImpl::UpdateDistributedInfoWithDetail(
     return { err, result.changed };
 }
 
-RdbErr RdbStoreImpl::RekeyWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam)
+int RdbStoreImpl::Rekey(const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isReadOnly_ || isMemoryRdb_) {
-        return RdbErr{ E_NOT_SUPPORT };
+        return E_NOT_SUPPORT;
     }
     if (!cryptoParam.IsValid()) {
         LOG_ERROR("Invalid crypto param, name:%{public}s", SqliteUtils::Anonymous(config_.GetName()).c_str());
-        return RdbErr{ E_INVALID_ARGS_NEW, "Invalid args: crypto param is invalid" };
+        return E_INVALID_ARGS_NEW;
     }
     if (!CheckRekeyMode(cryptoParam)) {
-        return RdbErr{ E_NOT_SUPPORT };
+        return E_NOT_SUPPORT;
     }
 
     auto pool = GetPool();
     if (pool == nullptr) {
         LOG_ERROR("Database already closed.");
-        return RdbErr{ E_ALREADY_CLOSED };
+        return E_ALREADY_CLOSED;
     }
     return ExecuteRekey(pool, cryptoParam);
 }
@@ -903,7 +906,7 @@ bool RdbStoreImpl::CheckRekeyMode(const RdbStoreConfig::CryptoParam &cryptoParam
     return true;
 }
 
-RdbErr RdbStoreImpl::ExecuteRekey(const std::shared_ptr<ConnectionPool> &pool,
+int RdbStoreImpl::ExecuteRekey(const std::shared_ptr<ConnectionPool> &pool,
     const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     WaitAfterOpen();
@@ -914,7 +917,6 @@ RdbErr RdbStoreImpl::ExecuteRekey(const std::shared_ptr<ConnectionPool> &pool,
     LOG_INFO("Start rekey, name:%{public}s, IsCustomEncrypt:%{public}d. ",
         SqliteUtils::Anonymous(config_.GetName()).c_str(), config_.IsCustomEncryptParam());
     auto errCode = pool->Rekey(cryptoParam);
-    RdbErr rdbErr = errCode == E_OK ? RdbErr{} : RdbErr{ errCode, "Failed to rekey the database" };
 
     if (service != nullptr) {
         service->Enable(syncerParam_);
@@ -924,29 +926,29 @@ RdbErr RdbStoreImpl::ExecuteRekey(const std::shared_ptr<ConnectionPool> &pool,
             service->AfterOpen(syncerParam);
         }
     }
-    return rdbErr;
+    return errCode;
 }
 
-RdbErr RdbStoreImpl::RekeyExWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam)
+int RdbStoreImpl::RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (config_.GetDBType() == DB_VECTOR || isReadOnly_ || isMemoryRdb_ || config_.GetHaMode() != HAMode::SINGLE) {
-        return RdbErr{ E_NOT_SUPPORT };
+        return E_NOT_SUPPORT;
     }
     if (!cryptoParam.IsValid()) {
         LOG_ERROR("Invalid crypto param, name:%{public}s", SqliteUtils::Anonymous(config_.GetName()).c_str());
-        return RdbErr{ E_INVALID_ARGS_NEW, "Invalid args: crypto param is invalid" };
+        return E_INVALID_ARGS_NEW;
     }
 
     auto pool = GetPool();
     if (pool == nullptr) {
         LOG_ERROR("Database already closed.");
-        return RdbErr{ E_ALREADY_CLOSED };
+        return E_ALREADY_CLOSED;
     }
     return ExecuteRekeyEx(pool, cryptoParam);
 }
 
-RdbErr RdbStoreImpl::ExecuteRekeyEx(const std::shared_ptr<ConnectionPool> &pool,
+int RdbStoreImpl::ExecuteRekeyEx(const std::shared_ptr<ConnectionPool> &pool,
     const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     WaitAfterOpen();
@@ -963,7 +965,7 @@ RdbErr RdbStoreImpl::ExecuteRekeyEx(const std::shared_ptr<ConnectionPool> &pool,
     auto errCode = Connection::RekeyEx(config_, rekeyCryptoParam);
     if (errCode != E_OK) {
         pool->ReopenConns();
-        return { errCode, "Failed to rekey the database" };
+        return errCode;
     }
     config_.SetCryptoParam(rekeyCryptoParam);
     pool->ReopenConns();
@@ -980,7 +982,7 @@ RdbErr RdbStoreImpl::ExecuteRekeyEx(const std::shared_ptr<ConnectionPool> &pool,
             service->AfterOpen(syncerParam);
         }
     }
-    return RdbErr{};
+    return E_OK;
 }
 
 int RdbStoreImpl::HandleCloudSyncAfterSetDistributedTables(
@@ -1011,28 +1013,29 @@ int RdbStoreImpl::HandleCloudSyncAfterSetDistributedTables(
     return E_OK;
 }
 
-std::pair<RdbErr, std::string> RdbStoreImpl::ObtainDistributedTableNameWithDetail(
-    const std::string &device, const std::string &table)
+std::string RdbStoreImpl::ObtainDistributedTableName(const std::string &device, const std::string &table, int &errCode)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (config_.GetDBType() == DB_VECTOR || isMemoryRdb_) {
-        return { RdbErr{ E_ERROR }, "" };
+        return "";
     }
     auto [err, service] = RdbMgr::GetInstance().GetRdbService(syncerParam_);
     if (err != E_OK || service == nullptr) {
-        return { RdbErr{ err }, "" };
+        errCode = err;
+        return "";
     }
     auto tableName = service->ObtainDistributedTableName(syncerParam_, device, table);
-    return { RdbErr{ tableName.empty() ? E_ERROR : E_OK }, tableName };
+    errCode = tableName.empty() ? E_ERROR : E_OK;
+    return tableName;
 }
 
-RdbErr RdbStoreImpl::SyncWithDetail(
-    const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async)
+int RdbStoreImpl::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async)
 {
+    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (config_.GetDBType() == DB_VECTOR) {
-        return RdbErr{ E_NOT_SUPPORT };
+        return E_NOT_SUPPORT;
     }
-    return SyncWithDetail(option, predicate, [async](Details &&details) {
+    return Sync(option, predicate, [async](Details &&details) {
         Briefs briefs;
         for (auto &[key, value] : details) {
             briefs.insert_or_assign(key, value.code == 0 ? 0 : 1);
@@ -1043,14 +1046,13 @@ RdbErr RdbStoreImpl::SyncWithDetail(
     });
 }
 
-RdbErr RdbStoreImpl::SyncExWithDetail(
-    const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback)
+int RdbStoreImpl::SyncEx(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isReadOnly_ || (config_.GetDBType() == DB_VECTOR) || isMemoryRdb_) {
-        return RdbErr{ E_NOT_SUPPORT };
+        return E_NOT_SUPPORT;
     }
-    auto err = SyncWithDetail(option, predicate, [callback](Details &&details) {
+    auto errCode = Sync(option, predicate, [callback](Details &&details) {
         if (callback != nullptr) {
             BriefsEx briefsEx;
             for (auto &[key, value] : details) {
@@ -1063,27 +1065,25 @@ RdbErr RdbStoreImpl::SyncExWithDetail(
             callback(briefsEx);
         }
     });
-    if (err.code == RdbStatus::RDB_NO_SYNC_PERMISSION) {
-        return RdbErr{ E_SYNC_PERMISSION_DENIED };
+    if (errCode == RdbStatus::RDB_NO_SYNC_PERMISSION) {
+        return E_SYNC_PERMISSION_DENIED;
     }
-    if (err.code == RdbStatus::RDB_INVALID_ARGS) {
-        return RdbErr{ E_INVALID_ARGS, "Invalid args: sync parameters are invalid" };
+    if (errCode == RdbStatus::RDB_INVALID_ARGS) {
+        return E_INVALID_ARGS;
     }
-    return err;
+    return errCode;
 }
 
-RdbErr RdbStoreImpl::SyncWithDetail(
-    const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async)
+int RdbStoreImpl::Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async)
 {
-    return SyncWithDetail(option, AbsRdbPredicates(tables), async);
+    return Sync(option, AbsRdbPredicates(tables), async);
 }
 
-RdbErr RdbStoreImpl::SyncWithDetail(
-    const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async)
+int RdbStoreImpl::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isMemoryRdb_) {
-        return RdbErr{ E_NOT_SUPPORT };
+        return E_NOT_SUPPORT;
     }
     DistributedRdb::RdbService::Option rdbOption;
     rdbOption.mode = option.mode;
@@ -1094,10 +1094,7 @@ RdbErr RdbStoreImpl::SyncWithDetail(
     rdbOption.isFullSync = option.isFullSync;
     RdbRadar ret(Scene::SCENE_SYNC, __FUNCTION__, config_.GetBundleName());
     ret = InnerSync(syncerParam_, rdbOption, predicate.GetDistributedPredicates(), async);
-    if (ret != E_OK && ret != RdbStatus::RDB_NO_SYNC_PERMISSION) {
-        return RdbErr{ ret, "Failed to sync the database" };
-    }
-    return RdbErr{ ret };
+    return ret;
 }
 
 int RdbStoreImpl::InnerSync(
@@ -1516,7 +1513,7 @@ RdbErr RdbStoreImpl::GetHashKeyForLockRow(
         }
         hashKeys.push_back(std::move(hashKey));
     }
-    return RdbErr{};
+    return RdbErr{ E_OK };
 }
 
 RdbErr RdbStoreImpl::ModifyLockStatusWithDetail(const AbsRdbPredicates &predicates, bool isLock)

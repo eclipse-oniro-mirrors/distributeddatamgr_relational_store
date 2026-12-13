@@ -428,18 +428,11 @@ std::shared_ptr<ResultSet> RdbStore::QueryByStep(const AbsRdbPredicates &predica
 std::shared_ptr<ResultSet> RdbStore::RemoteQuery(
     const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns, int &errCode)
 {
-    auto [err, resultSet] = RemoteQueryWithDetail(device, predicates, columns);
-    errCode = err.code;
-    return resultSet;
-}
-
-std::pair<RdbErr, std::shared_ptr<ResultSet>> RdbStore::RemoteQueryWithDetail(
-    const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns)
-{
     (void)device;
     (void)predicates;
     (void)columns;
-    return { RdbErr{ E_NOT_SUPPORT }, nullptr };
+    errCode = E_NOT_SUPPORT;
+    return nullptr;
 }
 
 std::pair<int32_t, std::shared_ptr<ResultSet>> RdbStore::QuerySharingResource(
@@ -733,24 +726,14 @@ RdbErr RdbStore::RetainDeviceDataWithDetail(const std::map<std::string, std::vec
 
 int RdbStore::Rekey(const RdbStoreConfig::CryptoParam &cryptoParam)
 {
-    return RekeyWithDetail(cryptoParam).code;
-}
-
-RdbErr RdbStore::RekeyWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam)
-{
     (void)cryptoParam;
-    return RdbErr{ E_NOT_SUPPORT };
+    return E_NOT_SUPPORT;
 }
 
 int RdbStore::RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam)
 {
-    return RekeyExWithDetail(cryptoParam).code;
-}
-
-RdbErr RdbStore::RekeyExWithDetail(const RdbStoreConfig::CryptoParam &cryptoParam)
-{
     (void)cryptoParam;
-    return RdbErr{ E_NOT_SUPPORT };
+    return E_NOT_SUPPORT;
 }
 
 int RdbStore::Release(const ReleaseOption &option)
@@ -776,73 +759,40 @@ std::pair<RdbErr, int32_t> RdbStore::UpdateDistributedInfoWithDetail(
 
 std::string RdbStore::ObtainDistributedTableName(const std::string &device, const std::string &table, int &errCode)
 {
-    auto [err, tableName] = ObtainDistributedTableNameWithDetail(device, table);
-    errCode = err.code;
-    return tableName;
-}
-
-std::pair<RdbErr, std::string> RdbStore::ObtainDistributedTableNameWithDetail(
-    const std::string &device, const std::string &table)
-{
-    (void)device;
-    (void)table;
-    return { RdbErr{ E_NOT_SUPPORT }, table + "_" + device };
+    errCode = E_NOT_SUPPORT;
+    return table + "_" + device;
 }
 
 int RdbStore::SyncEx(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback)
 {
-    return SyncExWithDetail(option, predicate, callback).code;
-}
-
-RdbErr RdbStore::SyncExWithDetail(
-    const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback)
-{
     (void)option;
     (void)predicate;
     (void)callback;
-    return RdbErr{ E_NOT_SUPPORT };
+    return 0;
 }
 
 int RdbStore::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async)
 {
-    return SyncWithDetail(option, predicate, async).code;
-}
-
-RdbErr RdbStore::SyncWithDetail(
-    const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async)
-{
     (void)option;
     (void)predicate;
     (void)async;
-    return RdbErr{ E_NOT_SUPPORT };
+    return E_NOT_SUPPORT;
 }
 
 int RdbStore::Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async)
 {
-    return SyncWithDetail(option, tables, async).code;
-}
-
-RdbErr RdbStore::SyncWithDetail(
-    const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async)
-{
     (void)option;
     (void)tables;
     (void)async;
-    return RdbErr{ E_NOT_SUPPORT };
+    return E_NOT_SUPPORT;
 }
 
 int RdbStore::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async)
 {
-    return SyncWithDetail(option, predicate, async).code;
-}
-
-RdbErr RdbStore::SyncWithDetail(
-    const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async)
-{
     (void)option;
     (void)predicate;
     (void)async;
-    return RdbErr{ E_NOT_SUPPORT };
+    return E_NOT_SUPPORT;
 }
 
 int RdbStore::StopCloudSync()
@@ -1024,13 +974,8 @@ int RdbStore::SetSearchable(bool isSearchable)
 
 int RdbStore::RequestFullDataDonation(const std::vector<std::string> &tables)
 {
-    return RequestFullDataDonationWithDetail(tables).code;
-}
-
-RdbErr RdbStore::RequestFullDataDonationWithDetail(const std::vector<std::string> &tables)
-{
     (void)tables;
-    return RdbErr{ E_NOT_SUPPORT };
+    return E_NOT_SUPPORT;
 }
 
 std::string RdbStore::GetLogTableName(const std::string &tableName)
