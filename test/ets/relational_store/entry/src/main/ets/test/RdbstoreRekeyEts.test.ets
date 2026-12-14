@@ -568,7 +568,7 @@ export default function RdbstoreRekeysEtsTest() {
     /**
      * @tc.number testRekey
      * @tc.name testRekey0017
-     * @tc.desc transaction rekey test
+     * @tc.desc Rekey reports database busy while an exclusive transaction is active.
      */
     it('testRekey0017', 0, async () => {
       console.log(TAG + "************* testRekey0017 start *************");
@@ -583,7 +583,7 @@ export default function RdbstoreRekeysEtsTest() {
         'CREATE TABLE IF NOT EXISTS employee (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, age INTEGER)';
       await rdbStore.executeSql(SQL_CREATE_TABLE);
 
-      let transaction = await rdbStore?.createTransaction({
+      const transaction = await rdbStore.createTransaction({
         transactionType: data_relationalStore.TransactionType.EXCLUSIVE
       });
 
@@ -597,14 +597,16 @@ export default function RdbstoreRekeysEtsTest() {
           "name": "lisi",
           "age": 18,
         }
-        await transaction.insert("employee", valueBucket)
+        await transaction.insert("employee", valueBucket);
         await rdbStore.rekey(cryptoParam1);
         expect().assertFail();
-      } catch (e) {
+      } catch(e) {
         console.log("catch err: failed, err: code=" + e.code + " message=" + e.message);
         expect(String(e.code)).assertEqual(String(14800015));
-        console.log(TAG + "************* testRekey0017 end *************");
+      } finally {
+        await transaction.rollback();
       }
+      console.log(TAG + "************* testRekey0017 end *************");
     });
 
     /**
