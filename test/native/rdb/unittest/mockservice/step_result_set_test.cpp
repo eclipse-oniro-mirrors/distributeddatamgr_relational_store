@@ -41,37 +41,18 @@ const std::string SELECT_SQL = "SELECT * FROM test";
 
 class StepResultSetTest : public testing::Test {
 public:
-    static void SetUpTestCase(void);
-    static void TearDownTestCase(void);
-    void SetUp();
-    void TearDown();
-    static inline std::shared_ptr<MockConnection> mockConnection = nullptr;
-    static inline std::shared_ptr<MockStatement> mockStatement = nullptr;
+    void SetUp() override;
+    std::shared_ptr<MockConnection> mockConnection = std::make_shared<MockConnection>();
+    std::shared_ptr<MockStatement> mockStatement = std::make_shared<MockStatement>();
 
 protected:
     static StepResultSet::Time NowTime();
     static QueryOptions StepOptions();
 };
 
-void StepResultSetTest::SetUpTestCase(void)
-{
-    mockConnection = std::make_shared<MockConnection>();
-    mockStatement = std::make_shared<MockStatement>();
-}
-
-void StepResultSetTest::TearDownTestCase(void)
-{
-    mockConnection = nullptr;
-    mockStatement = nullptr;
-}
-
 void StepResultSetTest::SetUp(void)
 {
     ON_CALL(*mockConnection, GetDBType()).WillByDefault(Return(DB_SQLITE));
-}
-
-void StepResultSetTest::TearDown(void)
-{
 }
 
 StepResultSet::Time StepResultSetTest::NowTime()
@@ -91,9 +72,11 @@ QueryOptions StepResultSetTest::StepOptions()
  */
 HWTEST_F(StepResultSetTest, StepResultSetPrepare_001, TestSize.Level2)
 {
-    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_ERROR, nullptr)));
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_SQLITE_ERROR, nullptr)));
+    EXPECT_CALL(*mockConnection, GetLastErrorMsg()).WillOnce(Return("no such table: test"));
     StepResultSet resultSet(NowTime(), mockConnection, SELECT_SQL, {}, StepOptions());
-    EXPECT_EQ(resultSet.GoToNextRow(), E_ALREADY_CLOSED);
+    EXPECT_EQ(resultSet.GetWholeColumnNames().first, E_SQLITE_ERROR);
+    EXPECT_EQ(resultSet.GetLastErrorMsg(), "no such table: test");
 }
 
 /**
@@ -111,21 +94,7 @@ HWTEST_F(StepResultSetTest, StepResultSetPrepare_002, TestSize.Level2)
     EXPECT_CALL(*mockStatement, ReadOnly()).WillRepeatedly(Return(true));
     EXPECT_CALL(*mockStatement, Bind(_)).WillRepeatedly(Return(E_OK));
     StepResultSet resultSet(NowTime(), mockConnection, SELECT_SQL, {}, StepOptions());
+    EXPECT_CALL(*mockStatement, Step()).WillOnce(Return(E_OK));
     EXPECT_EQ(resultSet.GoToNextRow(), E_OK);
     EXPECT_EQ(resultSet.Close(), E_OK);
 }
-
-/**
- * @tc.name: StepResultSetDestructor_001
- * @tc.desc: The step result set destructor closes the result set.
- * @tc.type: FUNC
- */
-HWTEST_F(StepResultSetTest, StepResultSetDestructor_001, TestSize.Level2)
-{
-    {
-        StepResultSet resultSet(NowTime(), mockConnection, SELECT_SQL, {}, StepOptions());
-        EXPECT_EQ(resultSet.Close(), E_OK);
-    }
-    EXPECT_TRUE(true);
-}
-

@@ -18,17 +18,13 @@
 
 #include "transaction.h"
 
-#include "transaction_impl.h"
-
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include "common.h"
-#include "connection_mock.h"
 #include "rdb_errno.h"
 #include "rdb_predicates.h"
 #include "rdb_types.h"
-#include "statement_mock.h"
 #include "values_bucket.h"
 
 using namespace testing::ext;
@@ -61,37 +57,7 @@ std::pair<int32_t, int64_t> PlainTransaction::BatchInsert(const std::string &tab
 }
 } // namespace
 
-class TransactionTest : public testing::Test {
-public:
-    static void SetUpTestCase(void);
-    static void TearDownTestCase(void);
-    void SetUp();
-    void TearDown();
-    static inline std::shared_ptr<MockConnection> mockConnection = nullptr;
-    static inline std::shared_ptr<MockStatement> mockStatement = nullptr;
-};
-
-void TransactionTest::SetUpTestCase(void)
-{
-    mockConnection = std::make_shared<MockConnection>();
-    mockStatement = std::make_shared<MockStatement>();
-}
-
-void TransactionTest::TearDownTestCase(void)
-{
-    mockConnection = nullptr;
-    mockStatement = nullptr;
-}
-
-void TransactionTest::SetUp(void)
-{
-    ON_CALL(*mockConnection, GetDBType()).WillByDefault(Return(DB_SQLITE));
-    ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(999));
-}
-
-void TransactionTest::TearDown(void)
-{
-}
+class TransactionTest : public testing::Test {};
 
 /**
  * @tc.name: TransactionCreate_001
@@ -100,11 +66,12 @@ void TransactionTest::TearDown(void)
  */
 HWTEST_F(TransactionTest, TransactionCreate_001, TestSize.Level2)
 {
+    auto creator = Transaction::creator_;
     Transaction::RegisterCreator(nullptr);
-    auto result = Transaction::Create(Transaction::TransactionType::DEFERRED, mockConnection, TRANS_PATH, false);
+    auto result = Transaction::Create(Transaction::TransactionType::DEFERRED, nullptr, TRANS_PATH, false);
     EXPECT_EQ(result.first, E_ERROR);
     EXPECT_EQ(result.second, nullptr);
-    Transaction::RegisterCreator(TransactionImpl::Create);
+    Transaction::RegisterCreator(creator);
 }
 
 /**

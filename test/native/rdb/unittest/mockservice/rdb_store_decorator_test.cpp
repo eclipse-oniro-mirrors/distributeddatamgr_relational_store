@@ -167,10 +167,11 @@ HWTEST_F(RdbStoreDecoratorTest, DecoratorInsert_001, TestSize.Level2)
     bucket.PutInt("id", 1);
     int64_t rowId = 0;
     EXPECT_EQ(store->Insert(rowId, "test", bucket), E_SQLITE_CORRUPT);
-    EXPECT_NE(store->BatchInsert(rowId, "test", std::vector<ValuesBucket>{ bucket }), E_OK);
+    EXPECT_EQ(store->BatchInsert(rowId, "test", std::vector<ValuesBucket>{ bucket }), E_SQLITE_CORRUPT);
     ValuesBuckets rows;
     rows.Put(bucket);
-    EXPECT_NE(store->BatchInsertWithDetail("test", rows).first.code, E_OK);
+    EXPECT_EQ(store->BatchInsertWithDetail("test", rows).first.code, E_SQLITE_CORRUPT);
+    EXPECT_EQ(store->BatchInsertWithDetail("test", rows, BatchInsertConfig{}).first.code, E_SQLITE_CORRUPT);
 }
 
 /**
@@ -189,8 +190,8 @@ HWTEST_F(RdbStoreDecoratorTest, DecoratorUpdateDelete_001, TestSize.Level2)
     ValuesBucket bucket;
     bucket.PutInt("id", 1);
     AbsRdbPredicates predicates("test");
-    EXPECT_NE(store->UpdateWithDetail(bucket, predicates, UpdateConfig{}).first.code, E_OK);
-    EXPECT_NE(store->DeleteWithDetail(predicates, DeleteConfig{}).first.code, E_OK);
+    EXPECT_EQ(store->UpdateWithDetail(bucket, predicates, UpdateConfig{}).first.code, E_SQLITE_CORRUPT);
+    EXPECT_EQ(store->DeleteWithDetail(predicates, DeleteConfig{}).first.code, E_SQLITE_CORRUPT);
 }
 
 /**
@@ -228,6 +229,8 @@ HWTEST_F(RdbStoreDecoratorTest, DecoratorTransaction_001, TestSize.Level2)
     EXPECT_EQ(store->BeginTrans().first, E_SQLITE_CORRUPT);
     EXPECT_EQ(store->RollBack(), E_SQLITE_CORRUPT);
     EXPECT_EQ(store->Commit(), E_SQLITE_CORRUPT);
+    EXPECT_EQ(store->Commit(1), E_SQLITE_CORRUPT);
+    EXPECT_EQ(store->RollBack(1), E_SQLITE_CORRUPT);
     auto created = store->CreateTransaction(Transaction::TransactionType::DEFERRED);
     EXPECT_EQ(created.first, E_SQLITE_CORRUPT);
 }
@@ -376,6 +379,8 @@ HWTEST_F(RdbStoreDecoratorTest, DecoratorPassThroughTransaction_001, TestSize.Le
     EXPECT_EQ(store->RollBack(), E_OK);
     EXPECT_EQ(store->BeginTransaction(), E_OK);
     EXPECT_EQ(store->Commit(), E_OK);
+    EXPECT_EQ(store->Commit(1), E_NOT_SUPPORT);
+    EXPECT_EQ(store->RollBack(1), E_NOT_SUPPORT);
     EXPECT_EQ(store->BeginTrans().first, E_NOT_SUPPORT);
 }
 
@@ -408,3 +413,35 @@ HWTEST_F(RdbStoreDecoratorTest, DecoratorInitReentry_001, TestSize.Level2)
     EXPECT_NE(decorator.Init(1, callback, false, false), E_OK);
 }
 
+
+/**
+ * @tc.name: DecoratorBeforeInit_001
+ * @tc.desc: Before Init there is no injector. Calls must return the underlying store errors.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreDecoratorTest, DecoratorBeforeInit_001, TestSize.Level2)
+{
+    RdbStoreDecorator decorator{ RdbStoreConfig(PLAIN_DB) };
+    RdbStore &store = decorator;
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    ValuesBuckets rows;
+    rows.Put(row);
+    AbsRdbPredicates predicates("test");
+    EXPECT_EQ(store.InsertWithDetail("test", row).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.BatchInsertWithDetail("test", rows).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.BatchInsertWithDetail("test", rows, BatchInsertConfig{}).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.UpdateWithDetail(row, predicates, UpdateConfig{}).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.DeleteWithDetail(predicates, DeleteConfig{}).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.ExecuteSqlWithDetail("DELETE FROM test").code, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.ExecuteWithDetail("DELETE FROM test").first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.CreateTransaction(Transaction::DEFERRED).first, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.BeginTransaction(), E_ALREADY_CLOSED);
+    EXPECT_EQ(store.Commit(), E_ALREADY_CLOSED);
+    EXPECT_EQ(store.RollBack(), E_ALREADY_CLOSED);
+    EXPECT_EQ(store.BeginTrans().first, E_NOT_SUPPORT);
+    EXPECT_EQ(store.Commit(1), E_NOT_SUPPORT);
+    EXPECT_EQ(store.RollBack(1), E_NOT_SUPPORT);
+    EXPECT_EQ(store.BackupWithDetail(PLAIN_BACKUP, {}, true).code, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.RestoreWithDetail(PLAIN_BACKUP).code, E_ALREADY_CLOSED);
+}

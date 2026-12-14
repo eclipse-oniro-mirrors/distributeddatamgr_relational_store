@@ -15,20 +15,25 @@
 
 #include "rdb_store_impl.h"
 
+#include <dlfcn.h>
+#include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 
 #include "common.h"
 #include "connection_mock.h"
+#include "connection_pool.h"
 #include "dataobs_mgr_client_mock.h"
 #include "delay_notify.h"
 #include "grd_api_manager.h"
+#include "knowledge_schema_helper.h"
 #include "rdb_errno.h"
 #include "rdb_helper.h"
 #include "rdb_predicates.h"
 #include "rdb_manager_mock.h"
 #include "rdb_open_callback.h"
+#include "rdb_security_manager.h"
 #include "rdb_service_mock.h"
 #include "rdb_sql_statistic.h"
 #include "rdb_store_config.h"
@@ -76,11 +81,13 @@ public:
     static const std::string DEFAULT_DATABASE_NAME;
     static inline std::shared_ptr<MockRdbManager> mockRdbManagerImpl = nullptr;
     static inline std::shared_ptr<MockDataObsMgrClient> mockDataObsMgrClient = nullptr;
-    static inline std::shared_ptr<MockStatement> mockStatement = nullptr;
-    static inline std::shared_ptr<MockConnection> mockConnection = nullptr;
+    std::shared_ptr<MockStatement> mockStatement = std::make_shared<MockStatement>();
+    std::shared_ptr<MockConnection> mockConnection = std::make_shared<MockConnection>();
 
 protected:
     std::shared_ptr<RdbStore> store_;
+    std::string openedPath_;
+    void InstallMockWriter(RdbStoreImpl &store);
     std::shared_ptr<RdbStore> OpenRealStore(const std::string &path);
 };
 
@@ -122,8 +129,6 @@ void RdbStoreImplConditionTest::SetUpTestCase(void)
     BRdbManager::rdbManager = mockRdbManagerImpl;
     mockDataObsMgrClient = std::make_shared<MockDataObsMgrClient>();
     IDataObsMgrClient::dataObsMgrClient = mockDataObsMgrClient;
-    mockStatement = std::make_shared<MockStatement>();
-    mockConnection = std::make_shared<MockConnection>();
 }
 
 void RdbStoreImplConditionTest::TearDownTestCase(void)
@@ -132,8 +137,15 @@ void RdbStoreImplConditionTest::TearDownTestCase(void)
     BRdbManager::rdbManager = nullptr;
     mockDataObsMgrClient = nullptr;
     IDataObsMgrClient::dataObsMgrClient = nullptr;
-    mockStatement = nullptr;
-    mockConnection = nullptr;
+}
+
+void RdbStoreImplConditionTest::InstallMockWriter(RdbStoreImpl &store)
+{
+    ON_CALL(*mockConnection, IsWriter()).WillByDefault(Return(true));
+    auto pool = std::make_shared<ConnectionPool>(nullptr, store.config_);
+    pool->writers_.InitMembers(nullptr, 1, 1, true);
+    ASSERT_EQ(pool->writers_.AddNode(E_OK, mockConnection), E_OK);
+    store.connectionPool_ = pool;
 }
 
 void RdbStoreImplConditionTest::SetUp(void)
@@ -153,6 +165,9 @@ void RdbStoreImplConditionTest::TearDown(void)
 {
     store_ = nullptr;
     RdbHelper::ClearCache();
+    if (!openedPath_.empty()) {
+        RdbHelper::DeleteRdbStore(openedPath_);
+    }
     int errCode = RdbHelper::DeleteRdbStore(DEFAULT_DATABASE_NAME);
     EXPECT_EQ(E_OK, errCode);
     errCode = RdbHelper::DeleteRdbStore(DATABASE_NAME);
@@ -1258,6 +1273,34 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_007, TestSize.Lev
 }
 
 /**
+ * @tc.name: UpdateDistributedInfo_EmptyUuid_Test_001
+ * @tc.desc: Abnormal testCase of UpdateDistributedInfo fail the matched uuid is empty
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_EmptyUuid_Test_001, TestSize.Level2)
+{
+    std::vector<std::string> uuids{ "" };
+    auto mockRdbService = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
+    EXPECT_CALL(*mockRdbService, ObtainUuid(_, _)).WillOnce(Return(std::make_pair(E_OK, uuids)));
+    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    config.SetReadOnly(false);
+    config.SetStorageMode(StorageMode::MODE_DISK);
+    config.SetDBType(DB_SQLITE);
+    config.SetRegisterInfo(RegisterType::STORE_OBSERVER, true);
+    RdbStoreImplConditionTestOpenCallback helper;
+    int errCode = E_OK;
+    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
+    ASSERT_NE(store, nullptr) << "store is null";
+    OHOS::DistributedRdb::DistributedInfo distributedInfo;
+    distributedInfo.oriDevice = "test";
+    AbsRdbPredicates predicates("test");
+    auto [ret, result] = store->UpdateDistributedInfo(distributedInfo, predicates);
+    EXPECT_EQ(E_INVALID_ARGS, ret);
+    EXPECT_EQ(-1, result);
+}
+
+/**
  * @tc.name: UpdateDistributedInfo_Test_008
  * @tc.desc: Abnormal testCase of UpdateDistributedInfo fail flag is BUTT ORI_REMOTE
  * @tc.type: FUNC
@@ -1728,12 +1771,19 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterDataChangeCallback_Test_001, TestSiz
  */
 HWTEST_F(RdbStoreImplConditionTest, GetStatementNullWithOk_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
-    RdbStoreImpl store(config);
-    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, nullptr)));
-    auto result = store.GetStatement("SELECT 1", mockConnection);
-    EXPECT_EQ(result.second, nullptr);
-    EXPECT_NE(result.first.code, E_OK);
+    RdbStoreImpl store{ RdbStoreConfig(DATABASE_NAME) };
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+        .WillOnce(Return(std::make_pair(E_OK, nullptr)))
+        .WillOnce(Return(std::make_pair(E_SQLITE_IOERR, mockStatement)));
+    EXPECT_CALL(*mockConnection, GetLastErrorMsg()).Times(2).WillRepeatedly(Return("prepare failed"));
+    auto missing = store.GetStatement("SELECT 1", mockConnection);
+    EXPECT_EQ(missing.second, nullptr);
+    EXPECT_EQ(missing.first.code, E_ERROR);
+    EXPECT_EQ(missing.first.msg, "prepare failed");
+    auto failed = store.GetStatement("SELECT 1", mockConnection);
+    EXPECT_EQ(failed.second, nullptr);
+    EXPECT_EQ(failed.first.code, E_SQLITE_IOERR);
+    EXPECT_EQ(failed.first.msg, "prepare failed");
 }
 
 /**
@@ -3483,23 +3533,12 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteBatchInsertReturning_Busy_Test_001, T
     ValueObject bindArg(1);
     RdbStoreImpl::BatchSqlArgs sqlArgs = { { "INSERT INTO test (id) VALUES (?)", { { std::ref(bindArg) } } } };
     ReturningConfig returningConfig;
+    EXPECT_CALL(*mockStatement, GetLastErrorMsg()).WillOnce(Return("busy"));
     auto [err, result] = storeImpl->ExecuteBatchInsertReturning(
         sqlArgs, mockConnection, returningConfig, ConflictResolution::ON_CONFLICT_NONE);
     EXPECT_EQ(err.code, E_SQLITE_BUSY);
-}
-
-/* *
- * @tc.name: SetKnowledgeSchema_NoSchema_Test_001
- * @tc.desc: SetKnowledgeSchema takes the early return when no knowledge schema is
- *           configured for the store.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbStoreImplConditionTest, SetKnowledgeSchema_NoSchema_Test_001, TestSize.Level2)
-{
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
-    auto storeImpl = std::make_shared<RdbStoreImpl>(config);
-    storeImpl->SetKnowledgeSchema();
-    SUCCEED();
+    EXPECT_EQ(err.msg, "busy");
+    EXPECT_EQ(result.changed, -1);
 }
 
 /* *
@@ -3557,6 +3596,7 @@ void SubscribeLocalObserver::OnChange(const std::vector<std::string> &devices)
 
 std::shared_ptr<RdbStore> RdbStoreImplConditionTest::OpenRealStore(const std::string &path)
 {
+    openedPath_ = path;
     RdbHelper::DeleteRdbStore(path);
     TestTableOpenCallback callback;
     int errCode = E_ERROR;
@@ -3615,19 +3655,6 @@ HWTEST_F(RdbStoreImplConditionTest, GetSlaveName_001, TestSize.Level2)
 {
     RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
     EXPECT_NE(store.GetSlaveName(IMPL_DB), "");
-}
-
-/**
- * @tc.name: Destructor_001
- * @tc.desc: Destructing a never-opened store runs the pool-less cleanup path.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbStoreImplConditionTest, Destructor_001, TestSize.Level2)
-{
-    {
-        RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
-    }
-    EXPECT_TRUE(true);
 }
 
 /**
@@ -3748,7 +3775,7 @@ HWTEST_F(RdbStoreImplConditionTest, Rekey_001, TestSize.Level2)
     encryptedConfig.SetEncryptStatus(true);
     encryptedConfig.SetCryptoParam(param);
     RdbStoreImpl encryptedStore(encryptedConfig);
-    EXPECT_NE(encryptedStore.Rekey(param), E_NOT_SUPPORT);
+    EXPECT_EQ(encryptedStore.Rekey(param), E_ALREADY_CLOSED);
 }
 
 /**
@@ -3805,7 +3832,7 @@ HWTEST_F(RdbStoreImplConditionTest, StopCloudSync_001, TestSize.Level2)
 
 /**
  * @tc.name: NotifyDataChange_001
- * @tc.desc: NotifyDataChange on a searchable store without a pool reports the busy-or-closed branch.
+ * @tc.desc: Searchable stores update the tracker once per registration even if the previous update failed.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplConditionTest, NotifyDataChange_001, TestSize.Level2)
@@ -3813,8 +3840,15 @@ HWTEST_F(RdbStoreImplConditionTest, NotifyDataChange_001, TestSize.Level2)
     RdbStoreConfig config(IMPL_DB);
     config.SetSearchable(true);
     RdbStoreImpl store(config);
+    store.config_.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
     store.NotifyDataChange();
-    EXPECT_TRUE(true);
+
+    InstallMockWriter(store);
+    EXPECT_CALL(*mockConnection, UpdateTrackerMatrix(_, true)).WillOnce(Return(E_ERROR)).WillOnce(Return(E_OK));
+    store.config_.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
+    store.NotifyDataChange();
+    EXPECT_TRUE(store.config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER));
+    store.NotifyDataChange();
 }
 
 /**
@@ -3826,12 +3860,19 @@ HWTEST_F(RdbStoreImplConditionTest, CleanDeviceDirtyData_001, TestSize.Level2)
 {
     RdbStoreConfig readonlyConfig(IMPL_DB);
     readonlyConfig.SetReadOnly(true);
-    EXPECT_NE(RdbStoreImpl(readonlyConfig).CleanDeviceDirtyDataWithDetail("test", 0).code, E_OK);
+    EXPECT_EQ(RdbStoreImpl(readonlyConfig).CleanDeviceDirtyDataWithDetail("test", 0).code, E_NOT_SUPPORT);
 
     RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
     EXPECT_EQ(store.CleanDeviceDirtyDataWithDetail("", 0).code, E_INVALID_ARGS);
-    EXPECT_NE(store.CleanDeviceDirtyDataWithDetail("test", 0).code, E_OK);
-    EXPECT_NE(store.CleanDirtyDataWithDetail("test", 0).code, E_OK);
+    EXPECT_EQ(store.CleanDeviceDirtyDataWithDetail("test", 0).code, E_ALREADY_CLOSED);
+    EXPECT_EQ(store.CleanDirtyDataWithDetail("test", 0).code, E_ALREADY_CLOSED);
+
+    InstallMockWriter(store);
+    EXPECT_CALL(*mockConnection, CleanDirtyData("test", 1))
+        .WillOnce(Return(E_OK)).WillRepeatedly(Return(E_SQLITE_BUSY));
+    EXPECT_EQ(store.CleanDirtyDataWithDetail("test", 1).code, E_OK);
+    EXPECT_EQ(store.CleanDirtyDataWithDetail("test", 1).code, E_ERROR);
+    EXPECT_EQ(store.CleanDeviceDirtyDataWithDetail("test", 1).code, E_SQLITE_BUSY);
 }
 
 /**
@@ -3880,6 +3921,52 @@ HWTEST_F(RdbStoreImplConditionTest, TransactionDetail_002, TestSize.Level2)
 }
 
 /**
+ * @tc.name: TransactionPrepareFailure_001
+ * @tc.desc: Commit keeps the stack on prepare failure while rollback consumes it. Both report busy.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, TransactionPrepareFailure_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    InstallMockWriter(store);
+    auto &stack = store.GetPool()->GetTransactionStack();
+    ON_CALL(*mockConnection, GetLastErrorMsg()).WillByDefault(Return("prepare failed"));
+    for (int code : { E_DATABASE_BUSY, E_SQLITE_IOERR }) {
+        stack.emplace(0);
+        EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+            .Times(2).WillRepeatedly(Return(std::make_pair(code, nullptr)));
+        auto commit = store.CommitWithDetail();
+        EXPECT_EQ(commit.code, E_DATABASE_BUSY);
+        EXPECT_EQ(commit.msg, "prepare failed");
+        ASSERT_EQ(stack.size(), 1u);
+        auto rollback = store.RollBackWithDetail();
+        EXPECT_EQ(rollback.code, E_DATABASE_BUSY);
+        EXPECT_EQ(rollback.msg, "prepare failed");
+        EXPECT_TRUE(stack.empty());
+    }
+}
+
+/**
+ * @tc.name: RollbackExecuteFailure_001
+ * @tc.desc: Rollback propagates the statement error and message for contention and other failures.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RollbackExecuteFailure_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    InstallMockWriter(store);
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    ON_CALL(*mockStatement, GetLastErrorMsg()).WillByDefault(Return("rollback failed"));
+    for (int code : { E_SQLITE_BUSY, E_SQLITE_LOCKED, E_SQLITE_IOERR }) {
+        store.GetPool()->GetTransactionStack().emplace(0);
+        EXPECT_CALL(*mockStatement, Execute(An<const ValueObjects &>())).WillOnce(Return(code));
+        auto result = store.RollBackWithDetail();
+        EXPECT_EQ(result.code, code);
+        EXPECT_EQ(result.msg, "rollback failed");
+    }
+}
+
+/**
  * @tc.name: CreateTransactionObj_001
  * @tc.desc: CreateTransactionObj surfaces the BEGIN statement failures of the transaction impl.
  * @tc.type: FUNC
@@ -3912,6 +3999,9 @@ HWTEST_F(RdbStoreImplConditionTest, BackupWithDetail_001, TestSize.Level2)
     RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
     auto result = store.BackupWithDetail(IMPL_BACKUP, {}, true);
     EXPECT_NE(result.code, E_OK);
+    RdbStoreImpl closed{ RdbStoreConfig(IMPL_DB) };
+    EXPECT_EQ(closed.BackupSlaveDb(IMPL_BACKUP, true), E_ALREADY_CLOSED);
+    EXPECT_EQ(closed.ExchangeSlaverToMaster(), E_ALREADY_CLOSED);
 }
 
 /**
@@ -3972,22 +4062,58 @@ HWTEST_F(RdbStoreImplConditionTest, MigrationService_001, TestSize.Level2)
     store.EnableServiceForReplicaMigration();
 }
 
+namespace {
+class MockKnowledgeSchemaManager : public IKnowledgeSchemaManager {
+public:
+    MOCK_METHOD(void, Init, (const RdbStoreConfig &, const RdbKnowledgeSchema &), (override));
+    MOCK_METHOD(void, StartTask, (const std::string &, const RdbChangedData &), (override));
+    MOCK_METHOD(void, StopTask, (const std::string &), (override));
+    MOCK_METHOD(std::shared_ptr<RdbKnowledgeSchema>, GetRdbKnowledgeSchema, (const std::string &), (override));
+};
+} // namespace
+
+/**
+ * @tc.name: SetKnowledgeSchemaRetry_001
+ * @tc.desc: A closed pool or a rejected schema must not mark knowledge initialization complete.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, SetKnowledgeSchemaRetry_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    auto helper = store.GetKnowledgeSchemaHelper();
+    // The helper owns both the handle and the manager. Avoid loading the optional device plugin.
+    helper->dlHandle_ = dlopen(nullptr, RTLD_NOW);
+    ASSERT_NE(helper->dlHandle_, nullptr);
+    auto manager = std::make_unique<NiceMock<MockKnowledgeSchemaManager>>();
+    EXPECT_CALL(*manager, GetRdbKnowledgeSchema(_)).WillRepeatedly(Return(std::make_shared<RdbKnowledgeSchema>()));
+    EXPECT_CALL(*manager, Init(_, _)).Times(1);
+    helper->schemaManager_ = manager.release();
+    store.SetKnowledgeSchema();
+    EXPECT_FALSE(store.isKnowledgeSchemaReady_);
+
+    InstallMockWriter(store);
+    EXPECT_CALL(*mockConnection, SetKnowledgeSchema(_)).WillOnce(Return(E_SQLITE_BUSY)).WillOnce(Return(E_OK));
+    store.SetKnowledgeSchema();
+    EXPECT_FALSE(store.isKnowledgeSchemaReady_);
+    store.SetKnowledgeSchema();
+    EXPECT_TRUE(store.isKnowledgeSchemaReady_);
+    store.SetKnowledgeSchema();
+}
+
 /**
  * @tc.name: KnowledgeSchema_001
- * @tc.desc: Knowledge-schema entry points on a closed pool report the connection error.
+ * @tc.desc: Schema initialization propagates connection failures and succeeds on retry.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplConditionTest, KnowledgeSchema_001, TestSize.Level2)
 {
     RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
-    store.SetKnowledgeSchema();
+    InstallMockWriter(store);
     RdbKnowledgeSchema schema;
-    EXPECT_NE(store.InitKnowledgeSchema(schema), E_OK);
-
-    RdbStoreConfig vectorConfig(IMPL_DB);
-    vectorConfig.SetDBType(DB_VECTOR);
-    EXPECT_EQ(RdbStoreImpl(vectorConfig).RegisterAlgo("algo", nullptr), E_NOT_SUPPORT);
-    EXPECT_NE(store.RegisterAlgo("algo", nullptr), E_OK);
+    EXPECT_CALL(*mockConnection, SetKnowledgeSchema(_)).WillOnce(Return(E_SQLITE_BUSY)).WillOnce(Return(E_OK));
+    EXPECT_EQ(store.InitKnowledgeSchema(schema), E_SQLITE_BUSY);
+    EXPECT_EQ(store.InitKnowledgeSchema(schema), E_OK);
+    EXPECT_EQ(store.RegisterAlgo("algo", nullptr), E_NOT_SUPPORT);
 }
 
 /**
@@ -4020,16 +4146,52 @@ HWTEST_F(RdbStoreImplConditionTest, IsKnowledgeDataChange_001, TestSize.Level2)
 }
 
 /**
- * @tc.name: ReplayCallbackImpl_001
- * @tc.desc: ReplayCallbackImpl returns early when the binlog lock file does not exist.
+ * @tc.name: AttachPrepareFailure_001
+ * @tc.desc: Map a duplicate attach to E_ATTACHED_DATABASE_EXIST and preserve aliases on failed detach.
  * @tc.type: FUNC
  */
-HWTEST_F(RdbStoreImplConditionTest, ReplayCallbackImpl_001, TestSize.Level2)
+HWTEST_F(RdbStoreImplConditionTest, AttachPrepareFailure_001, TestSize.Level2)
 {
-    RdbStoreConfig config(IMPL_DB);
-    std::weak_ptr<ConnectionPool> emptyPool;
-    RdbStoreImpl::ReplayCallbackImpl(config, emptyPool);
-    EXPECT_TRUE(true);
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    InstallMockWriter(store);
+    RdbStoreConfig target(DEFAULT_DATABASE_NAME);
+    ON_CALL(*mockConnection, GetJournalMode()).WillByDefault(Return(static_cast<int>(JournalMode::MODE_DELETE)));
+    ON_CALL(*mockConnection, GetLastErrorMsg()).WillByDefault(Return("prepare failed"));
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+        .WillOnce(Return(std::make_pair(E_SQLITE_ERROR, nullptr)))
+        .WillOnce(Return(std::make_pair(E_SQLITE_IOERR, nullptr)));
+    mockConnection.reset(); // AcquireAll requires the pool to own the only reference.
+    auto attached = store.AttachWithDetail(target, "aux", 1);
+    EXPECT_EQ(attached.first.code, E_ATTACHED_DATABASE_EXIST);
+    EXPECT_FALSE(store.attachedInfo_.Contains("aux"));
+
+    store.attachedInfo_.Insert("aux", DEFAULT_DATABASE_NAME);
+    auto detached = store.DetachWithDetail("aux", 1);
+    EXPECT_EQ(detached.first.code, E_SQLITE_IOERR);
+    EXPECT_EQ(detached.first.msg, "prepare failed");
+    EXPECT_TRUE(store.attachedInfo_.Contains("aux"));
+}
+
+/**
+ * @tc.name: AttachEncrypted_001
+ * @tc.desc: Encrypted attach stops on cipher setup failure and passes the key when setup succeeds.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, AttachEncrypted_001, TestSize.Level2)
+{
+    RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
+    InstallMockWriter(store);
+    RdbStoreConfig target(DEFAULT_DATABASE_NAME);
+    const std::vector<uint8_t> key = { 1, 2, 3, 4 };
+    ON_CALL(*mockConnection, GetJournalMode()).WillByDefault(Return(static_cast<int>(JournalMode::MODE_DELETE)));
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+        .WillOnce(Return(std::make_pair(E_SQLITE_IOERR, nullptr)))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, Execute(An<const ValueObjects &>())).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*mockStatement, Execute(Matcher<const ValueObjects &>(SizeIs(3)))).WillOnce(Return(E_SQLITE_BUSY));
+    mockConnection.reset(); // Release the fixture reference before AcquireAll.
+    EXPECT_EQ(store.AttachInner(target, "aux", DEFAULT_DATABASE_NAME, key, 1).code, E_SQLITE_IOERR);
+    EXPECT_EQ(store.AttachInner(target, "aux", DEFAULT_DATABASE_NAME, key, 1).code, E_SQLITE_BUSY);
 }
 
 /**
@@ -4040,15 +4202,25 @@ HWTEST_F(RdbStoreImplConditionTest, ReplayCallbackImpl_001, TestSize.Level2)
 HWTEST_F(RdbStoreImplConditionTest, ExecuteAttachStatement_001, TestSize.Level2)
 {
     RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
-    std::vector<ValueObject> bindArgs = { ValueObject("path") };
-    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_ERROR, nullptr)));
-    auto noStmt = store.ExecuteAttachStatement("ATTACH DATABASE ? AS test", mockConnection, bindArgs, true);
-    EXPECT_NE(noStmt.code, E_OK);
+    const std::string sql = "ATTACH DATABASE ? AS test";
+    std::vector<ValueObject> args = { ValueObject("path") };
+    EXPECT_CALL(*mockConnection, CreateStatement(sql, _, _))
+        .WillOnce(Return(std::make_pair(E_SQLITE_IOERR, nullptr)))
+        .WillOnce(Return(std::make_pair(E_SQLITE_IOERR, nullptr)))
+        .WillOnce(Return(std::make_pair(E_OK, mockStatement)));
+    ON_CALL(*mockConnection, GetLastErrorMsg()).WillByDefault(Return("prepare failed"));
+    EXPECT_CALL(*mockStatement, Execute(An<const ValueObjects &>())).WillOnce(Return(E_SQLITE_BUSY));
+    EXPECT_CALL(*mockStatement, GetLastErrorMsg()).WillOnce(Return("database busy"));
 
-    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
-    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>())).WillOnce(Return(E_ERROR));
-    auto execFail = store.ExecuteAttachStatement("ATTACH DATABASE ? AS test", mockConnection, bindArgs, true);
-    EXPECT_EQ(execFail.code, E_ERROR);
+    auto plain = store.ExecuteAttachStatement(sql, mockConnection, args, false);
+    EXPECT_EQ(plain.code, E_SQLITE_IOERR);
+    EXPECT_EQ(plain.msg, "prepare failed");
+    auto forced = store.ExecuteAttachStatement(sql, mockConnection, args, true);
+    EXPECT_EQ(forced.code, E_ERROR);
+    EXPECT_EQ(forced.msg, "prepare failed");
+    auto execFail = store.ExecuteAttachStatement(sql, mockConnection, args, true);
+    EXPECT_EQ(execFail.code, E_SQLITE_BUSY);
+    EXPECT_EQ(execFail.msg, "database busy");
 }
 
 /**
@@ -4058,13 +4230,8 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteAttachStatement_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RealStoreCrud_001, TestSize.Level1)
 {
-    RdbHelper::DeleteRdbStore(IMPL_DB);
-    TestTableOpenCallback callback;
-    int errCode = E_ERROR;
-    RdbStoreConfig config(IMPL_DB);
-    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    auto store = OpenRealStore(IMPL_DB);
     ASSERT_NE(store, nullptr);
-    EXPECT_EQ(errCode, E_OK);
 
     ValuesBucket bucket;
     bucket.PutInt("id", 1);
@@ -4087,10 +4254,7 @@ HWTEST_F(RdbStoreImplConditionTest, RealStoreCrud_001, TestSize.Level1)
  */
 HWTEST_F(RdbStoreImplConditionTest, RealStoreTransaction_001, TestSize.Level1)
 {
-    TestTableOpenCallback callback;
-    int errCode = E_ERROR;
-    RdbStoreConfig config(IMPL_DB);
-    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    auto store = OpenRealStore(IMPL_DB);
     ASSERT_NE(store, nullptr);
     EXPECT_EQ(store->BeginTransaction(), E_OK);
     EXPECT_EQ(store->Commit(), E_OK);
@@ -4104,6 +4268,47 @@ HWTEST_F(RdbStoreImplConditionTest, RealStoreTransaction_001, TestSize.Level1)
     int64_t count = 0;
     AbsRdbPredicates predicates("test");
     EXPECT_EQ(store->Count(count, predicates), E_OK);
+    EXPECT_EQ(count, 0);
+
+    EXPECT_EQ(store->BeginTransaction(), E_OK);
+    EXPECT_EQ(store->BeginTransaction(), E_OK);
+    EXPECT_EQ(store->RollBack(), E_OK);
+    EXPECT_TRUE(store->IsInTransaction());
+    EXPECT_EQ(store->RollBack(), E_OK);
+    EXPECT_FALSE(store->IsInTransaction());
+}
+
+/**
+ * @tc.name: AsyncRestoreAlreadyRunning_001
+ * @tc.desc: A concurrent restore must not start a second restore task for the same replica.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, AsyncRestoreAlreadyRunning_001, TestSize.Level2)
+{
+    RdbStoreConfig config(RDB_TEST_PATH + "async_restore_busy.db");
+    config.SetHaMode(HAMode::MANUAL_TRIGGER);
+    RdbStoreImpl store(config);
+    InstallMockWriter(store);
+    const auto &path = config.GetPath();
+    auto replica = SqliteUtils::GetSlavePath(path);
+    RdbSecurityManager::KeyFiles activeRestore(path + "-async.restore");
+    ASSERT_EQ(activeRestore.Lock(false), E_OK);
+    {
+        // Use a sparse file to cross the async restore threshold without writing a large database.
+        std::ofstream file(replica, std::ios::binary);
+        file.seekp(SqliteUtils::SLAVE_ASYNC_REPAIR_CHECK_LIMIT);
+        file.put(0);
+        EXPECT_TRUE(file.good());
+    }
+    EXPECT_CALL(*mockConnection, CheckReplicaForRestore(false)).WillOnce(Return(E_OK));
+    EXPECT_CALL(*mockConnection, Restore(_, _, _, _)).Times(0);
+    auto err = store.RestoreInner(replica, {}, false, store.GetPool());
+    EXPECT_EQ(err.code, E_OK);
+    EXPECT_TRUE(SqliteUtils::IsSlaveRestoring(path));
+
+    EXPECT_EQ(SqliteUtils::SetSlaveRestoring(path, false), E_OK);
+    EXPECT_EQ(activeRestore.DestroyLock(), E_OK);
+    EXPECT_EQ(remove(replica.c_str()), 0);
 }
 
 /**
@@ -4113,15 +4318,27 @@ HWTEST_F(RdbStoreImplConditionTest, RealStoreTransaction_001, TestSize.Level1)
  */
 HWTEST_F(RdbStoreImplConditionTest, RealStoreBackupRestore_001, TestSize.Level2)
 {
-    TestTableOpenCallback callback;
-    int errCode = E_ERROR;
-    RdbStoreConfig config(IMPL_DB);
-    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    auto store = OpenRealStore(IMPL_DB);
     ASSERT_NE(store, nullptr);
+    ASSERT_EQ(store->BackupWithDetail(IMPL_BACKUP, {}, true).code, E_OK);
+    auto &impl = static_cast<RdbStoreImpl &>(*store);
+    auto pool = impl.GetPool();
+    ASSERT_NE(pool, nullptr);
+    auto writer = pool->AcquireConnection(false);
+    ASSERT_NE(writer, nullptr);
+    auto service = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, service)));
+    EXPECT_CALL(*service, Disable(_)).Times(3);
+    EXPECT_CALL(*service, Enable(_)).Times(3);
+    EXPECT_CALL(*service, AfterOpen(_)).Times(2);
 
-    EXPECT_EQ(store->BackupWithDetail(IMPL_BACKUP, {}, true).code, E_OK);
+    auto busy = store->RestoreWithDetail(IMPL_BACKUP, {});
+    EXPECT_EQ(busy.code, E_ERROR);
+    EXPECT_EQ(busy.msg, "Failed to change db file for restore");
+    writer.reset();
     EXPECT_EQ(store->RestoreWithDetail(IMPL_BACKUP, {}).code, E_OK);
     EXPECT_EQ(store->ForceRestore(IMPL_BACKUP, {}), E_OK);
+    Mock::VerifyAndClearExpectations(mockRdbManagerImpl.get());
     RdbHelper::DeleteRdbStore(IMPL_BACKUP);
 }
 
@@ -4132,15 +4349,12 @@ HWTEST_F(RdbStoreImplConditionTest, RealStoreBackupRestore_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RealStoreAttach_001, TestSize.Level2)
 {
-    TestTableOpenCallback callback;
-    int errCode = E_ERROR;
-    RdbStoreConfig config(IMPL_DB);
-    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    auto store = OpenRealStore(IMPL_DB);
     ASSERT_NE(store, nullptr);
 
     RdbStoreConfig attachConfig(RDB_TEST_PATH + "impl_cov_attach_missing.db");
     auto attached = store->Attach(attachConfig, "alias", 0);
-    EXPECT_NE(attached.first, E_OK);
+    EXPECT_EQ(attached.first, E_INVALID_FILE_PATH);
     auto detached = store->Detach("alias", 0);
     EXPECT_EQ(detached.first, E_OK);
 }
@@ -4165,6 +4379,18 @@ HWTEST_F(RdbStoreImplConditionTest, PolicyOverlaysClosed_001, TestSize.Level2)
     EXPECT_EQ(vectorStore.SetDeviceHealthyState(DEVICE_UNROOT), E_ALREADY_CLOSED);
     EXPECT_EQ(vectorStore.AddPolicy("policy"), E_ALREADY_CLOSED);
     EXPECT_EQ(vectorStore.RemovePolicy("policy"), E_ALREADY_CLOSED);
+    EXPECT_EQ(vectorStore.RegisterAlgo("algo", nullptr), E_ALREADY_CLOSED);
+    EXPECT_EQ(vectorStore.InnerBackup(POOL_BACKUP, {}), E_ALREADY_CLOSED);
+
+    InstallMockWriter(vectorStore);
+    EXPECT_CALL(*mockConnection, RegisterAlgo("algo", _)).WillOnce(Return(E_OK));
+    EXPECT_CALL(*mockConnection, Backup(POOL_BACKUP, _, false, _, _)).WillOnce(Return(E_SQLITE_BUSY));
+    EXPECT_EQ(vectorStore.RegisterAlgo("algo", nullptr), E_OK);
+    EXPECT_EQ(vectorStore.InnerBackup(POOL_BACKUP, {}), E_SQLITE_BUSY);
+    EXPECT_EQ(vectorStore.SetScreenState(SCREEN_LOCKED), E_NOT_SUPPORT);
+    EXPECT_EQ(vectorStore.SetDeviceHealthyState(DEVICE_UNROOT), E_NOT_SUPPORT);
+    EXPECT_EQ(vectorStore.AddPolicy("policy"), E_NOT_SUPPORT);
+    EXPECT_EQ(vectorStore.RemovePolicy("policy"), E_NOT_SUPPORT);
 }
 
 /**
@@ -4290,6 +4516,12 @@ HWTEST_F(RdbStoreImplConditionTest, SubscribeLocalDetail_001, TestSize.Level2)
     EXPECT_EQ(impl.SubscribeLocalDetail(option, observer), E_OK);
     EXPECT_EQ(impl.UnsubscribeLocalDetail(option, observer), E_OK);
     EXPECT_EQ(impl.SubscribeLocalDetail(option, nullptr), E_OK);
+
+    RdbStoreImpl failingStore{ RdbStoreConfig(IMPL_DB) };
+    InstallMockWriter(failingStore);
+    EXPECT_CALL(*mockConnection, Subscribe(_)).WillOnce(Return(E_SQLITE_BUSY));
+    EXPECT_EQ(failingStore.SubscribeLocalDetail(option, observer), E_SQLITE_BUSY);
+    EXPECT_TRUE(failingStore.localDetailObservers_.empty());
 }
 
 /**
@@ -4313,6 +4545,13 @@ HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusLogTable_001, TestSize.Level
     EXPECT_NE(locked.code, E_INVALID_ARGS);
     auto unlocked = impl.ModifyLockStatusWithDetail(predicates, false);
     EXPECT_NE(unlocked.code, E_INVALID_ARGS);
+
+    auto pool = impl.GetPool();
+    ASSERT_NE(pool, nullptr);
+    ASSERT_GT(pool->maxReader_, 0);
+    auto writer = pool->AcquireConnection(false);
+    ASSERT_NE(writer, nullptr);
+    EXPECT_EQ(impl.ModifyLockStatusWithDetail(predicates, true).code, E_DATABASE_BUSY);
 }
 
 /**
@@ -4497,9 +4736,14 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteSqlWithDetail_001, TestSize.Level2)
     ASSERT_NE(store, nullptr);
     auto &impl = static_cast<RdbStoreImpl &>(*store);
     auto violated = impl.ExecuteSqlWithDetail("INSERT INTO test (id, name) VALUES (9, NULL)", {});
-    EXPECT_NE(violated.code, E_OK);
+    EXPECT_EQ(violated.code, E_SQLITE_CONSTRAINT);
+    EXPECT_NE(violated.msg.find("NOT NULL"), std::string::npos);
     auto missing = impl.ExecuteSqlWithDetail("INSERT INTO missing VALUES (1)", {});
-    EXPECT_NE(missing.code, E_OK);
+    EXPECT_EQ(missing.code, E_SQLITE_ERROR);
+    EXPECT_NE(missing.msg.find("missing"), std::string::npos);
+    EXPECT_EQ(impl.ExecuteExt("INSERT INTO missing VALUES (1)", {}).first, E_SQLITE_ERROR);
+    int64_t value = 0;
+    EXPECT_EQ(impl.ExecuteAndGetLong(value, "SELECT abs(-9223372036854775808)", {}), E_SQLITE_ERROR);
 }
 
 /**
@@ -4572,8 +4816,8 @@ HWTEST_F(RdbStoreImplConditionTest, InnerBackupEncrypt_001, TestSize.Level2)
     int64_t rowId = 0;
     EXPECT_EQ(store->Insert(rowId, "test", row), E_OK);
     auto result = static_cast<RdbStoreImpl &>(*store).BackupWithDetail(POOL_BACKUP, {}, true);
-    EXPECT_NE(result.code, E_NOT_SUPPORT);
-    EXPECT_NE(result.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(result.code, E_OK);
+    EXPECT_EQ(store->Rekey(RdbStoreConfig::CryptoParam{}), E_OK);
     store = nullptr;
     RdbHelper::ClearCache();
     RdbHelper::DeleteRdbStore(POOL_ENCRYPT);
@@ -4690,6 +4934,34 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgoMock_002, TestSize.Leve
         .WillRepeatedly(Return(E_OK));
     auto ok = store.SetDefaultEncryptAlgo(mockConnection, config);
     EXPECT_EQ(ok.code, E_OK);
+}
+
+/**
+ * @tc.name: BeginVectorTransaction_001
+ * @tc.desc: Failed BEGIN removes the transaction id. Successful BEGIN keeps it until rollback.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, BeginVectorTransaction_001, TestSize.Level2)
+{
+    RdbStoreConfig config(VECTOR_DB);
+    config.SetDBType(DB_VECTOR);
+    config.SetIsVector(true);
+    RdbStoreImpl store(config);
+    InstallMockWriter(store);
+    auto create = [connection = mockConnection] { return std::make_pair(E_OK, connection); };
+    store.GetPool()->trans_.InitMembers(create, 1, 1, false);
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, Execute(An<const ValueObjects &>()))
+        .WillOnce(Return(E_SQLITE_BUSY)).WillRepeatedly(Return(E_OK));
+    auto [err, failedId] = store.BeginTransWithDetail();
+    EXPECT_EQ(err.code, E_SQLITE_BUSY);
+    EXPECT_FALSE(store.trxConnMap_.Contains(failedId));
+
+    auto [success, id] = store.BeginTransWithDetail();
+    ASSERT_EQ(success.code, E_OK);
+    EXPECT_TRUE(store.trxConnMap_.Contains(id));
+    EXPECT_EQ(store.RollBackWithDetail(id).code, E_OK);
+    EXPECT_FALSE(store.trxConnMap_.Contains(id));
 }
 
 /**

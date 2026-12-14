@@ -46,40 +46,20 @@ constexpr int32_t STMT_ROWID = 10;
 
 class TransDbTest : public testing::Test {
 public:
-    static void SetUpTestCase(void);
-    static void TearDownTestCase(void);
-    void SetUp();
-    void TearDown();
-    static inline std::shared_ptr<MockConnection> mockConnection = nullptr;
-    static inline std::shared_ptr<MockStatement> mockStatement = nullptr;
+    void SetUp() override;
+    std::shared_ptr<MockConnection> mockConnection = std::make_shared<MockConnection>();
+    std::shared_ptr<MockStatement> mockStatement = std::make_shared<MockStatement>();
 
 protected:
     std::shared_ptr<TransDB> transDb_;
     Row MakeRow();
 };
 
-void TransDbTest::SetUpTestCase(void)
-{
-    mockConnection = std::make_shared<MockConnection>();
-    mockStatement = std::make_shared<MockStatement>();
-}
-
-void TransDbTest::TearDownTestCase(void)
-{
-    mockConnection = nullptr;
-    mockStatement = nullptr;
-}
-
 void TransDbTest::SetUp(void)
 {
     ON_CALL(*mockConnection, GetDBType()).WillByDefault(Return(DB_SQLITE));
     ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(999));
     transDb_ = std::make_shared<TransDB>(mockConnection, TRANS_DB_PATH);
-}
-
-void TransDbTest::TearDown(void)
-{
-    transDb_ = nullptr;
 }
 
 Row TransDbTest::MakeRow()
@@ -196,10 +176,12 @@ HWTEST_F(TransDbTest, BatchInsertWithDetail_003, TestSize.Level2)
     EXPECT_EQ(noStmt.first.code, E_ERROR);
 
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, GetLastErrorMsg()).WillOnce(Return("disk full"));
     EXPECT_CALL(*mockStatement, Execute(An<const std::vector<std::reference_wrapper<ValueObject>> &>()))
         .WillOnce(Return(E_SQLITE_FULL));
     auto execFail = transDb_->BatchInsertWithDetail("test", rows);
     EXPECT_EQ(execFail.first.code, E_SQLITE_FULL);
+    EXPECT_EQ(execFail.first.msg, "disk full");
 }
 
 /**
@@ -232,12 +214,14 @@ HWTEST_F(TransDbTest, BatchInsertWithConfig_002, TestSize.Level2)
     RefRows rows;
     rows.Put(MakeRow());
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, GetLastErrorMsg()).WillOnce(Return("disk full"));
     EXPECT_CALL(*mockStatement,
         ExecuteForRows(An<const std::vector<std::reference_wrapper<ValueObject>> &>(), An<int32_t>()))
         .WillOnce(Return(std::make_pair(E_SQLITE_FULL, std::vector<ValuesBucket>{})));
     BatchInsertConfig config;
     auto result = transDb_->BatchInsertWithDetail("test", rows, config);
     EXPECT_EQ(result.first.code, E_SQLITE_FULL);
+    EXPECT_EQ(result.first.msg, "disk full");
 }
 
 /**
@@ -267,10 +251,12 @@ HWTEST_F(TransDbTest, UpdateWithDetail_002, TestSize.Level2)
 {
     AbsRdbPredicates predicates("test");
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, GetLastErrorMsg()).WillOnce(Return("disk full"));
     EXPECT_CALL(*mockStatement, ExecuteForRows(An<const std::vector<ValueObject> &>(), An<int32_t>()))
         .WillOnce(Return(std::make_pair(E_SQLITE_FULL, std::vector<ValuesBucket>{})));
     auto result = transDb_->UpdateWithDetail(MakeRow(), predicates, UpdateConfig{});
     EXPECT_EQ(result.first.code, E_SQLITE_FULL);
+    EXPECT_EQ(result.first.msg, "disk full");
 }
 
 /**
@@ -303,10 +289,12 @@ HWTEST_F(TransDbTest, DeleteWithDetail_002, TestSize.Level2)
 {
     AbsRdbPredicates predicates("test");
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, GetLastErrorMsg()).WillOnce(Return("disk full"));
     EXPECT_CALL(*mockStatement, ExecuteForRows(An<const std::vector<ValueObject> &>(), An<int32_t>()))
         .WillOnce(Return(std::make_pair(E_SQLITE_FULL, std::vector<ValuesBucket>{})));
     auto result = transDb_->DeleteWithDetail(predicates, DeleteConfig{});
     EXPECT_EQ(result.first.code, E_SQLITE_FULL);
+    EXPECT_EQ(result.first.msg, "disk full");
 }
 
 /**
@@ -408,6 +396,16 @@ HWTEST_F(TransDbTest, GetStatement_001, TestSize.Level2)
         weakConn = conn;
         detachedDb = std::make_shared<TransDB>(conn, TRANS_DB_PATH);
     }
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+        .WillOnce(Return(std::make_pair(E_OK, nullptr)))
+        .WillOnce(Return(std::make_pair(E_SQLITE_IOERR, mockStatement)));
+    auto missing = transDb_->GetStatement("SELECT 1");
+    EXPECT_EQ(missing.first.code, E_ERROR);
+    EXPECT_EQ(missing.second, nullptr);
+    auto failed = transDb_->GetStatement("SELECT 1");
+    EXPECT_EQ(failed.first.code, E_SQLITE_IOERR);
+    EXPECT_EQ(failed.second, nullptr);
+
     ASSERT_TRUE(weakConn.expired());
     auto closed = detachedDb->GetStatement("SELECT 1");
     EXPECT_EQ(closed.first.code, E_ALREADY_CLOSED);

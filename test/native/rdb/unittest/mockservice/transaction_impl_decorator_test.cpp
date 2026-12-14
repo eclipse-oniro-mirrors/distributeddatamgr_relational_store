@@ -35,6 +35,7 @@
 #include "rdb_store_decorator.h"
 #include "rdb_types.h"
 #include "transaction.h"
+#include "transaction_impl_decorator.h"
 #include "values_bucket.h"
 
 using namespace testing::ext;
@@ -181,6 +182,7 @@ HWTEST_F(TransactionImplDecoratorTest, TransDecoratorCrud_001, TestSize.Level2)
     EXPECT_EQ(transaction->InsertWithDetail("test", bucket).first.code, E_SQLITE_CORRUPT);
     EXPECT_EQ(transaction->BatchInsert("test", plainRows).first, E_SQLITE_CORRUPT);
     EXPECT_EQ(transaction->BatchInsertWithDetail("test", rows).first.code, E_SQLITE_CORRUPT);
+    EXPECT_EQ(transaction->BatchInsertWithDetail("test", rows, BatchInsertConfig{}).first.code, E_SQLITE_CORRUPT);
     EXPECT_EQ(transaction->UpdateWithDetail(bucket, predicates).first.code, E_SQLITE_CORRUPT);
     EXPECT_EQ(transaction->DeleteWithDetail(predicates).first.code, E_SQLITE_CORRUPT);
     EXPECT_EQ(transaction->ExecuteWithDetail("INSERT INTO test (id) VALUES (1)").first.code, E_SQLITE_CORRUPT);
@@ -231,6 +233,7 @@ HWTEST_F(TransactionImplDecoratorTest, TransDecoratorQuery_001, TestSize.Level2)
 
     auto created = store->CreateTransaction(Transaction::TransactionType::DEFERRED);
     ASSERT_EQ(created.first, E_OK);
+    ASSERT_NE(created.second, nullptr);
     auto transBySql = created.second->QueryByStep("SELECT * FROM test", {}, QueryOptions{}, QueryConfig{});
     EXPECT_EQ(transBySql, nullptr);
     auto transByPredicates = created.second->QueryByStep(predicates, {}, QueryOptions{}, QueryConfig{});
@@ -249,6 +252,7 @@ HWTEST_F(TransactionImplDecoratorTest, TransDecoratorPassThrough_001, TestSize.L
     ASSERT_NE(store, nullptr);
     auto created = store->CreateTransaction(Transaction::TransactionType::DEFERRED);
     ASSERT_EQ(created.first, E_OK);
+    ASSERT_NE(created.second, nullptr);
     auto transaction = created.second;
     ValuesBucket bucket;
     bucket.PutInt("id", 5);
@@ -294,6 +298,7 @@ HWTEST_F(TransactionImplDecoratorTest, TransDecoratorPassThroughQuery_001, TestS
     EXPECT_EQ(store->ExecuteSql("INSERT INTO test (id, name) VALUES (1, 'alice')"), E_OK);
     auto created = store->CreateTransaction(Transaction::TransactionType::DEFERRED);
     ASSERT_EQ(created.first, E_OK);
+    ASSERT_NE(created.second, nullptr);
     auto resultSet = created.second->QueryByStep("SELECT * FROM test", {}, QueryOptions{}, QueryConfig{});
     ASSERT_NE(resultSet, nullptr);
     EXPECT_EQ(resultSet->GoToNextRow(), E_OK);
@@ -305,3 +310,28 @@ HWTEST_F(TransactionImplDecoratorTest, TransDecoratorPassThroughQuery_001, TestS
     byPredicates = nullptr;
 }
 
+
+/**
+ * @tc.name: TransDecoratorNoInjector_001
+ * @tc.desc: Without an injector the closed transaction reports E_ALREADY_CLOSED on every detail overload.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionImplDecoratorTest, TransDecoratorNoInjector_001, TestSize.Level2)
+{
+    TransactionImplDecorator decorator(nullptr, PLAIN_DB, false, nullptr);
+    Transaction &transaction = decorator;
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    ValuesBuckets rows;
+    rows.Put(row);
+    AbsRdbPredicates predicates("test");
+    EXPECT_EQ(transaction.InsertWithDetail("test", row).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction.BatchInsertWithDetail("test", rows).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction.BatchInsertWithDetail("test", rows, BatchInsertConfig{}).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction.UpdateWithDetail(row, predicates).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction.DeleteWithDetail(predicates).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction.ExecuteWithDetail("DELETE FROM test").first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction.ExecuteExt("DELETE FROM test").first, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction.CommitWithDetail().code, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction.RollbackWithDetail().code, E_ALREADY_CLOSED);
+}

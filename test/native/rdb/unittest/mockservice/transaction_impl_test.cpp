@@ -42,34 +42,15 @@ const std::string TRANS_PATH = RDB_TEST_PATH + "transaction_cov_test.db";
 
 class TransactionImplTest : public testing::Test {
 public:
-    static void SetUpTestCase(void);
-    static void TearDownTestCase(void);
-    void SetUp();
-    void TearDown();
-    static inline std::shared_ptr<MockConnection> mockConnection = nullptr;
-    static inline std::shared_ptr<MockStatement> mockStatement = nullptr;
+    void SetUp() override;
+    std::shared_ptr<MockConnection> mockConnection = std::make_shared<MockConnection>();
+    std::shared_ptr<MockStatement> mockStatement = std::make_shared<MockStatement>();
 };
-
-void TransactionImplTest::SetUpTestCase(void)
-{
-    mockConnection = std::make_shared<MockConnection>();
-    mockStatement = std::make_shared<MockStatement>();
-}
-
-void TransactionImplTest::TearDownTestCase(void)
-{
-    mockConnection = nullptr;
-    mockStatement = nullptr;
-}
 
 void TransactionImplTest::SetUp(void)
 {
     ON_CALL(*mockConnection, GetDBType()).WillByDefault(Return(DB_SQLITE));
     ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(999));
-}
-
-void TransactionImplTest::TearDown(void)
-{
 }
 
 /**
@@ -172,20 +153,6 @@ HWTEST_F(TransactionImplTest, RollbackWithDetail_001, TestSize.Level2)
 }
 
 /**
- * @tc.name: TransactionDestructor_001
- * @tc.desc: A transaction with no connection is destructed without touching the connection.
- * @tc.type: FUNC
- */
-HWTEST_F(TransactionImplTest, TransactionDestructor_001, TestSize.Level2)
-{
-    {
-        auto transaction = std::make_shared<TransactionImpl>(nullptr, TRANS_PATH, false);
-        ASSERT_NE(transaction, nullptr);
-    }
-    EXPECT_TRUE(true);
-}
-
-/**
  * @tc.name: CrudAfterClose_001
  * @tc.desc: CRUD on a closed transaction returns E_ALREADY_CLOSED.
  * @tc.type: FUNC
@@ -236,6 +203,7 @@ HWTEST_F(TransactionImplTest, CrudSuccess_001, TestSize.Level1)
 
     auto interrupted = created.second->InsertWithDetail("test", row, config);
     EXPECT_EQ(interrupted.first.code, E_SQLITE_INTERRUPT);
+    EXPECT_EQ(created.second->Commit(), E_ALREADY_CLOSED);
 }
 
 /**
@@ -327,4 +295,45 @@ HWTEST_F(TransactionImplTest, BatchInsertNoStatement_001, TestSize.Level2)
 
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
     EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>())).WillOnce(Return(E_OK));
+}
+
+/**
+ * @tc.name: InterruptedWriteClosesTransaction_001
+ * @tc.desc: Each interrupted write must close its transaction before the next operation.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionImplTest, InterruptedWriteClosesTransaction_001, TestSize.Level2)
+{
+    Row row;
+    row.PutInt("id", 1);
+    RefRows rows;
+    rows.Put(row);
+    AbsRdbPredicates predicates("test");
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    const auto interrupted = std::make_pair(E_SQLITE_INTERRUPT, std::vector<ValuesBucket>{});
+    EXPECT_CALL(*mockStatement, ExecuteForRows(An<const std::vector<std::reference_wrapper<ValueObject>> &>(), _))
+        .WillOnce(Return(interrupted));
+    EXPECT_CALL(*mockStatement, ExecuteForRows(An<const std::vector<ValueObject> &>(), _))
+        .Times(2).WillRepeatedly(Return(interrupted));
+    EXPECT_CALL(*mockStatement, GetLastErrorMsg()).Times(4).WillRepeatedly(Return("interrupted"));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>()))
+        .Times(3).WillRepeatedly(Return(E_OK));
+
+    auto checkInterrupted = [&](auto write) {
+        auto [code, transaction] = TransactionImpl::Create(Transaction::DEFERRED, mockConnection, TRANS_PATH, false);
+        ASSERT_EQ(code, E_OK);
+        ASSERT_NE(transaction, nullptr);
+        auto err = write(*transaction);
+        EXPECT_EQ(err.code, E_SQLITE_INTERRUPT);
+        EXPECT_EQ(err.msg, "interrupted");
+        EXPECT_EQ(transaction->Commit(), E_ALREADY_CLOSED);
+    };
+    checkInterrupted([&](Transaction &tx) {
+        return tx.BatchInsertWithDetail("test", rows, BatchInsertConfig{}).first;
+    });
+    checkInterrupted([&](Transaction &tx) { return tx.UpdateWithDetail(row, predicates).first; });
+    checkInterrupted([&](Transaction &tx) { return tx.DeleteWithDetail(predicates).first; });
+    EXPECT_CALL(*mockStatement, Execute(Matcher<const std::vector<ValueObject> &>(IsEmpty())))
+        .WillOnce(Return(E_OK)).WillOnce(Return(E_SQLITE_INTERRUPT));
+    checkInterrupted([](Transaction &tx) { return tx.ExecuteWithDetail("DELETE FROM test").first; });
 }

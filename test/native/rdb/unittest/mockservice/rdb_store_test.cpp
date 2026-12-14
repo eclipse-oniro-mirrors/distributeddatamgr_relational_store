@@ -71,13 +71,12 @@ HWTEST_F(RdbStoreTest, BatchInsertWithDetail_001, TestSize.Level2)
 {
     RdbStore store;
     ValuesBuckets rows;
-    ValuesBuckets buckets;
     auto detail = store.BatchInsertWithDetail("test", rows);
     EXPECT_EQ(detail.first.code, E_NOT_SUPPORT);
     auto withCfg = store.BatchInsertWithDetail("test", rows, BatchInsertConfig{});
     EXPECT_EQ(withCfg.first.code, E_NOT_SUPPORT);
-    auto bucketDetail = store.BatchInsertWithDetail("test", buckets);
-    EXPECT_EQ(bucketDetail.first.code, E_NOT_SUPPORT);
+    EXPECT_EQ(detail.second, -1);
+    EXPECT_EQ(withCfg.second.changed, -1);
 }
 
 /**
@@ -92,6 +91,7 @@ HWTEST_F(RdbStoreTest, RemoteQuery_001, TestSize.Level2)
     int errCode = E_OK;
     auto result = store.RemoteQuery("", predicates, {}, errCode);
     EXPECT_EQ(result, nullptr);
+    EXPECT_EQ(errCode, E_NOT_SUPPORT);
     auto shared = store.QuerySharingResource(predicates, {});
     EXPECT_EQ(shared.first, E_NOT_SUPPORT);
     EXPECT_EQ(shared.second, nullptr);

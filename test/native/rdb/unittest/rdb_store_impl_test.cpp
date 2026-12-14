@@ -3783,42 +3783,44 @@ HWTEST_F(RdbStoreImplTest, CovBranch_AttachCorruptTarget_001, TestSize.Level1)
  */
 HWTEST_F(RdbStoreImplTest, CovBranch_BackupDirtyWal_001, TestSize.Level1)
 {
-    const std::string dbPath = RDB_TEST_PATH + "branchcov_bak.db";
-    RdbHelper::DeleteRdbStore(dbPath);
-    RdbStoreConfig config(dbPath);
-    RdbStoreImplTestOpenCallback callback;
-    int errCode = E_OK;
-    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
-    ASSERT_NE(store, nullptr);
     const std::string backupPath = RDB_TEST_PATH + "branchcov_bak_out.db";
+    const std::string wal = backupPath + "-wal";
     RdbHelper::DeleteRdbStore(backupPath);
     {
-        std::fstream file(backupPath + "-wal", std::ios::out | std::ios::trunc);
+        std::ofstream file(wal);
+        ASSERT_TRUE(file.is_open());
         file << "stale";
     }
-    auto err = store->BackupWithDetail(backupPath, {}, true);
-    EXPECT_EQ(err.code, E_OK);
+    EXPECT_EQ(store_->BackupWithDetail(backupPath, {}, true).code, E_OK);
+    EXPECT_NE(access(wal.c_str(), F_OK), 0);
     RdbHelper::DeleteRdbStore(backupPath);
-    RdbHelper::DeleteRdbStore(dbPath);
+
+    // A nonempty directory cannot be deleted as a stale WAL, even when the test runs as root.
+    ASSERT_EQ(mkdir(wal.c_str(), 0770), 0);
+    const std::string marker = wal + "/keep";
+    {
+        std::ofstream file(marker);
+        EXPECT_TRUE(file.is_open());
+    }
+    auto err = store_->BackupWithDetail(backupPath, {}, true);
+    EXPECT_EQ(err.code, E_ERROR);
+    EXPECT_EQ(err.msg, "Failed to delete dirty backup files");
+    EXPECT_EQ(remove(marker.c_str()), 0);
+    EXPECT_EQ(rmdir(wal.c_str()), 0);
+    RdbHelper::DeleteRdbStore(backupPath);
 }
 
 /**
  * @tc.name: CovBranch_RestoreNonexistent_001
- * @tc.desc: Restore from a nonexistent backup file fails with the sqlite message.
+ * @tc.desc: Restore rejects a nonexistent backup path before opening it.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplTest, CovBranch_RestoreNonexistent_001, TestSize.Level1)
 {
-    const std::string dbPath = RDB_TEST_PATH + "branchcov_restore.db";
-    RdbHelper::DeleteRdbStore(dbPath);
-    RdbStoreConfig config(dbPath);
-    RdbStoreImplTestOpenCallback callback;
-    int errCode = E_OK;
-    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
-    ASSERT_NE(store, nullptr);
-    auto err = store->RestoreWithDetail(RDB_TEST_PATH + "branchcov_nonexistent.db", {});
-    EXPECT_NE(err.code, E_OK);
-    RdbHelper::DeleteRdbStore(dbPath);
+    const std::string backup = RDB_TEST_PATH + "branchcov_nonexistent.db";
+    RdbHelper::DeleteRdbStore(backup);
+    auto err = store_->RestoreWithDetail(backup, {});
+    EXPECT_EQ(err.code, E_INVALID_FILE_PATH);
 }
 
 /**
@@ -4043,23 +4045,15 @@ HWTEST_F(RdbStoreImplTest, CovBranch_NormalStoreGuardApis_001, TestSize.Level1)
  */
 HWTEST_F(RdbStoreImplTest, CovBranch_RestoreInvalidFile_001, TestSize.Level1)
 {
-    const std::string dbPath = RDB_TEST_PATH + "branchcov_restore2.db";
-    RdbHelper::DeleteRdbStore(dbPath);
-    RdbStoreConfig config(dbPath);
-    RdbStoreImplTestOpenCallback callback;
-    int errCode = E_OK;
-    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
-    ASSERT_NE(store, nullptr);
-    const std::string backupPath = RDB_TEST_PATH + "branchcov_invalid_bk.db";
-    RdbHelper::DeleteRdbStore(backupPath);
+    const std::string backup = RDB_TEST_PATH + "branchcov_invalid_bk.db";
+    RdbHelper::DeleteRdbStore(backup);
     {
-        std::fstream file(backupPath, std::ios::out | std::ios::trunc);
+        std::ofstream file(backup);
+        ASSERT_TRUE(file.is_open());
         file << "0000";
     }
-    auto err = store->RestoreWithDetail(backupPath, {});
-    EXPECT_NE(err.code, E_OK);
-    RdbHelper::DeleteRdbStore(backupPath);
-    RdbHelper::DeleteRdbStore(dbPath);
+    EXPECT_NE(store_->RestoreWithDetail(backup, {}).code, E_OK);
+    RdbHelper::DeleteRdbStore(backup);
 }
 
 /**
@@ -4192,40 +4186,33 @@ HWTEST_F(RdbStoreImplTest, CovBranch_ExecuteAndGetLongSuccess_001, TestSize.Leve
 /**
  * @tc.name: RdbStore_TransNonBusyCreateFail_001
  * @tc.desc: When the trans connection creation fails with a non-busy error
- *           (corrupt db file), both the legacy CreateTransaction and
+ *           (injected open failure), both the legacy CreateTransaction and
  *           CreateTransactionWithDetail preserve the original error code
  *           instead of masking it as E_DATABASE_BUSY.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplTest, RdbStore_TransNonBusyCreateFail_001, TestSize.Level1)
 {
-    const std::string dbPath = RDB_TEST_PATH + "trans_nonbusy_test.db";
-    RdbHelper::DeleteRdbStore(dbPath);
-    RdbStoreConfig config(dbPath);
-    RdbStoreImplTestOpenCallback helper;
-    int errCode = E_OK;
-    std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
-    ASSERT_NE(store, nullptr);
-    ASSERT_EQ(errCode, E_OK);
-    ASSERT_EQ(store->ExecuteSql(CREATE_TABLE_TEST), E_OK);
-
-    ASSERT_EQ(unlink(dbPath.c_str()), 0);
-    ASSERT_EQ(mkdir(dbPath.c_str(), 0770), 0);
-
-    auto [legacyRet, legacyTrans] = store->CreateTransaction(Transaction::IMMEDIATE);
-    EXPECT_NE(legacyRet, E_OK) << "creating a trans connection on the replaced path must fail";
-    EXPECT_NE(legacyRet, E_DATABASE_BUSY) << "the non-busy failure must not be masked as busy";
-    EXPECT_EQ(legacyTrans, nullptr);
-
-    auto [err, trans] = store->CreateTransactionWithDetail(Transaction::IMMEDIATE);
-    EXPECT_EQ(err.code, legacyRet) << "the WithDetail interface preserves the same original code";
-    EXPECT_NE(err.code, E_DATABASE_BUSY);
-    EXPECT_EQ(trans, nullptr);
-
-    store = nullptr;
-    RdbHelper::ClearStoreCache(config);
-    unlink((dbPath + "-wal").c_str());
-    unlink((dbPath + "-shm").c_str());
-    unlink((dbPath + "-journal").c_str());
-    rmdir(dbPath.c_str());
+    auto pool = std::static_pointer_cast<RdbStoreImpl>(store_)->GetPool();
+    ASSERT_NE(pool, nullptr);
+    auto &trans = pool->trans_;
+    decltype(trans.creator_) failOpen = [] {
+        return std::make_pair(E_SQLITE_CANTOPEN, std::shared_ptr<Connection>{});
+    };
+    {
+        std::lock_guard<std::mutex> lock(trans.mutex_);
+        ASSERT_TRUE(trans.nodes_.empty());
+        trans.creator_.swap(failOpen);
+    }
+    auto legacy = store_->CreateTransaction(Transaction::IMMEDIATE);
+    auto detailed = store_->CreateTransactionWithDetail(Transaction::IMMEDIATE);
+    {
+        std::lock_guard<std::mutex> lock(trans.mutex_);
+        trans.creator_.swap(failOpen);
+    }
+    EXPECT_EQ(legacy.first, E_SQLITE_CANTOPEN);
+    EXPECT_EQ(legacy.second, nullptr);
+    EXPECT_EQ(detailed.first.code, E_SQLITE_CANTOPEN);
+    EXPECT_TRUE(detailed.first.msg.empty());
+    EXPECT_EQ(detailed.second, nullptr);
 }

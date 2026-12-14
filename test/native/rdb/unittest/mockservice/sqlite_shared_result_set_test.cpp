@@ -42,36 +42,17 @@ const std::string SELECT_SQL = "SELECT * FROM test";
 
 class SqliteSharedResultSetTest : public testing::Test {
 public:
-    static void SetUpTestCase(void);
-    static void TearDownTestCase(void);
-    void SetUp();
-    void TearDown();
-    static inline std::shared_ptr<MockConnection> mockConnection = nullptr;
-    static inline std::shared_ptr<MockStatement> mockStatement = nullptr;
+    void SetUp() override;
+    std::shared_ptr<MockConnection> mockConnection = std::make_shared<MockConnection>();
+    std::shared_ptr<MockStatement> mockStatement = std::make_shared<MockStatement>();
 
 protected:
     static SqliteSharedResultSet::Time NowTime();
 };
 
-void SqliteSharedResultSetTest::SetUpTestCase(void)
-{
-    mockConnection = std::make_shared<MockConnection>();
-    mockStatement = std::make_shared<MockStatement>();
-}
-
-void SqliteSharedResultSetTest::TearDownTestCase(void)
-{
-    mockConnection = nullptr;
-    mockStatement = nullptr;
-}
-
 void SqliteSharedResultSetTest::SetUp(void)
 {
     ON_CALL(*mockConnection, GetDBType()).WillByDefault(Return(DB_SQLITE));
-}
-
-void SqliteSharedResultSetTest::TearDown(void)
-{
 }
 
 SqliteSharedResultSet::Time SqliteSharedResultSetTest::NowTime()
@@ -86,11 +67,11 @@ SqliteSharedResultSet::Time SqliteSharedResultSetTest::NowTime()
  */
 HWTEST_F(SqliteSharedResultSetTest, SharedResultSetPrepare_001, TestSize.Level2)
 {
-    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_ERROR, nullptr)));
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_SQLITE_ERROR, nullptr)));
+    EXPECT_CALL(*mockConnection, GetLastErrorMsg()).WillOnce(Return("no such table: test"));
     SqliteSharedResultSet resultSet(NowTime(), mockConnection, SELECT_SQL, {}, RESULT_PATH);
-    auto result = resultSet.PrepareStep();
-    EXPECT_EQ(result.second, E_ERROR);
-    EXPECT_EQ(result.first, nullptr);
+    EXPECT_EQ(resultSet.lastErr_, E_SQLITE_ERROR);
+    EXPECT_EQ(resultSet.GetLastErrorMsg(), "no such table: test");
 }
 
 /**
@@ -137,6 +118,8 @@ HWTEST_F(SqliteSharedResultSetTest, SharedResultSetPrepare_003, TestSize.Level1)
  */
 HWTEST_F(SqliteSharedResultSetTest, SharedResultSetSetBlock_001, TestSize.Level2)
 {
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
+        .Times(2).WillRepeatedly(Return(std::make_pair(E_ERROR, nullptr)));
     SqliteSharedResultSet resultSet(NowTime(), mockConnection, SELECT_SQL, {}, RESULT_PATH);
     resultSet.SetBlock(nullptr);
     EXPECT_EQ(resultSet.Close(), E_OK);
@@ -149,18 +132,3 @@ HWTEST_F(SqliteSharedResultSetTest, SharedResultSetSetBlock_001, TestSize.Level2
     withBlock.SetBlock(block);
     EXPECT_EQ(withBlock.Close(), E_OK);
 }
-
-/**
- * @tc.name: SharedResultSetFinalize_001
- * @tc.desc: Finalize closes the result set and the destructor runs the sink path.
- * @tc.type: FUNC
- */
-HWTEST_F(SqliteSharedResultSetTest, SharedResultSetFinalize_001, TestSize.Level2)
-{
-    {
-        SqliteSharedResultSet resultSet(NowTime(), mockConnection, SELECT_SQL, {}, RESULT_PATH);
-        resultSet.Finalize();
-    }
-    EXPECT_TRUE(true);
-}
-

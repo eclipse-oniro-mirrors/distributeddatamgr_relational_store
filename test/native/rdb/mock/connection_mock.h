@@ -38,6 +38,7 @@ public:
     using ReplicaChecker = int32_t (*)(const RdbStoreConfig &config);
     using ReplayCallBack = std::function<void(void)>;
 
+    MOCK_METHOD(std::string, GetLastErrorMsg, (), (const, override));
     MOCK_METHOD(int32_t, VerifyAndRegisterHook, (const RdbStoreConfig &config), (override));
     MOCK_METHOD((std::pair<int32_t, Stmt>), CreateStatement,
         (const std::string &sql, SConn conn, const std::string &returningSql), (override));
