@@ -56,6 +56,7 @@ public:
     static constexpr int64_t MSEC_PER_SEC = 1000;
     static constexpr int64_t NSEC_PER_MSEC = 1000000;
     static constexpr int PATH_DEPTH = 3;
+    static constexpr int BINLOG_ERR_CAT_BITS = 16;
     static constexpr const char *REP = "#_";
     static constexpr const char *SLAVE_FAILURE = "-slaveFailure";
     static constexpr const char *SLAVE_INTERRUPT = "-syncInterrupt";
@@ -80,12 +81,36 @@ public:
         EXCHANGE_FAILED,
         STALE_BINLOG,
         ASYNC_RESTORE,
+        BINLOG_CORRUPT,
+        SYSTEM_RESOURCE_ERR,
+        BINLOG_EXEC_FAILED,
+        BINLOG_BUSY,
+        BINLOG_INTERNAL_ERR,
+    };
+
+    enum BinlogErrScene : int32_t {
+        BINLOG_ERR_SCENE_REPLAY = 1,
+        BINLOG_ERR_SCENE_WRITE = 2,
+        BINLOG_ERR_SCENE_SEARCH = 3,
+        BINLOG_ERR_SCENE_LOCK = 4,
+        BINLOG_ERR_SCENE_CLEAN = 5,
+    };
+
+    enum BinlogErrCategory : int32_t {
+        BINLOG_ERR_CAT_CORRUPT = 1,
+        BINLOG_ERR_CAT_IO = 2,
+        BINLOG_ERR_CAT_NOMEM = 3,
+        BINLOG_ERR_CAT_FULL = 4,
+        BINLOG_ERR_CAT_EXEC = 5,
+        BINLOG_ERR_CAT_LOCK = 6,
+        BINLOG_ERR_CAT_INTERNAL = 7,
     };
 
     static constexpr const char *SLAVE_INVALID_REASON_STR[] = {
         "open_failed", "open_wal_over_limit", "prepare_failed", "bind_failed", "step_failed",
         "finalize_failed", "binlog_replay_failed", "verify_failed", "backup_verify_failed",
-        "exchange_failed", "stale_binlog", "async_restore",
+        "exchange_failed", "stale_binlog", "async_restore", "binlog_corrupt", "system_resource_err",
+        "binlog_exec_failed", "binlog_busy", "binlog_internal_err",
     };
 
     static int GetSqlStatementType(const std::string &sql, int32_t dbType = DB_SQLITE);
@@ -128,6 +153,8 @@ public:
     static bool IsSlaveInvalid(const std::string &dbPath);
     static bool IsSlaveInterrupted(const std::string &dbPath);
     static std::string ReadSlaveInvalidReason(const std::string &dbPath);
+    static bool IsBinlogRetryableLockError(int32_t errCode);
+    static SlaveInvalidReason MapBinlogErrToSlaveReason(int32_t errCode);
     static uint32_t GetProcUmask();
     static void SetSlaveValid(const std::string &dbPath);
     static const char *HmacAlgoDescription(int32_t hmacAlgo);

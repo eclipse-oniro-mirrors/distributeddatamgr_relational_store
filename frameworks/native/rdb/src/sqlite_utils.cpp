@@ -1386,5 +1386,32 @@ bool SqliteUtils::IsUseAsyncRestore(const RdbStoreConfig &config, const std::str
     }
     return true;
 }
+
+bool SqliteUtils::IsBinlogRetryableLockError(int32_t errCode)
+{
+    int32_t scene = (errCode >> BINLOG_ERR_CAT_BITS) & 0xFFFF;
+    bool isLock = errCode >= 0 && (errCode & 0xFFFF) == BINLOG_ERR_CAT_LOCK;
+    return isLock && (scene == BinlogErrScene::BINLOG_ERR_SCENE_REPLAY ||
+        scene == BinlogErrScene::BINLOG_ERR_SCENE_SEARCH);
+}
+
+SqliteUtils::SlaveInvalidReason SqliteUtils::MapBinlogErrToSlaveReason(int32_t errCode)
+{
+    int cat = errCode & 0xFFFF;
+    switch (cat) {
+        case BINLOG_ERR_CAT_CORRUPT:
+            return SlaveInvalidReason::BINLOG_CORRUPT;
+        case BINLOG_ERR_CAT_IO:
+        case BINLOG_ERR_CAT_NOMEM:
+        case BINLOG_ERR_CAT_FULL:
+            return SlaveInvalidReason::SYSTEM_RESOURCE_ERR;
+        case BINLOG_ERR_CAT_EXEC:
+            return SlaveInvalidReason::BINLOG_EXEC_FAILED;
+        case BINLOG_ERR_CAT_LOCK:
+            return SlaveInvalidReason::BINLOG_BUSY;
+        default:
+            return SlaveInvalidReason::BINLOG_INTERNAL_ERR;
+    }
+}
 } // namespace NativeRdb
 } // namespace OHOS
