@@ -687,16 +687,16 @@ HWTEST_F(RdbBinlogNoSlaveTest, RdbStore_Binlog_InvalidReplica_001, TestSize.Leve
 
 /**
  * @tc.name: RdbStore_Binlog_ReplayOverLimit_001
- * @tc.desc: ReplayBinlog(dbPath, slaveConn, isNeedClean) takes the over-limit branch when the
- *           slave binlog folder holds more files than BINLOG_FILE_REPLAY_LIMIT
+ * @tc.desc: ReplayBinlog(dbPath, slaveConn, masterConfig, isNeedClean) takes the over-limit branch
+ *           when the master binlog folder holds more files than BINLOG_FILE_REPLAY_LIMIT
  * @tc.type: FUNC
  */
 HWTEST_F(RdbBinlogNoSlaveTest, RdbStore_Binlog_ReplayOverLimit_001, TestSize.Level1)
 {
-    // Arrange: a MANUAL_TRIGGER+Searchable store with a real replica, and the SLAVE binlog
-    // folder (the replay limit is checked against slaveConn->config_) holding more files than
+    // Arrange: a MANUAL_TRIGGER+Searchable store with a real replica, and the MASTER binlog
+    // folder (the replay limit is checked against masterConfig) holding more files than
     // the limit. CheckReplicaIntegrity is the public entry that opens the replica and replays
-    // through the (dbPath, slaveConn, isNeedClean) overload.
+    // through the (dbPath, slaveConn, masterConfig, isNeedClean) overload.
     InitNoSlaveDb();
     Insert(1, CHANGENUM);
     EXPECT_EQ(store->Backup(std::string(""), {}), E_OK) << "replica generation must succeed";
@@ -704,21 +704,20 @@ HWTEST_F(RdbBinlogNoSlaveTest, RdbStore_Binlog_ReplayOverLimit_001, TestSize.Lev
     config.SetHaMode(HAMode::MANUAL_TRIGGER);
     config.SetSearchable(true);
     config.SetBundleName("com.example.distributed.rdb");
-    RdbStoreConfig slaveCfg(SqliteUtils::GetSlavePath(config));
-    std::string slaveBinlogFolder = SqliteUtils::GetBinlogFolderPath(slaveCfg);
-    std::filesystem::create_directories(slaveBinlogFolder);
+    std::string binlogFolder = SqliteUtils::GetBinlogFolderPath(config);
+    std::filesystem::create_directories(binlogFolder);
     for (int i = 0; i < OVER_LIMIT_FILE_COUNT; i++) {
-        std::ofstream ofs(slaveBinlogFolder + "/overlimit_" + std::to_string(i), std::ios::binary);
+        std::ofstream ofs(binlogFolder + "/overlimit_" + std::to_string(i), std::ios::binary);
         ASSERT_TRUE(ofs.is_open()) << "create over-limit file failed: " << i;
     }
     // Act: the replica integrity check opens the slave and replays; the replay sees the
-    // over-limit slave binlog folder, reports and marks the master path invalid.
+    // over-limit master binlog folder, reports and marks the master path invalid.
     SqliteConnection::CheckReplicaIntegrity(config);
     // Assert: the master path is marked invalid by the over-limit branch.
     EXPECT_TRUE(SqliteUtils::IsSlaveInvalid(RdbBinlogNoSlaveTest::databaseName))
         << "replay over limit must mark the slave invalid";
     SqliteUtils::SetSlaveValid(RdbBinlogNoSlaveTest::databaseName);
-    RemoveFolder(slaveBinlogFolder);
+    RemoveFolder(binlogFolder);
 }
 
 /**

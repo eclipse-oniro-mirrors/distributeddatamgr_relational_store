@@ -177,6 +177,52 @@ HWTEST_F(RdbFaultHiViewReporterTest, ReadSlaveInvalidReason_Test_001, TestSize.L
     unlink(flag.c_str());
 }
 
+HWTEST_F(RdbFaultHiViewReporterTest, ReadSlaveInvalidReason_Test_002, TestSize.Level1)
+{
+    std::string flag = std::string(TEST_DB) + "-slaveFailure";
+    std::ofstream f(flag);
+    f << "2026-10-08\nbinlog_busy";
+    f.close();
+    EXPECT_EQ(SqliteUtils::ReadSlaveInvalidReason(TEST_DB), "binlog_busy");
+    unlink(flag.c_str());
+}
+
+HWTEST_F(RdbFaultHiViewReporterTest, IsBinlogRetryableLockError_Test_001, TestSize.Level1)
+{
+    using Scene = SqliteUtils::BinlogErrScene;
+    using Cat = SqliteUtils::BinlogErrCategory;
+    EXPECT_TRUE(SqliteUtils::IsBinlogRetryableLockError(
+        (Scene::BINLOG_ERR_SCENE_REPLAY << 16) | Cat::BINLOG_ERR_CAT_LOCK));
+    EXPECT_TRUE(SqliteUtils::IsBinlogRetryableLockError(
+        (Scene::BINLOG_ERR_SCENE_SEARCH << 16) | Cat::BINLOG_ERR_CAT_LOCK));
+    EXPECT_FALSE(SqliteUtils::IsBinlogRetryableLockError(
+        (Scene::BINLOG_ERR_SCENE_WRITE << 16) | Cat::BINLOG_ERR_CAT_LOCK));
+    EXPECT_FALSE(SqliteUtils::IsBinlogRetryableLockError(
+        (Scene::BINLOG_ERR_SCENE_REPLAY << 16) | Cat::BINLOG_ERR_CAT_EXEC));
+    EXPECT_FALSE(SqliteUtils::IsBinlogRetryableLockError(
+        (Scene::BINLOG_ERR_SCENE_REPLAY << 16) | Cat::BINLOG_ERR_CAT_CORRUPT));
+    EXPECT_FALSE(SqliteUtils::IsBinlogRetryableLockError(Scene::BINLOG_ERR_SCENE_REPLAY << 16));
+    EXPECT_FALSE(SqliteUtils::IsBinlogRetryableLockError(0));
+    EXPECT_FALSE(SqliteUtils::IsBinlogRetryableLockError(-1));
+}
+
+HWTEST_F(RdbFaultHiViewReporterTest, MapBinlogErrToSlaveReason_Test_001, TestSize.Level1)
+{
+    using Scene = SqliteUtils::BinlogErrScene;
+    using Cat = SqliteUtils::BinlogErrCategory;
+    using Reason = SqliteUtils::SlaveInvalidReason;
+    int32_t scene = Scene::BINLOG_ERR_SCENE_REPLAY << 16;
+    EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_CORRUPT), Reason::BINLOG_CORRUPT);
+    EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_IO), Reason::SYSTEM_RESOURCE_ERR);
+    EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_NOMEM), Reason::SYSTEM_RESOURCE_ERR);
+    EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_FULL), Reason::SYSTEM_RESOURCE_ERR);
+    EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_EXEC), Reason::BINLOG_EXEC_FAILED);
+    EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_LOCK), Reason::BINLOG_BUSY);
+    EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_INTERNAL),
+        Reason::BINLOG_INTERNAL_ERR);
+    EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene), Reason::BINLOG_INTERNAL_ERR);
+}
+
 HWTEST_F(RdbFaultHiViewReporterTest, GetProcUmask_Test_001, TestSize.Level1)
 {
     uint32_t mask = SqliteUtils::GetProcUmask();
@@ -616,6 +662,34 @@ HWTEST_F(RdbFaultHiViewReporterTest, ReportSlaveInconsistent_Test_002, TestSize.
     RdbStoreConfig config((std::string(TEST_DB)));
     EXPECT_FALSE(SqliteUtils::IsSlaveInvalid(TEST_DB));
     EXPECT_NO_FATAL_FAILURE(RdbFaultHiViewReporter::ReportSlaveInconsistent(config, "mCount=1,sCount=2"));
+}
+
+/*
+ * @tc.name: ReportSlaveInconsistent_Test_003
+ * @tc.desc: Verify CreateSlaveEvent uses inconsistent error code, includes file stat debug info in appendix
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbFaultHiViewReporterTest, ReportSlaveInconsistent_Test_003, TestSize.Level1)
+{
+    // 1. Prepare: create slave file for event path
+    std::string slavePath = SqliteUtils::GetSlavePath(TEST_DB);
+    std::ofstream f(slavePath);
+    f << "slave";
+    f.close();
+    ASSERT_EQ(SqliteUtils::SetSlaveInvalid(TEST_DB, SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED), E_OK);
+    RdbStoreConfig config((std::string(TEST_DB)));
+
+    // 2. Execute: build the event with inconsistent error code
+    auto event = RdbFaultHiViewReporter::CreateSlaveEvent(config, E_DFX_MASTER_SLAVE_INCONSISTENT,
+        RdbSubCase::INCONSISTENT, "test binlog replay failed");
+    EXPECT_NO_FATAL_FAILURE(RdbFaultHiViewReporter::ReportSlaveInconsistent(config, "test binlog replay failed"));
+
+    // 3. Verify: error code, sub case, appendix and event path
+    EXPECT_EQ(event.errorCode, static_cast<uint32_t>(E_DFX_MASTER_SLAVE_INCONSISTENT)) << "error code mismatch";
+    EXPECT_EQ(event.subCaseDesc, RdbSubCase::INCONSISTENT) << "sub case mismatch";
+    EXPECT_NE(event.appendix.find("test binlog replay failed"), std::string::npos) << "appendix:" << event.appendix;
+    EXPECT_EQ(event.path, slavePath) << "event path should be slave path";
+    unlink(slavePath.c_str());
 }
 
 /*
