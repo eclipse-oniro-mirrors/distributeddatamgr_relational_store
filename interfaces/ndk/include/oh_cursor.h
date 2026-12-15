@@ -147,6 +147,10 @@ typedef struct OH_Cursor {
     /**
      * @brief Function pointer. Obtains the value of the requested column as a string.
      *
+     * If the value of the requested column is not a string, it is implicitly converted to its text form without
+     * returning an error: an integer is converted to its decimal text, a floating-point value is converted to its
+     * text representation, and NULL and BLOB values return an empty string.
+     *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
      * @param value This parameter is the output parameter,
@@ -161,6 +165,10 @@ typedef struct OH_Cursor {
     /**
      * @brief Function pointer. Obtains the value of the requested column as a int64_t.
      *
+     * If the value of the requested column is not an integer, it is implicitly converted without returning an
+     * error: a text value is parsed by its leading digits (0 if it cannot be parsed), a floating-point value is
+     * truncated, and NULL and BLOB values return 0.
+     *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
      * @param value This parameter is the output parameter,
@@ -174,6 +182,10 @@ typedef struct OH_Cursor {
     /**
      * @brief Function pointer. Obtains the value of the requested column as a double.
      *
+     * If the value of the requested column is not a floating-point value, it is implicitly converted without
+     * returning an error: an integer is converted to a floating-point value, a text value is parsed by its leading
+     * digits (0.0 if it cannot be parsed), and NULL and BLOB values return 0.0.
+     *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
      * @param value This parameter is the output parameter,
@@ -186,6 +198,10 @@ typedef struct OH_Cursor {
 
     /**
      * @brief Function pointer. Obtains the value of the requested column as a byte array.
+     *
+     * If the value of the requested column is not a BLOB, it is implicitly converted without returning an error:
+     * a string is converted to its byte sequence, and integer, floating-point, and NULL values return an empty
+     * byte array.
      *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
