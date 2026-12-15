@@ -868,7 +868,7 @@ std::pair<RdbErr, int32_t> RdbStoreImpl::UpdateDistributedInfoWithDetail(
     return { err, result.changed };
 }
 
-int RdbStoreImpl::Rekey(const RdbStoreConfig::CryptoParam &cryptoParam)
+int32_t RdbStoreImpl::Rekey(const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (isReadOnly_ || isMemoryRdb_) {
@@ -906,7 +906,7 @@ bool RdbStoreImpl::CheckRekeyMode(const RdbStoreConfig::CryptoParam &cryptoParam
     return true;
 }
 
-int RdbStoreImpl::ExecuteRekey(const std::shared_ptr<ConnectionPool> &pool,
+int32_t RdbStoreImpl::ExecuteRekey(const std::shared_ptr<ConnectionPool> &pool,
     const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     WaitAfterOpen();
@@ -929,7 +929,7 @@ int RdbStoreImpl::ExecuteRekey(const std::shared_ptr<ConnectionPool> &pool,
     return errCode;
 }
 
-int RdbStoreImpl::RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam)
+int32_t RdbStoreImpl::RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (config_.GetDBType() == DB_VECTOR || isReadOnly_ || isMemoryRdb_ || config_.GetHaMode() != HAMode::SINGLE) {
@@ -948,7 +948,7 @@ int RdbStoreImpl::RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam)
     return ExecuteRekeyEx(pool, cryptoParam);
 }
 
-int RdbStoreImpl::ExecuteRekeyEx(const std::shared_ptr<ConnectionPool> &pool,
+int32_t RdbStoreImpl::ExecuteRekeyEx(const std::shared_ptr<ConnectionPool> &pool,
     const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     WaitAfterOpen();
@@ -982,7 +982,7 @@ int RdbStoreImpl::ExecuteRekeyEx(const std::shared_ptr<ConnectionPool> &pool,
             service->AfterOpen(syncerParam);
         }
     }
-    return E_OK;
+    return errCode;
 }
 
 int RdbStoreImpl::HandleCloudSyncAfterSetDistributedTables(
@@ -1029,19 +1029,19 @@ std::string RdbStoreImpl::ObtainDistributedTableName(const std::string &device, 
     return tableName;
 }
 
-int RdbStoreImpl::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async)
+int RdbStoreImpl::Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &callback)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (config_.GetDBType() == DB_VECTOR) {
         return E_NOT_SUPPORT;
     }
-    return Sync(option, predicate, [async](Details &&details) {
+    return Sync(option, predicate, [callback](Details &&details) {
         Briefs briefs;
         for (auto &[key, value] : details) {
             briefs.insert_or_assign(key, value.code == 0 ? 0 : 1);
         }
-        if (async != nullptr) {
-            async(briefs);
+        if (callback != nullptr) {
+            callback(briefs);
         }
     });
 }
@@ -1052,7 +1052,7 @@ int RdbStoreImpl::SyncEx(const SyncOption &option, const AbsRdbPredicates &predi
     if (isReadOnly_ || (config_.GetDBType() == DB_VECTOR) || isMemoryRdb_) {
         return E_NOT_SUPPORT;
     }
-    auto errCode = Sync(option, predicate, [callback](Details &&details) {
+    auto errorCode = Sync(option, predicate, [callback](Details &&details) {
         if (callback != nullptr) {
             BriefsEx briefsEx;
             for (auto &[key, value] : details) {
@@ -1065,13 +1065,13 @@ int RdbStoreImpl::SyncEx(const SyncOption &option, const AbsRdbPredicates &predi
             callback(briefsEx);
         }
     });
-    if (errCode == RdbStatus::RDB_NO_SYNC_PERMISSION) {
+    if (errorCode == RdbStatus::RDB_NO_SYNC_PERMISSION) {
         return E_SYNC_PERMISSION_DENIED;
     }
-    if (errCode == RdbStatus::RDB_INVALID_ARGS) {
+    if (errorCode == RdbStatus::RDB_INVALID_ARGS) {
         return E_INVALID_ARGS;
     }
-    return errCode;
+    return errorCode;
 }
 
 int RdbStoreImpl::Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async)
@@ -2356,7 +2356,7 @@ std::pair<RdbErr, int64_t> RdbStoreImpl::ExecuteForLastInsertedRowIdWithTimeout(
         TryDump(err.code, "INSERT");
         return { err, -1 };
     }
-    return { {}, statement->Changes() > 0 ? statement->LastInsertRowId() : -1 };
+    return { RdbErr{ E_OK }, statement->Changes() > 0 ? statement->LastInsertRowId() : -1 };
 }
 
 std::pair<RdbErr, Results> RdbStoreImpl::ExecuteForRow(
