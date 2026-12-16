@@ -559,13 +559,13 @@ int OH_Rdb_DeleteStoreV2(const OH_Rdb_ConfigV2 *config);
  * @param table Indicates the target table.
  * @param valuesBucket Indicates the row of data {@link OH_VBucket} to be inserted into the table.
  * @return Returns the rowId if success, returns a specific error code.
- * <ul>
+ *         <ul>
  *         <li>{@link RDB_ERR} - Indicates that the function execution exception. This is a generic failure code:
  *         multiple failure scenarios, such as the target table not existing, a table constraint violation, or the
  *         database already closed, all return this error code, and the specific failure cause cannot be
  *         distinguished by the return value. Constraint violations and a closed database can be distinguished
- *         through the fine-grained error codes returned by {@link OH_Rdb_BatchInsert} or
- *         {@link OH_Rdb_InsertWithConflictResolution}, and SQL errors such as a nonexistent table can be
+ *         through the fine-grained error codes returned by {@link OH_Rdb_InsertWithConflictResolution}, and SQL
+ *         errors such as a nonexistent table can be
  *         distinguished through {@link RDB_E_SQLITE_ERROR} returned by {@link OH_Rdb_BatchInsertWithReturning}.</li>
  *         <li>{@link RDB_E_INVALID_ARGS} - The error code for common invalid args.</li>
  *         </ul>
@@ -584,7 +584,7 @@ int OH_Rdb_Insert(OH_Rdb_Store *store, const char *table, OH_VBucket *valuesBuck
  * @param resolution Represents the resolution when conflict occurs.
  * @param rowId Represents the number of successful insertion.
  * @return Returns the status code of the execution.
- * <ul>
+ *         <ul>
  *         <li>Returns {@link RDB_OK} if the execution is successful.</li>
  *         <li>Returns {@link RDB_E_ERROR} database common error, which also covers SQL errors such as a nonexistent
  *         table and other failure scenarios without a dedicated error code. SQL errors such as a nonexistent table
@@ -616,18 +616,18 @@ int OH_Rdb_InsertWithConflictResolution(OH_Rdb_Store *store, const char *table, 
  * @param store Represents a pointer to an {@link OH_Rdb_Store} instance.
  * @param table Represents the target table.
  * @param rows Represents the rows data to be inserted into the table. The data of the rows is read only when this
- *     API is executed. The caller must keep each row valid before this API completes execution; if a row added
- *     through {@link OH_VBuckets_PutRow} is destroyed before this API is called, this API still returns a success,
- *     but the data of that row is not inserted.
+ *     API is executed. The caller must keep each row valid before this API completes execution; if a row is
+ *     destroyed before this API is called, a dangling pointer is dereferenced, which is undefined behavior
+ *     (use-after-free) and may crash or produce unexpected results.
  * @param resolution Represents the resolution when conflict occurs.
  * @param changes Represents the number of successful insertions.
  * @return Returns the status code of the execution.
- * <ul>
- *         <li>Returns {@link RDB_OK} if the execution is successful.</li>
- *         <li>Returns {@link RDB_E_ERROR} database common error, which also covers SQL errors such as a nonexistent
- *         table and other failure scenarios without a dedicated error code. SQL errors such as a nonexistent table
- *         can be distinguished through {@link RDB_E_SQLITE_ERROR} returned by
- *         {@link OH_Rdb_BatchInsertWithReturning}.</li>
+ *         <ul>
+ *         <li>Returns {@link RDB_OK} if the execution is successful; when SQL execution fails (such as a
+ *         nonexistent table or a constraint violation, except busy/locked), this API still returns {@link RDB_OK}
+ *         with changes set to -1, so check changes for a value less than 0 to detect the failure. For fine-grained
+ *         error codes, use {@link OH_Rdb_BatchInsertWithReturning}.</li>
+ *         <li>Returns {@link RDB_E_ERROR} for failure scenarios without a dedicated error code.</li>
  *         <li>Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.</li>
  *         <li>Returns {@link RDB_E_ALREADY_CLOSED} database already closed.</li>
  *         <li>Returns {@link RDB_E_WAL_SIZE_OVER_LIMIT} the WAL file size over default limit.</li>
@@ -656,7 +656,7 @@ int OH_Rdb_BatchInsert(OH_Rdb_Store *store, const char *table,
  * @param predicates Represents a pointer to an {@link OH_Predicates} instance.
  * Indicates the specified update condition.
  * @return Returns the number of rows changed if success, otherwise, returns a specific error code.
- * <ul>
+ *         <ul>
  *         <li>{@link RDB_ERR} - Indicates that the function execution exception. This is a generic failure code:
  *         multiple failure scenarios, such as the target table not existing, a table constraint violation, or the
  *         database already closed, all return this error code, and the specific failure cause cannot be
@@ -680,7 +680,7 @@ int OH_Rdb_Update(OH_Rdb_Store *store, OH_VBucket *valuesBucket, OH_Predicates *
  * @param resolution Represents the resolution when conflict occurs.
  * @param changes Represents the number of successful update.
  * @return Returns the status code of the execution.
- * <ul>
+ *         <ul>
  *         <li>Returns {@link RDB_OK} if the execution is successful.</li>
  *         <li>Returns {@link RDB_E_ERROR} database common error, which also covers SQL errors such as a nonexistent
  *         table and other failure scenarios without a dedicated error code. SQL errors such as a nonexistent table
@@ -713,7 +713,7 @@ int OH_Rdb_UpdateWithConflictResolution(OH_Rdb_Store *store, OH_VBucket *row, OH
  * @param predicates Represents a pointer to an {@link OH_Predicates} instance.
  * Indicates the specified delete condition.
  * @return Returns the number of rows changed if success, otherwise, returns a specific error code.
- * <ul>
+ *         <ul>
  *         <li>{@link RDB_ERR} - Indicates that the function execution exception. This is a generic failure code:
  *         multiple failure scenarios, such as the target table not existing or the database already closed, all
  *         return this error code, and the specific failure cause cannot be distinguished by the return value. SQL
@@ -821,6 +821,7 @@ OH_Cursor *OH_Rdb_ExecuteQuery(OH_Rdb_Store *store, const char *sql);
  * @return Returns the status code of the execution.
  *     {@link RDB_OK} - success.
  *     {@link RDB_E_INVALID_ARGS} - The error code for common invalid args.
+ *     {@link RDB_E_STEP_RESULT_CLOSED} - The database is already closed.
  *     {@link RDB_E_NOT_SUPPORTED} - The database is read-only or a vector database, and transactions are not
  *     supported.
  *     {@link RDB_E_WAL_SIZE_OVER_LIMIT} - The WAL file size is over the default limit.
@@ -838,6 +839,7 @@ int OH_Rdb_BeginTransaction(OH_Rdb_Store *store);
  *     {@link RDB_OK} - success.
  *     {@link RDB_E_INVALID_ARGS} - The error code for common invalid args.
  *     {@link RDB_E_NO_TRANSACTION_IN_SESSION} - No transaction is currently active.
+ *     {@link RDB_E_STEP_RESULT_CLOSED} - The database is already closed.
  *     {@link RDB_E_NOT_SUPPORTED} - The database is read-only or a vector database, and transactions are not
  *     supported.
  *     {@link RDB_E_ERROR} - Database common error.
@@ -855,6 +857,7 @@ int OH_Rdb_RollBack(OH_Rdb_Store *store);
  * @return Returns the status code of the execution.
  *     {@link RDB_OK} - success.
  *     {@link RDB_E_INVALID_ARGS} - The error code for common invalid args.
+ *     {@link RDB_E_STEP_RESULT_CLOSED} - The database is already closed.
  *     {@link RDB_E_NOT_SUPPORTED} - The database is read-only or a vector database, and transactions are not
  *     supported.
  *     {@link RDB_E_ERROR} - Database common error.

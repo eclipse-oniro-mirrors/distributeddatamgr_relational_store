@@ -83,8 +83,9 @@ int OH_VBuckets_Destroy(OH_Data_VBuckets *buckets);
  * This API adds only the pointer of row to the OH_Data_VBuckets object, without copying the data of row or taking
  * over the ownership of row. The lifecycle of row is managed by the caller: row must remain valid until all APIs
  * that use the OH_Data_VBuckets object (for example, {@link OH_Rdb_BatchInsert}) complete execution, and must be
- * destroyed by calling the destroy method of row only after that. If row is destroyed after being added but before
- * the batch insertion, the batch insertion API still returns a success, but the data of row is not inserted.
+ * destroyed by calling the destroy method of row only after that. If row is destroyed early, OH_Data_VBuckets
+ * holds a dangling pointer, and dereferencing it in subsequent APIs is undefined behavior (use-after-free) that
+ * may crash or produce unexpected results.
  *
  * @param buckets Represents a pointer to an instance of OH_Data_VBuckets.
  * @param row Represents a pointer to an instance of OH_VBucket. The ownership of row is retained by the caller.
