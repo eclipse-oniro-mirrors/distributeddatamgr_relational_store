@@ -38,6 +38,7 @@ using RefRows = ValuesBuckets;
 
 namespace {
 const std::string TRANS_PATH = RDB_TEST_PATH + "transaction_cov_test.db";
+constexpr int32_t MAX_VARIABLE_NUM = 999;
 } // namespace
 
 class TransactionImplTest : public testing::Test {
@@ -50,7 +51,7 @@ public:
 void TransactionImplTest::SetUp(void)
 {
     ON_CALL(*mockConnection, GetDBType()).WillByDefault(Return(DB_SQLITE));
-    ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(999));
+    ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(MAX_VARIABLE_NUM));
 }
 
 /**
@@ -319,7 +320,7 @@ HWTEST_F(TransactionImplTest, InterruptedWriteClosesTransaction_001, TestSize.Le
     EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>()))
         .Times(3).WillRepeatedly(Return(E_OK));
 
-    auto checkInterrupted = [&](auto write) {
+    auto checkInterrupted = [this](auto write) {
         auto [code, transaction] = TransactionImpl::Create(Transaction::DEFERRED, mockConnection, TRANS_PATH, false);
         ASSERT_EQ(code, E_OK);
         ASSERT_NE(transaction, nullptr);
@@ -328,11 +329,11 @@ HWTEST_F(TransactionImplTest, InterruptedWriteClosesTransaction_001, TestSize.Le
         EXPECT_EQ(err.msg, "interrupted");
         EXPECT_EQ(transaction->Commit(), E_ALREADY_CLOSED);
     };
-    checkInterrupted([&](Transaction &tx) {
+    checkInterrupted([&rows](Transaction &tx) {
         return tx.BatchInsertWithDetail("test", rows, BatchInsertConfig{}).first;
     });
-    checkInterrupted([&](Transaction &tx) { return tx.UpdateWithDetail(row, predicates).first; });
-    checkInterrupted([&](Transaction &tx) { return tx.DeleteWithDetail(predicates).first; });
+    checkInterrupted([&row, &predicates](Transaction &tx) { return tx.UpdateWithDetail(row, predicates).first; });
+    checkInterrupted([&predicates](Transaction &tx) { return tx.DeleteWithDetail(predicates).first; });
     EXPECT_CALL(*mockStatement, Execute(Matcher<const std::vector<ValueObject> &>(IsEmpty())))
         .WillOnce(Return(E_OK)).WillOnce(Return(E_SQLITE_INTERRUPT));
     checkInterrupted([](Transaction &tx) { return tx.ExecuteWithDetail("DELETE FROM test").first; });

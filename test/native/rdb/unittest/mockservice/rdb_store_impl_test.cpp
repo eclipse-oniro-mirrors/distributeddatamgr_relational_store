@@ -55,6 +55,9 @@ using Blob = ValueObject::Blob;
 using Nil = ValueObject::Nil;
 using CheckOnChangeFunc = std::function<void(RdbStoreObserver::ChangeInfo &changeInfo)>;
 using ValueObjects = std::vector<ValueObject>;
+namespace {
+constexpr int32_t MAX_VARIABLE_NUM = 999;
+} // namespace
 class SubObserver : public RdbStoreObserver {
 public:
     virtual ~SubObserver()
@@ -76,9 +79,9 @@ public:
     void SetUp();
     void TearDown();
     static std::shared_ptr<SubObserver> observer_;
-    static const std::string DATABASE_NAME;
-    static const std::string DATABASE_BACKUP_NAME;
-    static const std::string DEFAULT_DATABASE_NAME;
+    static const std::string databaseName;
+    static const std::string databaseBackupName;
+    static const std::string defaultDatabaseName;
     static inline std::shared_ptr<MockRdbManager> mockRdbManagerImpl = nullptr;
     static inline std::shared_ptr<MockDataObsMgrClient> mockDataObsMgrClient = nullptr;
     std::shared_ptr<MockStatement> mockStatement = std::make_shared<MockStatement>();
@@ -91,10 +94,10 @@ protected:
     std::shared_ptr<RdbStore> OpenRealStore(const std::string &path);
 };
 
-const std::string RdbStoreImplConditionTest::DATABASE_NAME = RDB_TEST_PATH + "rdb_store_impl_condition_test.db";
-const std::string RdbStoreImplConditionTest::DATABASE_BACKUP_NAME =
+const std::string RdbStoreImplConditionTest::databaseName = RDB_TEST_PATH + "rdb_store_impl_condition_test.db";
+const std::string RdbStoreImplConditionTest::databaseBackupName =
     RDB_TEST_PATH + "rdb_store_impl_condition_test_backup.db";
-const std::string RdbStoreImplConditionTest::DEFAULT_DATABASE_NAME = RDB_TEST_PATH + "default_condition_test.db";
+const std::string RdbStoreImplConditionTest::defaultDatabaseName = RDB_TEST_PATH + "default_condition_test.db";
 
 std::shared_ptr<SubObserver> RdbStoreImplConditionTest::observer_ = nullptr;
 
@@ -102,17 +105,17 @@ class RdbStoreImplConditionTestOpenCallback : public RdbOpenCallback {
 public:
     int OnCreate(RdbStore &store) override;
     int OnUpgrade(RdbStore &store, int oldVersion, int newVersion) override;
-    static const std::string CREATE_TABLE_TEST;
+    static const std::string createTableTest;
 };
 
-const std::string RdbStoreImplConditionTestOpenCallback::CREATE_TABLE_TEST =
+const std::string RdbStoreImplConditionTestOpenCallback::createTableTest =
     std::string("CREATE TABLE IF NOT EXISTS employee ") + std::string("(id INTEGER PRIMARY KEY AUTOINCREMENT, "
                                                                       "name TEXT NOT NULL, age INTEGER, salary "
                                                                       "REAL, blobType BLOB)");
 
 int RdbStoreImplConditionTestOpenCallback::OnCreate(RdbStore &store)
 {
-    return store.ExecuteSql(CREATE_TABLE_TEST);
+    return store.ExecuteSql(createTableTest);
 }
 
 int RdbStoreImplConditionTestOpenCallback::OnUpgrade(RdbStore &store, int oldVersion, int newVersion)
@@ -152,9 +155,9 @@ void RdbStoreImplConditionTest::SetUp(void)
 {
     ON_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillByDefault(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
     ON_CALL(*mockConnection, GetDBType()).WillByDefault(Return(DB_SQLITE));
-    ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(999));
+    ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(MAX_VARIABLE_NUM));
     int errCode;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DEFAULT_DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::defaultDatabaseName);
     RdbStoreImplConditionTestOpenCallback helper;
     store_ = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     EXPECT_NE(store_, nullptr);
@@ -168,9 +171,9 @@ void RdbStoreImplConditionTest::TearDown(void)
     if (!openedPath_.empty()) {
         RdbHelper::DeleteRdbStore(openedPath_);
     }
-    int errCode = RdbHelper::DeleteRdbStore(DEFAULT_DATABASE_NAME);
+    int errCode = RdbHelper::DeleteRdbStore(defaultDatabaseName);
     EXPECT_EQ(E_OK, errCode);
-    errCode = RdbHelper::DeleteRdbStore(DATABASE_NAME);
+    errCode = RdbHelper::DeleteRdbStore(databaseName);
     EXPECT_EQ(E_OK, errCode);
 }
 
@@ -185,7 +188,7 @@ HWTEST_F(RdbStoreImplConditionTest, Rdb_RemoteQueryTest_003, TestSize.Level2)
     AbsRdbPredicates predicates("test");
     predicates.EqualTo("id", 1);
 
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetName("RdbStore_impl_test.db");
     config.SetBundleName("com.example.distributed.rdb");
     config.SetDBType(DB_SQLITE);
@@ -199,7 +202,7 @@ HWTEST_F(RdbStoreImplConditionTest, Rdb_RemoteQueryTest_003, TestSize.Level2)
     ASSERT_EQ(nullptr, ret);
 
     store = nullptr;
-    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::databaseName);
 }
 
 /* *
@@ -216,7 +219,7 @@ HWTEST_F(RdbStoreImplConditionTest, Rdb_RemoteQueryTest_005, TestSize.Level2)
     AbsRdbPredicates predicates("test");
     predicates.EqualTo("id", 1);
 
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetName("RdbStore_impl_test.db");
     config.SetBundleName("com.example.distributed.rdb");
     config.SetDBType(DB_SQLITE);
@@ -230,7 +233,7 @@ HWTEST_F(RdbStoreImplConditionTest, Rdb_RemoteQueryTest_005, TestSize.Level2)
     ASSERT_EQ(nullptr, ret);
 
     store = nullptr;
-    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::databaseName);
 }
 
 /* *
@@ -240,7 +243,7 @@ HWTEST_F(RdbStoreImplConditionTest, Rdb_RemoteQueryTest_005, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, NotifyDataChangeTest_005, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetDBType(DB_SQLITE);
     config.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
@@ -256,7 +259,7 @@ HWTEST_F(RdbStoreImplConditionTest, NotifyDataChangeTest_005, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, NotifyDataChangeTest_006, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(true);
     config.SetDBType(DB_SQLITE);
     config.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
@@ -275,7 +278,7 @@ HWTEST_F(RdbStoreImplConditionTest, NotifyDataChangeTest_007, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(true);
     config.SetDBType(DB_VECTOR);
     config.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
@@ -291,7 +294,7 @@ HWTEST_F(RdbStoreImplConditionTest, NotifyDataChangeTest_007, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, NotifyDataChangeTest_009, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(true);
     config.SetDBType(DB_SQLITE);
     config.SetRegisterInfo(RegisterType::OBSERVER_END, true);
@@ -308,7 +311,7 @@ HWTEST_F(RdbStoreImplConditionTest, NotifyDataChangeTest_009, TestSize.Level2)
 HWTEST_F(RdbStoreImplConditionTest, ObtainDistributedTableNameTest_003, TestSize.Level2)
 {
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDBType(DB_SQLITE);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -326,7 +329,7 @@ HWTEST_F(RdbStoreImplConditionTest, ObtainDistributedTableNameTest_003, TestSize
  */
 HWTEST_F(RdbStoreImplConditionTest, GetUriTest_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDataGroupId("123");
     auto storeImlp = std::make_shared<RdbStoreImpl>(config);
     auto uri = storeImlp->GetUri("test");
@@ -344,7 +347,7 @@ HWTEST_F(RdbStoreImplConditionTest, Rdb_QuerySharingResourceTest_004, TestSize.L
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, QuerySharingResource(_, _, _)).WillOnce(Return(std::make_pair(E_ERROR, nullptr)));
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetName("RdbStore_impl_test.db");
     config.SetBundleName("com.example.distributed.rdb");
     RdbStoreImplConditionTestOpenCallback helper;
@@ -370,7 +373,7 @@ HWTEST_F(RdbStoreImplConditionTest, Rdb_QuerySharingResourceTest_005, TestSize.L
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, QuerySharingResource(_, _, _)).WillOnce(Return(std::make_pair(E_OK, nullptr)));
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetName("RdbStore_impl_test.db");
     config.SetBundleName("com.example.distributed.rdb");
     RdbStoreImplConditionTestOpenCallback helper;
@@ -393,7 +396,7 @@ HWTEST_F(RdbStoreImplConditionTest, Rdb_QuerySharingResourceTest_005, TestSize.L
 HWTEST_F(RdbStoreImplConditionTest, Abnormal_CleanDirtyDataTest_002, TestSize.Level2)
 {
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDBType(DB_SQLITE);
     config.SetStorageMode(StorageMode::MODE_DISK);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -417,7 +420,7 @@ HWTEST_F(RdbStoreImplConditionTest, Abnormal_CleanDirtyDataTest_003, TestSize.Le
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(true);
     config.SetDBType(DB_VECTOR);
     config.SetStorageMode(StorageMode::MODE_DISK);
@@ -442,7 +445,7 @@ HWTEST_F(RdbStoreImplConditionTest, Abnormal_CleanDirtyDataTest_006, TestSize.Le
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetDBType(DB_VECTOR);
     config.SetStorageMode(StorageMode::MODE_DISK);
@@ -467,7 +470,7 @@ HWTEST_F(RdbStoreImplConditionTest, Abnormal_CleanDirtyDataTest_007, TestSize.Le
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(true);
     config.SetDBType(DB_VECTOR);
     config.SetStorageMode(StorageMode::MODE_DISK);
@@ -492,7 +495,7 @@ HWTEST_F(RdbStoreImplConditionTest, Abnormal_CleanDirtyDataTest_009, TestSize.Le
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetDBType(DB_VECTOR);
     config.SetStorageMode(StorageMode::MODE_DISK);
@@ -514,7 +517,7 @@ HWTEST_F(RdbStoreImplConditionTest, Abnormal_CleanDirtyDataTest_009, TestSize.Le
 HWTEST_F(RdbStoreImplConditionTest, Abnormal_CleanDirtyDataTest_010, TestSize.Level2)
 {
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetDBType(DB_SQLITE);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
@@ -538,7 +541,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStoreSubscribeRemote_001, TestSize.Level2
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDBType(DB_VECTOR);
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode = E_OK;
@@ -558,7 +561,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStoreSubscribeRemote_001, TestSize.Level2
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStoreSubscribeRemote_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDBType(DB_SQLITE);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -582,7 +585,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDistributedTables_Test_001, TestSize.Leve
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -609,7 +612,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDistributedTables_Test_002, TestSize.Leve
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -636,7 +639,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDistributedTables_Test_003, TestSize.Leve
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -665,7 +668,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDistributedTables_Test_004, TestSize.Leve
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -693,7 +696,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDistributedTables_Test_005, TestSize.Leve
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -721,7 +724,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDistributedTables_Test_006, TestSize.Leve
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -749,7 +752,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDistributedTables_Test_007, TestSize.Leve
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -777,7 +780,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDistributedTables_Test_008, TestSize.Leve
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -806,7 +809,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDistributedTables_Test_009, TestSize.Leve
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, SetDistributedTables(_, _, _, _, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -834,7 +837,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_001, TestSize.Level2)
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, RetainDeviceData(_, _)).WillOnce(
         Return(std::make_pair(RdbStatus::RDB_DB_NOT_EXIST, 0)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -861,7 +864,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_002, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
@@ -885,7 +888,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_002, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_003, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
@@ -912,7 +915,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_004, TestSize.Level2)
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
         .WillRepeatedly(Return(std::make_pair(E_SQLITE_ERROR, mockRdbService)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -938,7 +941,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_005, TestSize.Level2)
 {
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -961,7 +964,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_006, TestSize.Level2)
 {
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -986,7 +989,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_007, TestSize.Level2)
 {
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1012,7 +1015,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_008, TestSize.Level2)
 {
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1040,7 +1043,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_009, TestSize.Level2)
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, RetainDeviceData(_, _)).WillOnce(Return(std::make_pair(RdbStatus::RDB_OK, 0)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1066,7 +1069,7 @@ HWTEST_F(RdbStoreImplConditionTest, RetainDeviceData_Test_010, TestSize.Level2)
 {
     auto mockRdbService = nullptr;
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1090,7 +1093,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_001, TestSize.Lev
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
@@ -1113,7 +1116,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_001, TestSize.Lev
  */
 HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
@@ -1138,7 +1141,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_003, TestSize.Lev
 {
     auto mockRdbService = nullptr;
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1165,7 +1168,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_004, TestSize.Lev
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
         .WillRepeatedly(Return(std::make_pair(E_SERVICE_NOT_FOUND, mockRdbService)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1194,7 +1197,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_005, TestSize.Lev
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, ObtainUuid(_, _))
         .WillOnce(Return(std::make_pair(RdbStatus::RDB_NON_SYSTEM_APP, uuids)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1222,7 +1225,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_006, TestSize.Lev
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, ObtainUuid(_, _)).WillOnce(Return(std::make_pair(E_OK, uuids)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1253,7 +1256,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_007, TestSize.Lev
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, ObtainUuid(_, _)).WillOnce(Return(std::make_pair(E_OK, uuids)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1283,7 +1286,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_EmptyUuid_Test_001, Te
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, ObtainUuid(_, _)).WillOnce(Return(std::make_pair(E_OK, uuids)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1312,7 +1315,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_008, TestSize.Lev
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, ObtainUuid(_, _)).WillOnce(Return(std::make_pair(E_OK, uuids)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1350,7 +1353,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_008, TestSize.Lev
  */
 HWTEST_F(RdbStoreImplConditionTest, UpdateDistributedInfo_Test_009, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1376,7 +1379,7 @@ HWTEST_F(RdbStoreImplConditionTest, Notify_Test_001, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1395,7 +1398,7 @@ HWTEST_F(RdbStoreImplConditionTest, Notify_Test_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, Notify_Test_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1417,7 +1420,7 @@ HWTEST_F(RdbStoreImplConditionTest, Notify_Test_004, TestSize.Level2)
     //mock client->NotifyChange(GetUri(event))
     auto dataObsMgrClient = std::make_shared<DataObsMgrClient>();
     EXPECT_CALL(*mockDataObsMgrClient, GetInstance()).WillOnce(Return(dataObsMgrClient));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1436,7 +1439,7 @@ HWTEST_F(RdbStoreImplConditionTest, Notify_Test_004, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, SetSearchable_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1457,7 +1460,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetSearchable_Test_002, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1475,7 +1478,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetSearchable_Test_002, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1497,7 +1500,7 @@ HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_002, TestSize.L
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1516,7 +1519,7 @@ HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_002, TestSize.L
  */
 HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_003, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1524,7 +1527,7 @@ HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_003, TestSize.L
     int errCode;
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
-    store->ExecuteSql(RdbStoreImplConditionTestOpenCallback::CREATE_TABLE_TEST);
+    store->ExecuteSql(RdbStoreImplConditionTestOpenCallback::createTableTest);
     store = nullptr;
     RdbHelper::ClearCache();
     config.SetReadOnly(true);
@@ -1543,7 +1546,7 @@ HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_003, TestSize.L
 HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_004, TestSize.Level2)
 {
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_ERROR, nullptr)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1566,7 +1569,7 @@ HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_005, TestSize.L
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, RequestFullDataDonation(_, _)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1589,7 +1592,7 @@ HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_006, TestSize.L
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, RequestFullDataDonation(_, _)).WillOnce(Return(E_DB_NOT_EXIST));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
@@ -1609,17 +1612,17 @@ HWTEST_F(RdbStoreImplConditionTest, RequestFullDataDonation_Test_006, TestSize.L
  */
 HWTEST_F(RdbStoreImplConditionTest, IsProxy_SkipAcl_Test_001, TestSize.Level2)
 {
-    constexpr int32_t SERVICE_GID = 3012;
+    constexpr int32_t serviceGid = 3012;
     EXPECT_CALL(*mockRdbManagerImpl, IsProxy()).WillRepeatedly(Return(false));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetBundleName("com.example.distributed.rdb");
     config.SetSearchable(true);
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode;
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
-    EXPECT_EQ(false, SqliteUtils::HasAccessAcl(RdbStoreImplConditionTest::DATABASE_NAME, SERVICE_GID));
-    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::DATABASE_NAME);
+    EXPECT_EQ(false, SqliteUtils::HasAccessAcl(RdbStoreImplConditionTest::databaseName, serviceGid));
+    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::databaseName);
 }
 
 /**
@@ -1632,7 +1635,7 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterAutoSyncCallback_Test_001, TestSize.
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1651,7 +1654,7 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterAutoSyncCallback_Test_001, TestSize.
  */
 HWTEST_F(RdbStoreImplConditionTest, RegisterAutoSyncCallback_Test_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1671,7 +1674,7 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterAutoSyncCallback_Test_002, TestSize.
 HWTEST_F(RdbStoreImplConditionTest, RegisterAutoSyncCallback_Test_003, TestSize.Level2)
 {
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_ERROR, nullptr)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1690,7 +1693,7 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterAutoSyncCallback_Test_003, TestSize.
  */
 HWTEST_F(RdbStoreImplConditionTest, UnregisterAutoSyncCallback_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1712,7 +1715,7 @@ HWTEST_F(RdbStoreImplConditionTest, UnregisterAutoSyncCallback_Test_002, TestSiz
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1732,7 +1735,7 @@ HWTEST_F(RdbStoreImplConditionTest, UnregisterAutoSyncCallback_Test_002, TestSiz
 HWTEST_F(RdbStoreImplConditionTest, UnregisterAutoSyncCallback_Test_003, TestSize.Level2)
 {
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_ERROR, nullptr)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -1754,7 +1757,7 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterDataChangeCallback_Test_001, TestSiz
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -1771,7 +1774,7 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterDataChangeCallback_Test_001, TestSiz
  */
 HWTEST_F(RdbStoreImplConditionTest, GetStatementNullWithOk_Test_001, TestSize.Level2)
 {
-    RdbStoreImpl store{ RdbStoreConfig(DATABASE_NAME) };
+    RdbStoreImpl store{ RdbStoreConfig(databaseName) };
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
         .WillOnce(Return(std::make_pair(E_OK, nullptr)))
         .WillOnce(Return(std::make_pair(E_SQLITE_IOERR, mockStatement)));
@@ -1795,7 +1798,7 @@ HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_001, TestSize.Level2)
 {
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
     store = nullptr;
@@ -1819,7 +1822,7 @@ HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_002, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     config.SetReadOnly(true);
@@ -1842,7 +1845,7 @@ HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_003, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     config.SetReadOnly(false);
@@ -1863,7 +1866,7 @@ HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_003, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_004, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     config.SetReadOnly(false);
@@ -1883,7 +1886,7 @@ HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_004, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_005, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
     config.SetReadOnly(false);
@@ -1903,7 +1906,7 @@ HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_005, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_006, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
     config.SetReadOnly(false);
@@ -1923,7 +1926,7 @@ HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_006, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_007, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
     config.SetReadOnly(false);
@@ -1943,7 +1946,7 @@ HWTEST_F(RdbStoreImplConditionTest, ModifyLockStatusk_Test_007, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, LockCloudContainer_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     config.SetReadOnly(false);
@@ -1967,7 +1970,7 @@ HWTEST_F(RdbStoreImplConditionTest, LockCloudContainer_Test_002, TestSize.Level2
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     config.SetReadOnly(false);
@@ -1992,7 +1995,7 @@ HWTEST_F(RdbStoreImplConditionTest, LockCloudContainer_Test_003, TestSize.Level2
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     config.SetReadOnly(true);
@@ -2015,7 +2018,7 @@ HWTEST_F(RdbStoreImplConditionTest, LockCloudContainer_Test_004, TestSize.Level2
 {
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
     store = nullptr;
@@ -2038,7 +2041,7 @@ HWTEST_F(RdbStoreImplConditionTest, LockCloudContainer_Test_004, TestSize.Level2
 HWTEST_F(RdbStoreImplConditionTest, LockCloudContainer_Test_005, TestSize.Level2)
 {
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_SQLITE);
     config.SetReadOnly(false);
@@ -2062,7 +2065,7 @@ HWTEST_F(RdbStoreImplConditionTest, Vector_Test_001, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDBType(DB_VECTOR);
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode;
@@ -2088,7 +2091,7 @@ HWTEST_F(RdbStoreImplConditionTest, Vector_Test_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, ExecuteForChangedRowCount_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode;
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
@@ -2115,7 +2118,7 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteForChangedRowCount_Test_002, TestSize
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDBType(DB_VECTOR);
     config.SetReadOnly(true);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -2139,7 +2142,7 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteForChangedRowCount_Test_003, TestSize
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDBType(DB_VECTOR);
     config.SetReadOnly(false);
     RdbStoreImplConditionTestOpenCallback helper;
@@ -2161,7 +2164,7 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteForChangedRowCount_Test_003, TestSize
 HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptSql_Test_001, TestSize.Level2)
 {
     EXPECT_CALL(*mockStatement, Prepare(_)).WillOnce(Return(E_ERROR));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     const std::string sql = "SELECT * FROM employee";
     auto res = storeImpl->SetDefaultEncryptSql(mockStatement, sql, config);
@@ -2178,7 +2181,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptSql_Test_002, TestSize.Leve
     std::vector<ValueObject> args;
     EXPECT_CALL(*mockStatement, Prepare(_)).WillOnce(Return(E_OK));
     EXPECT_CALL(*mockStatement, Execute(args)).WillOnce(Return(E_SQLITE_BUSY));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     const std::string sql = "SELECT * FROM employee";
     auto res = storeImpl->SetDefaultEncryptSql(mockStatement, sql, config);
@@ -2192,7 +2195,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptSql_Test_002, TestSize.Leve
  */
 HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     auto res = storeImpl->SetDefaultEncryptAlgo(nullptr, config);
     EXPECT_EQ(E_DATABASE_BUSY, res.code);
@@ -2205,7 +2208,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_001, TestSize.Lev
  */
 HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreConfig::CryptoParam cryptoParam;
     config.SetCryptoParam(cryptoParam);
     config.SetIter(-1);
@@ -2223,7 +2226,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_003, TestSize.Lev
 {
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, mockStatement)));
     EXPECT_CALL(*mockStatement, Prepare(_)).WillOnce(Return(E_ERROR));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreConfig::CryptoParam cryptoParam;
     config.SetCryptoParam(cryptoParam);
     config.SetIter(1);
@@ -2243,7 +2246,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_004, TestSize.Lev
     std::vector<ValueObject> args;
     EXPECT_CALL(*mockStatement, Prepare(_)).WillOnce(Return(E_OK)).WillOnce(Return(E_ERROR));
     EXPECT_CALL(*mockStatement, Execute(args)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreConfig::CryptoParam cryptoParam;
     config.SetCryptoParam(cryptoParam);
     config.SetIter(1);
@@ -2263,7 +2266,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_005, TestSize.Lev
     std::vector<ValueObject> args;
     EXPECT_CALL(*mockStatement, Prepare(_)).WillOnce(Return(E_OK)).WillOnce(Return(E_OK)).WillOnce(Return(E_ERROR));
     EXPECT_CALL(*mockStatement, Execute(args)).WillOnce(Return(E_OK)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreConfig::CryptoParam cryptoParam;
     config.SetCryptoParam(cryptoParam);
     config.SetIter(1);
@@ -2287,7 +2290,7 @@ HWTEST_F(RdbStoreImplConditionTest, SetDefaultEncryptAlgo_Test_006, TestSize.Lev
         .WillOnce(Return(E_OK))
         .WillOnce(Return(E_ERROR));
     EXPECT_CALL(*mockStatement, Execute(args)).WillOnce(Return(E_OK)).WillOnce(Return(E_OK)).WillOnce(Return(E_OK));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreConfig::CryptoParam cryptoParam;
     config.SetCryptoParam(cryptoParam);
     config.SetIter(1);
@@ -2305,7 +2308,7 @@ HWTEST_F(RdbStoreImplConditionTest, Backup_Test_001, TestSize.Level2)
 {
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_)).WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetReadOnly(false);
     config.SetHaMode(HAMode::SINGLE);
@@ -2316,7 +2319,7 @@ HWTEST_F(RdbStoreImplConditionTest, Backup_Test_001, TestSize.Level2)
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
     std::vector<uint8_t> encryptKey;
-    auto res = store->Backup(RdbStoreImplConditionTest::DATABASE_BACKUP_NAME, encryptKey);
+    auto res = store->Backup(RdbStoreImplConditionTest::databaseBackupName, encryptKey);
     EXPECT_EQ(E_OK, res);
 }
 
@@ -2328,7 +2331,7 @@ HWTEST_F(RdbStoreImplConditionTest, Backup_Test_001, TestSize.Level2)
 HWTEST_F(RdbStoreImplConditionTest, Backup_Test_002, TestSize.Level2)
 {
     std::vector<ValueObject> args;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetReadOnly(false);
     config.SetHaMode(HAMode::SINGLE);
@@ -2337,7 +2340,7 @@ HWTEST_F(RdbStoreImplConditionTest, Backup_Test_002, TestSize.Level2)
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
     std::vector<uint8_t> encryptKey;
-    auto res = store->Backup(RdbStoreImplConditionTest::DATABASE_BACKUP_NAME, encryptKey);
+    auto res = store->Backup(RdbStoreImplConditionTest::databaseBackupName, encryptKey);
     EXPECT_EQ(E_OK, res);
 }
 
@@ -2414,13 +2417,13 @@ HWTEST_F(RdbStoreImplConditionTest, DumpStack_ManualTriggerBackup_NotifyRetag_00
  */
 HWTEST_F(RdbStoreImplConditionTest, Attach_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetEncryptStatus(true);
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode;
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
-    RdbStoreConfig config1(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config1(RdbStoreImplConditionTest::databaseName);
     config1.SetReadOnly(false);
     config1.SetDBType(DB_SQLITE);
     config1.SetHaMode(HAMode::SINGLE);
@@ -2437,7 +2440,7 @@ HWTEST_F(RdbStoreImplConditionTest, Attach_Test_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, ExecuteByTrxId_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetIsVector(true);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -2453,7 +2456,7 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteByTrxId_Test_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, ExecuteByTrxId_Test_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetIsVector(true);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -2470,7 +2473,7 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteByTrxId_Test_002, TestSize.Level2)
 HWTEST_F(RdbStoreImplConditionTest, Restore_Test_001, TestSize.Level2)
 {
     std::vector<uint8_t> newKey;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(true);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -2486,7 +2489,7 @@ HWTEST_F(RdbStoreImplConditionTest, Restore_Test_001, TestSize.Level2)
 HWTEST_F(RdbStoreImplConditionTest, Restore_Test_002, TestSize.Level2)
 {
     std::vector<uint8_t> newKey;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(false);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -2502,7 +2505,7 @@ HWTEST_F(RdbStoreImplConditionTest, Restore_Test_002, TestSize.Level2)
 HWTEST_F(RdbStoreImplConditionTest, Restore_Test_003, TestSize.Level2)
 {
     std::vector<uint8_t> newKey;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetReadOnly(true);
     config.SetStorageMode(StorageMode::MODE_DISK);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -2517,7 +2520,7 @@ HWTEST_F(RdbStoreImplConditionTest, Restore_Test_003, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, GetStatement_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     const std::string sql = "ATTACH DATABASE 'database.db';";
     auto res = storeImpl->GetStatement(sql, nullptr);
@@ -2531,7 +2534,7 @@ HWTEST_F(RdbStoreImplConditionTest, GetStatement_Test_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, InterruptBackup_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetHaMode(HAMode::SINGLE);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     auto res = storeImpl->InterruptBackup();
@@ -2546,7 +2549,7 @@ HWTEST_F(RdbStoreImplConditionTest, InterruptBackup_Test_001, TestSize.Level2)
 HWTEST_F(RdbStoreImplConditionTest, InterruptBackup_Test_003, TestSize.Level2)
 {
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetHaMode(HAMode::MANUAL_TRIGGER);
     RdbStoreImplConditionTestOpenCallback helper;
     auto store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
@@ -2557,7 +2560,7 @@ HWTEST_F(RdbStoreImplConditionTest, InterruptBackup_Test_003, TestSize.Level2)
     auto res = storeImpl->InterruptBackup();
     EXPECT_EQ(E_OK, res);
     store = nullptr;
-    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::databaseName);
 }
 
 /**
@@ -2567,7 +2570,7 @@ HWTEST_F(RdbStoreImplConditionTest, InterruptBackup_Test_003, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, GetBackupStatus_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetHaMode(HAMode::SINGLE);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     auto res = storeImpl->GetBackupStatus();
@@ -2581,7 +2584,7 @@ HWTEST_F(RdbStoreImplConditionTest, GetBackupStatus_Test_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, GetBackupStatus_Test_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetHaMode(HAMode::MANUAL_TRIGGER);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     *(storeImpl->slaveStatus_) = BACKING_UP;
@@ -2596,7 +2599,7 @@ HWTEST_F(RdbStoreImplConditionTest, GetBackupStatus_Test_002, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, CleanDirtyLog_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     config.SetReadOnly(false);
@@ -2619,7 +2622,7 @@ HWTEST_F(RdbStoreImplConditionTest, CleanDirtyLog_Test_002, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     config.SetReadOnly(false);
@@ -2641,7 +2644,7 @@ HWTEST_F(RdbStoreImplConditionTest, CleanDirtyLog_Test_004, TestSize.Level2)
 {
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
     store = nullptr;
@@ -2662,7 +2665,7 @@ HWTEST_F(RdbStoreImplConditionTest, CleanDirtyLog_Test_004, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, ArchiveSyncedData_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     config.SetReadOnly(false);
@@ -2685,7 +2688,7 @@ HWTEST_F(RdbStoreImplConditionTest, ArchiveSyncedData_Test_002, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     config.SetReadOnly(false);
@@ -2707,7 +2710,7 @@ HWTEST_F(RdbStoreImplConditionTest, ArchiveSyncedData_Test_003, TestSize.Level2)
 {
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
     store = nullptr;
@@ -2728,7 +2731,7 @@ HWTEST_F(RdbStoreImplConditionTest, ArchiveSyncedData_Test_003, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, DeleteSyncedData_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_MEMORY);
     config.SetDBType(DB_SQLITE);
     config.SetReadOnly(false);
@@ -2751,7 +2754,7 @@ HWTEST_F(RdbStoreImplConditionTest, DeleteSyncedData_Test_002, TestSize.Level2)
     if (!IsUsingArkData()) {
         GTEST_SKIP() << "Current testcase is not compatible from current rdb";
     }
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetStorageMode(StorageMode::MODE_DISK);
     config.SetDBType(DB_VECTOR);
     config.SetReadOnly(false);
@@ -2773,7 +2776,7 @@ HWTEST_F(RdbStoreImplConditionTest, DeleteSyncedData_Test_003, TestSize.Level2)
 {
     RdbStoreImplConditionTestOpenCallback helper;
     int errCode;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     std::shared_ptr<RdbStore> store = RdbHelper::GetRdbStore(config, 0, helper, errCode);
     ASSERT_NE(store, nullptr) << "store is null";
     store = nullptr;
@@ -2957,7 +2960,7 @@ HWTEST_F(RdbStoreImplConditionTest, IsNotifyService_Cloud_Test_004, TestSize.Lev
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_Transaction_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetTransactionTime(1);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -2974,7 +2977,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_Transaction_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_Transaction_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetTransactionTime(1);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl1 = std::make_shared<RdbStoreImpl>(config);
@@ -2996,7 +2999,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_Transaction_002, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_RollBack_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetTransactionTime(1);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -3015,7 +3018,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_RollBack_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_RollBack_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetTransactionTime(1);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -3033,7 +3036,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_RollBack_002, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_RollBack_003, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetTransactionTime(1);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -3053,7 +3056,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_RollBack_003, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_Commit_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetTransactionTime(1);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -3072,7 +3075,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_Commit_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_Commit_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetTransactionTime(1);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -3090,7 +3093,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_Commit_002, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_Commit_003, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetTransactionTime(1);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -3110,7 +3113,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_Commit_003, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, Dump_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     storeImpl->Init(0, helper);
@@ -3126,7 +3129,7 @@ HWTEST_F(RdbStoreImplConditionTest, Dump_001, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, Dump_002, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     storeImpl->Init(0, helper);
@@ -3142,7 +3145,7 @@ HWTEST_F(RdbStoreImplConditionTest, Dump_002, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, Dump_003, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetTransactionTime(1);
     RdbStoreImplConditionTestOpenCallback helper;
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
@@ -3171,7 +3174,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncEx_011, TestSize.Level2)
         });
 
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetBundleName("com.example.test");
     config.SetName("test_db");
     RdbStoreImplConditionTestOpenCallback helper;
@@ -3200,7 +3203,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncEx_012, TestSize.Level2)
         });
 
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetBundleName("com.example.test");
     config.SetName("test_db");
     RdbStoreImplConditionTestOpenCallback helper;
@@ -3246,7 +3249,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncEx_013, TestSize.Level2)
         });
 
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetBundleName("com.example.test");
     config.SetName("test_db");
     RdbStoreImplConditionTestOpenCallback helper;
@@ -3293,7 +3296,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncEx_014, TestSize.Level2)
         });
 
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetBundleName("com.example.test");
     config.SetName("test_db");
     RdbStoreImplConditionTestOpenCallback helper;
@@ -3311,7 +3314,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncEx_014, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, UpdateMatrixTest_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDBType(DB_SQLITE);
     config.SetSearchable(true);
     config.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
@@ -3335,7 +3338,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateMatrixTest_002, TestSize.Level2)
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
         .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
  
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetDBType(DB_SQLITE);
     config.SetSearchable(true);
     config.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, true);
@@ -3359,7 +3362,7 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterMatrix_GetServiceInvalidArgs_Test, T
         .WillRepeatedly(Return(std::make_pair(E_INVALID_ARGS, nullptr)));
 
     OHOS::DistributedRdb::RdbSyncerParam param;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreImpl::RegisterMatrix(config, param, 0);
 }
 
@@ -3377,7 +3380,7 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterMatrix_PoolExpired_Test, TestSize.Le
     EXPECT_CALL(*mockRdbService, RegisterMatrix(_, _)).WillRepeatedly(Return(E_OK));
 
     OHOS::DistributedRdb::RdbSyncerParam param;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     RdbStoreImpl::RegisterMatrix(config, param, 0); // no pool passed: connection creation is skipped
 }
 /**
@@ -3413,7 +3416,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_001, TestSize.Level2)
         });
 
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetBundleName("com.example.test");
     config.SetName("test_db");
     RdbStoreImplConditionTestOpenCallback helper;
@@ -3453,7 +3456,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_002, TestSize.Level2)
         });
 
     int errCode = E_OK;
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetBundleName("com.example.test");
     config.SetName("test_db");
     RdbStoreImplConditionTestOpenCallback helper;
@@ -3476,7 +3479,7 @@ HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_002, TestSize.Level2)
  */
 HWTEST_F(RdbStoreImplConditionTest, RdbStore_SyncBrief_003, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetIsVector(true);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     ASSERT_NE(storeImpl, nullptr);
@@ -3498,7 +3501,7 @@ HWTEST_F(RdbStoreImplConditionTest, SyncEx_NoSyncPermission_Test_001, TestSize.L
         .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
     EXPECT_CALL(*mockRdbService, Sync(_, _, _, _))
         .WillRepeatedly(Return(static_cast<int32_t>(RdbStatus::RDB_NO_SYNC_PERMISSION)));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     config.SetName("RdbStore_impl_test.db");
     config.SetBundleName("com.example.distributed.rdb");
     config.SetDBType(DB_SQLITE);
@@ -3512,7 +3515,7 @@ HWTEST_F(RdbStoreImplConditionTest, SyncEx_NoSyncPermission_Test_001, TestSize.L
     errCode = store->SyncEx(option, RdbPredicates("test"), nullptr);
     EXPECT_EQ(errCode, E_SYNC_PERMISSION_DENIED);
     store = nullptr;
-    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbHelper::DeleteRdbStore(RdbStoreImplConditionTest::databaseName);
 }
 
 /* *
@@ -3528,7 +3531,7 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteBatchInsertReturning_Busy_Test_001, T
     EXPECT_CALL(*mockStatement,
         ExecuteForRows(An<const std::vector<std::reference_wrapper<ValueObject>> &>(), An<int32_t>()))
         .WillOnce(Return(std::make_pair(E_SQLITE_BUSY, std::vector<ValuesBucket>{})));
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     ValueObject bindArg(1);
     RdbStoreImpl::BatchSqlArgs sqlArgs = { { "INSERT INTO test (id) VALUES (?)", { { std::ref(bindArg) } } } };
@@ -3549,7 +3552,7 @@ HWTEST_F(RdbStoreImplConditionTest, ExecuteBatchInsertReturning_Busy_Test_001, T
  */
 HWTEST_F(RdbStoreImplConditionTest, InitKnowledgeSchema_Closed_Test_001, TestSize.Level2)
 {
-    RdbStoreConfig config(RdbStoreImplConditionTest::DATABASE_NAME);
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
     auto storeImpl = std::make_shared<RdbStoreImpl>(config);
     OHOS::DistributedRdb::RdbKnowledgeSchema schema;
     EXPECT_EQ(storeImpl->InitKnowledgeSchema(schema), E_ALREADY_CLOSED);
@@ -4154,7 +4157,7 @@ HWTEST_F(RdbStoreImplConditionTest, AttachPrepareFailure_001, TestSize.Level2)
 {
     RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
     InstallMockWriter(store);
-    RdbStoreConfig target(DEFAULT_DATABASE_NAME);
+    RdbStoreConfig target(defaultDatabaseName);
     ON_CALL(*mockConnection, GetJournalMode()).WillByDefault(Return(static_cast<int>(JournalMode::MODE_DELETE)));
     ON_CALL(*mockConnection, GetLastErrorMsg()).WillByDefault(Return("prepare failed"));
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
@@ -4165,7 +4168,7 @@ HWTEST_F(RdbStoreImplConditionTest, AttachPrepareFailure_001, TestSize.Level2)
     EXPECT_EQ(attached.first.code, E_ATTACHED_DATABASE_EXIST);
     EXPECT_FALSE(store.attachedInfo_.Contains("aux"));
 
-    store.attachedInfo_.Insert("aux", DEFAULT_DATABASE_NAME);
+    store.attachedInfo_.Insert("aux", defaultDatabaseName);
     auto detached = store.DetachWithDetail("aux", 1);
     EXPECT_EQ(detached.first.code, E_SQLITE_IOERR);
     EXPECT_EQ(detached.first.msg, "prepare failed");
@@ -4181,7 +4184,7 @@ HWTEST_F(RdbStoreImplConditionTest, AttachEncrypted_001, TestSize.Level2)
 {
     RdbStoreImpl store{ RdbStoreConfig(IMPL_DB) };
     InstallMockWriter(store);
-    RdbStoreConfig target(DEFAULT_DATABASE_NAME);
+    RdbStoreConfig target(defaultDatabaseName);
     const std::vector<uint8_t> key = { 1, 2, 3, 4 };
     ON_CALL(*mockConnection, GetJournalMode()).WillByDefault(Return(static_cast<int>(JournalMode::MODE_DELETE)));
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _))
@@ -4190,8 +4193,8 @@ HWTEST_F(RdbStoreImplConditionTest, AttachEncrypted_001, TestSize.Level2)
     EXPECT_CALL(*mockStatement, Execute(An<const ValueObjects &>())).WillRepeatedly(Return(E_OK));
     EXPECT_CALL(*mockStatement, Execute(Matcher<const ValueObjects &>(SizeIs(3)))).WillOnce(Return(E_SQLITE_BUSY));
     mockConnection.reset(); // Release the fixture reference before AcquireAll.
-    EXPECT_EQ(store.AttachInner(target, "aux", DEFAULT_DATABASE_NAME, key, 1).code, E_SQLITE_IOERR);
-    EXPECT_EQ(store.AttachInner(target, "aux", DEFAULT_DATABASE_NAME, key, 1).code, E_SQLITE_BUSY);
+    EXPECT_EQ(store.AttachInner(target, "aux", defaultDatabaseName, key, 1).code, E_SQLITE_IOERR);
+    EXPECT_EQ(store.AttachInner(target, "aux", defaultDatabaseName, key, 1).code, E_SQLITE_BUSY);
 }
 
 /**

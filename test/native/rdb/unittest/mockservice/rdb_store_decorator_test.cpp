@@ -18,9 +18,9 @@
 // RdbMockInjectTest recipe; the pass-through branches run on a store opened
 // without the config file.
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
-#include <errno.h>
 #include <fstream>
 #include <string>
 

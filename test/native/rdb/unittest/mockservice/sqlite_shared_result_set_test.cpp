@@ -26,7 +26,6 @@
 #include "rdb_errno.h"
 #include "rdb_types.h"
 #include "shared_block.h"
-#include "sqlite_utils.h"
 #include "statement_mock.h"
 
 using namespace testing::ext;

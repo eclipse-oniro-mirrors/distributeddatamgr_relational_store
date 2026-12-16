@@ -42,6 +42,7 @@ using RefRows = ValuesBuckets;
 namespace {
 const std::string TRANS_DB_PATH = RDB_TEST_PATH + "trans_db_cov_test.db";
 constexpr int32_t STMT_ROWID = 10;
+constexpr int32_t MAX_VARIABLE_NUM = 999;
 } // namespace
 
 class TransDbTest : public testing::Test {
@@ -58,7 +59,7 @@ protected:
 void TransDbTest::SetUp(void)
 {
     ON_CALL(*mockConnection, GetDBType()).WillByDefault(Return(DB_SQLITE));
-    ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(999));
+    ON_CALL(*mockConnection, GetMaxVariable()).WillByDefault(Return(MAX_VARIABLE_NUM));
     transDb_ = std::make_shared<TransDB>(mockConnection, TRANS_DB_PATH);
 }
 
@@ -448,7 +449,7 @@ HWTEST_F(TransDbTest, BatchInsertInvalidArgs_001, TestSize.Level2)
         many.Put(row);
     }
     EXPECT_EQ(smallDb->BatchInsertWithDetail("test", many, BatchInsertConfig{}).first.code, E_INVALID_ARGS);
-    EXPECT_CALL(*mockConnection, GetMaxVariable()).WillRepeatedly(Return(999));
+    EXPECT_CALL(*mockConnection, GetMaxVariable()).WillRepeatedly(Return(MAX_VARIABLE_NUM));
 }
 
 /**

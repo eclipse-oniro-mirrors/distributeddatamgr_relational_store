@@ -24,15 +24,12 @@
 #include "connection_mock.h"
 #include "rdb_errno.h"
 #include "rdb_types.h"
-#include "shared_block.h"
-#include "sqlite_utils.h"
 #include "statement_mock.h"
 
 using namespace testing::ext;
 using namespace testing;
 using namespace OHOS::NativeRdb;
 using OHOS::DistributedRdb::QueryOptions;
-using OHOS::AppDataFwk::SharedBlock;
 
 namespace {
 const std::string RESULT_PATH = RDB_TEST_PATH + "result_set_cov_test.db";
