@@ -60,6 +60,12 @@ std::pair<int32_t, std::shared_ptr<Transaction>> TransactionImplDecorator::Creat
     // Fault-injection mock: the decorator is the transaction object of a
     // decorated store; it behaves exactly like the plain implementation
     // when the injector is inactive.
+    if (injector == nullptr) {
+        // RdbStoreDecorator creates its injector only after the base Init
+        // returns, but the OnCreate callback runs inside that call and may
+        // open transactions; bind a valid injector instead of a null one.
+        injector = std::make_shared<RdbFaultInjector>(path);
+    }
     auto trans = std::make_shared<TransactionImplDecorator>(
         std::move(connection), path, auditEnabled, std::move(injector));
     if (trans == nullptr) {
