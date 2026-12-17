@@ -687,6 +687,9 @@ void RdbStoreImpl::BackupSync(string_view destName)
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     auto rdbErr = store->BackupWithDetail(std::string(destName), {}, true);
+    if (rdbErr.code == OHOS::NativeRdb::E_DB_NOT_EXIST) {
+        return;
+    }
     CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 

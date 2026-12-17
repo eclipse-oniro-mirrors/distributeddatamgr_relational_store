@@ -731,10 +731,10 @@ napi_value RdbStoreProxy::Backup(napi_env env, napi_callback_info info)
         CHECK_RETURN_ERR(context->rdbStore != nullptr);
         auto rdbStore = context->StealRdbStore();
         auto rdbErr = rdbStore->BackupWithDetail(context->tableName, context->newKey, true);
-        context->errorMsg_ = rdbErr.msg;
         if (rdbErr.code == E_DB_NOT_EXIST) {
             return E_OK;
         }
+        context->errorMsg_ = rdbErr.msg;
         return rdbErr.code;
     };
     auto output = [context](napi_env env, napi_value &result) {
