@@ -563,10 +563,7 @@ int OH_Rdb_DeleteStoreV2(const OH_Rdb_ConfigV2 *config);
  *         <li>{@link RDB_ERR} - Indicates that the function execution exception. This is a generic failure code:
  *         multiple failure scenarios, such as the target table not existing, a table constraint violation, or the
  *         database already closed, all return this error code, and the specific failure cause cannot be
- *         distinguished by the return value. Constraint violations and a closed database can be distinguished
- *         through the fine-grained error codes returned by {@link OH_Rdb_InsertWithConflictResolution}, and SQL
- *         errors such as a nonexistent table can be
- *         distinguished through {@link RDB_E_SQLITE_ERROR} returned by {@link OH_Rdb_BatchInsertWithReturning}.</li>
+ *         distinguished by the return value.</li>
  *         <li>{@link RDB_E_INVALID_ARGS} - The error code for common invalid args.</li>
  *         </ul>
  * Specific error codes can be referenced {@link OH_Rdb_ErrCode}.
@@ -586,10 +583,7 @@ int OH_Rdb_Insert(OH_Rdb_Store *store, const char *table, OH_VBucket *valuesBuck
  * @return Returns the status code of the execution.
  *         <ul>
  *         <li>Returns {@link RDB_OK} if the execution is successful.</li>
- *         <li>Returns {@link RDB_E_ERROR} database common error, which also covers SQL errors such as a nonexistent
- *         table and other failure scenarios without a dedicated error code. SQL errors such as a nonexistent table
- *         can be distinguished through {@link RDB_E_SQLITE_ERROR} returned by
- *         {@link OH_Rdb_BatchInsertWithReturning}.</li>
+ *         <li>Returns {@link RDB_E_ERROR} database common error.</li>
  *         <li>Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.</li>
  *         <li>Returns {@link RDB_E_ALREADY_CLOSED} database already closed.</li>
  *         <li>Returns {@link RDB_E_WAL_SIZE_OVER_LIMIT} the WAL file size over default limit.</li>
@@ -634,7 +628,7 @@ int OH_Rdb_InsertWithConflictResolution(OH_Rdb_Store *store, const char *table, 
  *         <li>Returns {@link RDB_E_DATABASE_BUSY} database busy.</li>
  *         <li>Returns {@link RDB_E_SQLITE_BUSY} SQLite: The database file is locked.</li>
  *         <li>Returns {@link RDB_E_SQLITE_LOCKED} SQLite: A table in the database is locked.</li>
- *         <li>Returns {@link RDB_E_ERROR} for failure scenarios without a dedicated error code.</li>
+ *         <li>Returns {@link RDB_E_ERROR} database common error.</li>
  *         </ul>
  * @since 16
  */
@@ -653,10 +647,7 @@ int OH_Rdb_BatchInsert(OH_Rdb_Store *store, const char *table,
  *         <li>{@link RDB_ERR} - Indicates that the function execution exception. This is a generic failure code:
  *         multiple failure scenarios, such as the target table not existing, a table constraint violation, or the
  *         database already closed, all return this error code, and the specific failure cause cannot be
- *         distinguished by the return value. Constraint violations and a closed database can be distinguished
- *         through the fine-grained error codes returned by {@link OH_Rdb_UpdateWithConflictResolution}, and SQL
- *         errors such as a nonexistent table can be distinguished through {@link RDB_E_SQLITE_ERROR} returned by
- *         {@link OH_Rdb_UpdateWithReturning}.</li>
+ *         distinguished by the return value.</li>
  *         <li>{@link RDB_E_INVALID_ARGS} - The error code for common invalid args.</li>
  *         </ul>
  * Specific error codes can be referenced {@link OH_Rdb_ErrCode}.
@@ -675,10 +666,7 @@ int OH_Rdb_Update(OH_Rdb_Store *store, OH_VBucket *valuesBucket, OH_Predicates *
  * @return Returns the status code of the execution.
  *         <ul>
  *         <li>Returns {@link RDB_OK} if the execution is successful.</li>
- *         <li>Returns {@link RDB_E_ERROR} database common error, which also covers SQL errors such as a nonexistent
- *         table and other failure scenarios without a dedicated error code. SQL errors such as a nonexistent table
- *         can be distinguished through {@link RDB_E_SQLITE_ERROR} returned by
- *         {@link OH_Rdb_UpdateWithReturning}.</li>
+ *         <li>Returns {@link RDB_E_ERROR} database common error.</li>
  *         <li>Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.</li>
  *         <li>Returns {@link RDB_E_ALREADY_CLOSED} database already closed.</li>
  *         <li>Returns {@link RDB_E_WAL_SIZE_OVER_LIMIT} the WAL file size over default limit.</li>
@@ -709,9 +697,7 @@ int OH_Rdb_UpdateWithConflictResolution(OH_Rdb_Store *store, OH_VBucket *row, OH
  *         <ul>
  *         <li>{@link RDB_ERR} - Indicates that the function execution exception. This is a generic failure code:
  *         multiple failure scenarios, such as the target table not existing or the database already closed, all
- *         return this error code, and the specific failure cause cannot be distinguished by the return value. SQL
- *         errors such as a nonexistent table can be distinguished through {@link RDB_E_SQLITE_ERROR} returned by
- *         {@link OH_Rdb_DeleteWithReturning}.</li>
+ *         return this error code, and the specific failure cause cannot be distinguished by the return value.</li>
  *         <li>{@link RDB_E_INVALID_ARGS} - The error code for common invalid args.</li>
  *         </ul>
  * Specific error codes can be referenced {@link OH_Rdb_ErrCode}.
