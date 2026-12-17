@@ -156,7 +156,6 @@ public:
     RdbErr ModifyLockStatusWithDetail(const AbsRdbPredicates &predicates, bool isLock) override;
     int32_t GetDbType() const override;
     std::pair<int32_t, uint32_t> LockCloudContainer() override;
-    int32_t UnlockCloudContainer() override;
     RdbErr UnlockCloudContainerWithDetail() override;
     int InterruptBackup() override;
     int32_t GetBackupStatus() const override;

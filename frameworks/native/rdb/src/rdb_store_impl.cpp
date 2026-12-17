@@ -1571,11 +1571,6 @@ std::pair<int32_t, uint32_t> RdbStoreImpl::LockCloudContainer()
     return result;
 }
 
-int32_t RdbStoreImpl::UnlockCloudContainer()
-{
-    return UnlockCloudContainerWithDetail().code;
-}
-
 RdbErr RdbStoreImpl::UnlockCloudContainerWithDetail()
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));

@@ -123,14 +123,13 @@ RdbErr TransactionImpl::CommitWithDetail()
 {
     LOG_DEBUG("Commit start %{public}s}", SqliteUtils::Anonymous(path_).c_str());
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    RdbErr err;
     std::lock_guard lock(mutex_);
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS_END, seqId_);
     if (connection_ == nullptr) {
         LOG_ERROR("connection already closed");
         return RdbErr{ E_ALREADY_CLOSED };
     }
-
+    RdbErr err;
     auto [errorCode, statement] = connection_->CreateStatement(COMMIT_SQL, connection_);
     if (errorCode != E_OK) {
         LOG_ERROR("create statement failed, errorCode=%{public}d", errorCode);
@@ -157,14 +156,13 @@ RdbErr TransactionImpl::RollbackWithDetail()
 {
     LOG_DEBUG("Rollback start %{public}s}", SqliteUtils::Anonymous(path_).c_str());
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    RdbErr err;
     std::lock_guard lock(mutex_);
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS_END, seqId_);
     if (connection_ == nullptr) {
         LOG_ERROR("connection already closed");
         return RdbErr{ E_ALREADY_CLOSED };
     }
-
+    RdbErr err;
     auto [errorCode, statement] = connection_->CreateStatement(ROLLBACK_SQL, connection_);
     if (errorCode != E_OK) {
         LOG_ERROR("create statement failed, errorCode=%{public}d", errorCode);

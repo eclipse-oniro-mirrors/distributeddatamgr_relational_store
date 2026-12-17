@@ -868,7 +868,7 @@ std::pair<int32_t, uint32_t> RdbStore::LockCloudContainer()
 
 int32_t RdbStore::UnlockCloudContainer()
 {
-    return E_OK;
+    return UnlockCloudContainerWithDetail().code;
 }
 
 RdbErr RdbStore::UnlockCloudContainerWithDetail()

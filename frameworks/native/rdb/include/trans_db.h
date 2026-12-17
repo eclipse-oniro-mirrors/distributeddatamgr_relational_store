@@ -26,11 +26,6 @@ namespace OHOS::NativeRdb {
 class TransDB : public RdbStore {
 public:
     TransDB(std::shared_ptr<Connection> conn, const std::string &path);
-
-    using RdbStore::BatchInsert;
-    using RdbStore::QueryByStep;
-    using RdbStore::QuerySql;
-
     std::pair<RdbErr, int64_t> InsertWithDetail(
         const std::string &table, const Row &row, const InsertConfig &config = {}) override;
     std::pair<RdbErr, int64_t> BatchInsertWithDetail(const std::string &table, const RefRows &rows) override;
