@@ -961,6 +961,95 @@ HWTEST_F(RdbStorePredicateTest, RdbStore_RdbPredicates_007, TestSize.Level1)
 }
 
 /* *
+ * @tc.name: RdbStore_NotIn_DistributedPredicates_001
+ * @tc.desc: AbsRdbPredicates NotIn records NOT_IN operation with string values in distributed predicates
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStorePredicateTest, RdbStore_NotIn_DistributedPredicates_001, TestSize.Level1)
+{
+    RdbPredicates predicates("person");
+    std::vector<ValueObject> stringVec;
+    stringVec.push_back(ValueObject(std::string("tom")));
+    stringVec.push_back(ValueObject(std::string("jerry")));
+    predicates.NotIn("name", stringVec);
+
+    const auto &operations = predicates.GetDistributedPredicates().operations_;
+    ASSERT_EQ(operations.size(), 1) << "NotIn should record one NOT_IN operation";
+    EXPECT_EQ(operations[0].operator_, OHOS::DistributedRdb::NOT_IN) << "operator should be NOT_IN";
+    EXPECT_EQ(operations[0].field_, "name") << "field should be name";
+    ASSERT_EQ(operations[0].values_.size(), 2) << "values size should be 2";
+    EXPECT_EQ(std::get<std::string>(operations[0].values_[0]), "tom");
+    EXPECT_EQ(std::get<std::string>(operations[0].values_[1]), "jerry");
+}
+
+/* *
+ * @tc.name: RdbStore_NotIn_DistributedPredicates_002
+ * @tc.desc: AbsRdbPredicates NotIn records NOT_IN operation with int values in distributed predicates
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStorePredicateTest, RdbStore_NotIn_DistributedPredicates_002, TestSize.Level1)
+{
+    RdbPredicates predicates("person");
+    double id1 = 1;
+    double id2 = 2;
+    std::vector<ValueObject> doubleVec;
+    doubleVec.push_back(ValueObject(id1));
+    doubleVec.push_back(ValueObject(id2));
+    predicates.NotIn("id", doubleVec);
+
+    const auto &operations = predicates.GetDistributedPredicates().operations_;
+    ASSERT_EQ(operations.size(), 1) << "NotIn with double values should record one NOT_IN operation";
+    EXPECT_EQ(operations[0].operator_, OHOS::DistributedRdb::NOT_IN) << "operator should be NOT_IN";
+    EXPECT_EQ(operations[0].field_, "id") << "field should be id";
+    ASSERT_EQ(operations[0].values_.size(), 2) << "values size should be 2";
+    EXPECT_EQ(std::get<int64_t>(operations[0].values_[0]), 1);
+    EXPECT_EQ(std::get<int64_t>(operations[0].values_[1]), 2);
+
+    RdbPredicates intPredicates("person");
+    int64_t id3 = 3;
+    int64_t id4 = 4;
+    std::vector<ValueObject> intVec;
+    intVec.push_back(ValueObject(id3));
+    intVec.push_back(ValueObject(id4));
+    intPredicates.NotIn("id", intVec);
+
+    const auto &intOperations = intPredicates.GetDistributedPredicates().operations_;
+    ASSERT_EQ(intOperations.size(), 1) << "NotIn with int64 values should record one NOT_IN operation";
+    EXPECT_EQ(intOperations[0].operator_, OHOS::DistributedRdb::NOT_IN) << "operator should be NOT_IN";
+    EXPECT_EQ(intOperations[0].field_, "id") << "field should be id";
+    ASSERT_EQ(intOperations[0].values_.size(), 2) << "values size should be 2";
+    EXPECT_EQ(std::get<int64_t>(intOperations[0].values_[0]), 3);
+    EXPECT_EQ(std::get<int64_t>(intOperations[0].values_[1]), 4);
+}
+
+/* *
+ * @tc.name: RdbStore_InNotIn_DistributedPredicates_003
+ * @tc.desc: AbsRdbPredicates In and NotIn both record operations in distributed predicates
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStorePredicateTest, RdbStore_InNotIn_DistributedPredicates_003, TestSize.Level1)
+{
+    RdbPredicates predicates("person");
+    int64_t id1 = 1;
+    int64_t id2 = 2;
+    std::vector<ValueObject> intVec;
+    intVec.push_back(ValueObject(id1));
+    intVec.push_back(ValueObject(id2));
+    predicates.In("id", intVec);
+    predicates.NotIn("age", intVec);
+
+    const auto &operations = predicates.GetDistributedPredicates().operations_;
+    ASSERT_EQ(operations.size(), 2) << "In and NotIn should each record one operation";
+    EXPECT_EQ(operations[0].operator_, OHOS::DistributedRdb::IN) << "first operator should be IN";
+    EXPECT_EQ(operations[0].field_, "id") << "first field should be id";
+    EXPECT_EQ(operations[1].operator_, OHOS::DistributedRdb::NOT_IN) << "second operator should be NOT_IN";
+    EXPECT_EQ(operations[1].field_, "age") << "second field should be age";
+    ASSERT_EQ(operations[1].values_.size(), 2) << "NotIn values size should be 2";
+    EXPECT_EQ(std::get<int64_t>(operations[1].values_[0]), 1);
+    EXPECT_EQ(std::get<int64_t>(operations[1].values_[1]), 2);
+}
+
+/* *
  * @tc.name: RdbStore_GreaterThanOrEqualTo_001
  * @tc.desc: Abnormal testCase of RdbPredicates for GreaterThanOrEqualTo, if field is ''
  * @tc.type: FUNC

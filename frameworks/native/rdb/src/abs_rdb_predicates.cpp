@@ -424,6 +424,11 @@ AbsRdbPredicates *AbsRdbPredicates::NotIn(const std::string &field, const std::v
             return (AbsRdbPredicates *)AbsPredicates::NotIn(field, values);
         }
     }
+    if (isString) {
+        predicates_.AddOperation(DistributedRdb::NOT_IN, field, vals_string);
+    } else {
+        predicates_.AddOperation(DistributedRdb::NOT_IN, field, vals_int);
+    }
     return (AbsRdbPredicates *)AbsPredicates::NotIn(field, values);
 }
 std::string AbsRdbPredicates::GetStatement() const
