@@ -516,6 +516,7 @@ HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_009, TestSize.Lev
     EXPECT_EQ(1, iValue);
     iRet = resultSet->GetInt(3, iValue);
     EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(0, iValue);
     int columnCount = 0;
     iRet = resultSet->GetColumnCount(columnCount);
     EXPECT_EQ(4, columnCount);
@@ -538,6 +539,12 @@ HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_009, TestSize.Lev
     iRet = resultSet->GetInt(2, iValue);
     EXPECT_EQ(E_OK, iRet);
     EXPECT_EQ(2, iValue);
+    iRet = resultSet->GetInt(3, iValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(0, iValue);
+    iRet = resultSet->GetLong(3, longValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(0, longValue);
 }
 /* *
  * @tc.name: RdbStore_StepResultSet_010
@@ -566,6 +573,7 @@ HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_010, TestSize.Lev
 
     iRet = resultSet->GetString(3, strValue);
     EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ("", strValue);
 
     int columnCount = 0;
     iRet = resultSet->GetColumnCount(columnCount);
@@ -583,6 +591,9 @@ HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_010, TestSize.Lev
     iRet = resultSet->GetString(2, strValue);
     EXPECT_EQ(E_OK, iRet);
     EXPECT_EQ("2.5", strValue);
+    iRet = resultSet->GetString(3, strValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ("", strValue);
 }
 
 /* *
@@ -613,6 +624,7 @@ HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_011, TestSize.Lev
 
     iRet = resultSet->GetDouble(3, dValue);
     EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(0.0, dValue);
     int columnCount = 0;
     iRet = resultSet->GetColumnCount(columnCount);
     EXPECT_EQ(4, columnCount);
@@ -629,6 +641,9 @@ HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_011, TestSize.Lev
     iRet = resultSet->GetDouble(2, dValue);
     EXPECT_EQ(E_OK, iRet);
     EXPECT_EQ(2.5, dValue);
+    iRet = resultSet->GetDouble(3, dValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(0.0, dValue);
 }
 
 /* *
@@ -658,9 +673,11 @@ HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_012, TestSize.Lev
 
     iRet = resultSet->GetBlob(1, blobValue);
     EXPECT_EQ(E_OK, iRet);
+    EXPECT_TRUE(blobValue.empty());
 
     iRet = resultSet->GetBlob(2, blobValue);
     EXPECT_EQ(E_OK, iRet);
+    EXPECT_TRUE(blobValue.empty());
 
     iRet = resultSet->GetBlob(3, blobValue);
     EXPECT_EQ(E_OK, iRet);
@@ -682,6 +699,7 @@ HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_012, TestSize.Lev
     EXPECT_EQ(E_OK, resultSet->GoToNextRow());
     iRet = resultSet->GetBlob(3, blobValue);
     EXPECT_EQ(E_OK, iRet);
+    EXPECT_TRUE(blobValue.empty());
 }
 
 /* *
@@ -1726,6 +1744,52 @@ HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_025, TestSize.Lev
 
     CheckColumnType(resultSet, 8, ColumnType::TYPE_NULL);
     resultSet->Close();
+}
+
+/* *
+ * @tc.name: RdbStore_StepResultSet_026
+ * @tc.desc: Test StepResultSet implicit type conversion of text values, verify that text values
+ *           are parsed by leading digits when read as double or int64
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbInterfaceStepResultSetTest, RdbStore_StepResultSet_026, TestSize.Level1)
+{
+    EXPECT_EQ(E_OK, store->ExecuteSql("DROP TABLE IF EXISTS testTextConvert"));
+    EXPECT_EQ(E_OK, store->ExecuteSql("CREATE TABLE testTextConvert (data1 TEXT)"));
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO testTextConvert (data1) VALUES ('2.5');"));
+    EXPECT_EQ(E_OK, store->ExecuteSql("INSERT INTO testTextConvert (data1) VALUES ('0x10');"));
+
+    std::shared_ptr<ResultSet> resultSet = store->QueryByStep("SELECT data1 FROM testTextConvert");
+    EXPECT_NE(resultSet, nullptr);
+    EXPECT_EQ(E_OK, resultSet->GoToFirstRow());
+
+    double dValue = 0.0;
+    int iRet = resultSet->GetDouble(0, dValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(2.5, dValue);
+    int iValue = 0;
+    iRet = resultSet->GetInt(0, iValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(2, iValue);
+    int64_t longValue = 0;
+    iRet = resultSet->GetLong(0, longValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(2, longValue);
+    std::string strValue;
+    iRet = resultSet->GetString(0, strValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ("2.5", strValue);
+
+    EXPECT_EQ(E_OK, resultSet->GoToNextRow());
+    iRet = resultSet->GetLong(0, longValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(16, longValue);
+    dValue = 0.0;
+    iRet = resultSet->GetDouble(0, dValue);
+    EXPECT_EQ(E_OK, iRet);
+    EXPECT_EQ(16.0, dValue);
+    resultSet->Close();
+    EXPECT_EQ(E_OK, store->ExecuteSql("DROP TABLE IF EXISTS testTextConvert"));
 }
 
 /**
