@@ -350,8 +350,8 @@ export default function rdbErrMsg14800000Test() {
      * @tc.desc 1.Open 4 transactions sequentially to fill the pool limit
      *            (ConnectionPool MAX_TRANS = 4), then create the 5th transaction
      *            which fails with the busy error
-     *          2.Expect err.code == 14800015 and err.message contains the failing
-     *            database name without an absolute path (AC-5.2/BR-5)
+     *          2.Expect err.code == 14800015 and err.message equals the standard
+     *            busy message with the failing database name, no absolute path (AC-5.2/BR-5)
      */
     it('ErrMsg_14800015_DatabaseBusy_010', 0, async (done: Function) => {
       console.log(TAG + "************* 010 start *************");
@@ -371,9 +371,7 @@ export default function rdbErrMsg14800000Test() {
       } catch (err) {
         console.log(`${TAG} 010 code:${err.code}, message:${err.message}`);
         expect(14800015).assertEqual(err.code);
-        expect(err.message).assertContain("database busy");
-        expect(err.message).assertContain("RdbErrMsg14800000.db");
-        expect(-1).assertEqual(err.message.indexOf("/data/"));
+        expect("The database does not respond. Database busy, dbName: RdbErrMsg14800000.db").assertEqual(err.message);
       } finally {
         for (const trans of transactions) {
           try {
