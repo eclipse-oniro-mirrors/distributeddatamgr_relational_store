@@ -902,12 +902,18 @@ HWTEST_F(RdbStorePredicateTest, RdbStore_RdbPredicates_005, TestSize.Level1)
  
 /* *
  * @tc.name: RdbStore_RdbPredicates_006
- * @tc.desc: AbsRdbPredicates in double
+ * @tc.desc: AbsRdbPredicates In with double and int values filters rows of person table
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStorePredicateTest, RdbStore_RdbPredicates_006, TestSize.Level1)
 {
     std::vector<std::string> tables({"person"});
+    for (int64_t id = 1; id <= 3; id++) {
+        ValuesBucket values;
+        values.PutInt("id", id);
+        int64_t rowId = 0;
+        EXPECT_EQ(RdbStorePredicateTest::store->Insert(rowId, "person", values), E_OK);
+    }
     AbsRdbPredicates predicates(tables);
     double id1 = 1;
     double id2 = 2;
@@ -917,7 +923,7 @@ HWTEST_F(RdbStorePredicateTest, RdbStore_RdbPredicates_006, TestSize.Level1)
     predicates.In("id", doubleVec);
     std::vector<std::string> columns;
     std::shared_ptr<ResultSet> allDataTypes = RdbStorePredicateTest::store->Query(predicates, columns);
-    EXPECT_EQ(0, ResultSize(allDataTypes));
+    EXPECT_EQ(2, ResultSize(allDataTypes)) << "In with double values should return rows with id 1 and 2";
     allDataTypes->Close();
     int64_t id3 = 1;
     int64_t id4 = 2;
@@ -926,18 +932,25 @@ HWTEST_F(RdbStorePredicateTest, RdbStore_RdbPredicates_006, TestSize.Level1)
     intVec.push_back(ValueObject(id4));
     predicates.In("id", intVec);
     allDataTypes = RdbStorePredicateTest::store->Query(predicates, columns);
-    EXPECT_EQ(0, ResultSize(allDataTypes));
+    EXPECT_EQ(2, ResultSize(allDataTypes)) << "In with int values should return rows with id 1 and 2";
     allDataTypes->Close();
+    RdbStorePredicateTest::store->ExecuteSql("delete from person where id < 4;");
 }
  
 /* *
  * @tc.name: RdbStore_RdbPredicates_007
- * @tc.desc: AbsRdbPredicates notIn  double
+ * @tc.desc: AbsRdbPredicates NotIn with double and int values filters rows of person table
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStorePredicateTest, RdbStore_RdbPredicates_007, TestSize.Level1)
 {
     std::vector<std::string> tables({"person"});
+    for (int64_t id = 1; id <= 3; id++) {
+        ValuesBucket values;
+        values.PutInt("id", id);
+        int64_t rowId = 0;
+        EXPECT_EQ(RdbStorePredicateTest::store->Insert(rowId, "person", values), E_OK);
+    }
     AbsRdbPredicates predicates(tables);
     double id1 = 1;
     double id2 = 2;
@@ -947,7 +960,7 @@ HWTEST_F(RdbStorePredicateTest, RdbStore_RdbPredicates_007, TestSize.Level1)
     predicates.NotIn("id", doubleVec);
     std::vector<std::string> columns;
     std::shared_ptr<ResultSet> allDataTypes = RdbStorePredicateTest::store->Query(predicates, columns);
-    EXPECT_EQ(0, ResultSize(allDataTypes));
+    EXPECT_EQ(1, ResultSize(allDataTypes)) << "NotIn with double values should return the row with id 3";
     allDataTypes->Close();
     int64_t id3 = 1;
     int64_t id4 = 2;
@@ -956,8 +969,9 @@ HWTEST_F(RdbStorePredicateTest, RdbStore_RdbPredicates_007, TestSize.Level1)
     intVec.push_back(ValueObject(id4));
     predicates.NotIn("id", intVec);
     allDataTypes = RdbStorePredicateTest::store->Query(predicates, columns);
-    EXPECT_EQ(0, ResultSize(allDataTypes));
+    EXPECT_EQ(1, ResultSize(allDataTypes)) << "NotIn with int values should return the row with id 3";
     allDataTypes->Close();
+    RdbStorePredicateTest::store->ExecuteSql("delete from person where id < 4;");
 }
 
 /* *
