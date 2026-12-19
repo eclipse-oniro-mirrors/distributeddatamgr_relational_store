@@ -54,6 +54,8 @@ private:
 
     ~RdbManagerImpl();
 
+    std::pair<std::shared_ptr<RdbService>, RdbSyncerParam> GetServiceSnapshot();
+
     void ResetServiceHandle();
 
     int32_t CleanUp();

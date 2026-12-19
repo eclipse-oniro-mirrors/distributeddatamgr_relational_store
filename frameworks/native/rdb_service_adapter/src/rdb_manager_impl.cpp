@@ -252,15 +252,19 @@ std::string RdbManagerImpl::GetSelfBundleName()
     return bundle;
 }
 
+std::pair<std::shared_ptr<RdbService>, RdbSyncerParam> RdbManagerImpl::GetServiceSnapshot()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return { rdbService_, param_ };
+}
+
 void RdbManagerImpl::OnRemoteDied()
 {
     LOG_INFO("Rdb service has dead!");
-    if (rdbService_ == nullptr) {
-        ResetServiceHandle();
-        return;
-    }
-    auto proxy = std::static_pointer_cast<RdbServiceProxy>(rdbService_);
+    auto [oldService, param] = GetServiceSnapshot();
+    auto proxy = std::static_pointer_cast<RdbServiceProxy>(oldService);
     if (proxy == nullptr) {
+        ResetServiceHandle();
         return;
     }
     auto observers = proxy->ExportObservers();
@@ -269,7 +273,7 @@ void RdbManagerImpl::OnRemoteDied()
     ResetServiceHandle();
 
     std::this_thread::sleep_for(std::chrono::seconds(WAIT_TIME));
-    auto [errCode, service] = DistributedRdb::RdbManager::GetInstance().GetRdbService(param_);
+    auto [errCode, service] = DistributedRdb::RdbManager::GetInstance().GetRdbService(param);
     if (errCode != E_OK) {
         return;
     }
