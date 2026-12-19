@@ -1269,7 +1269,7 @@ int32_t RdbStoreImpl::UnsubscribeLocalDetail(
             int32_t err = conn->Unsubscribe(*it);
             if (err != 0) {
                 LOG_ERROR("Unsubscribe local detail observer failed. db name:%{public}s errCode:%{public}." PRId32,
-                    SqliteUtils::Anonymous(config_.GetName()).c_str(), rdbErr.code);
+                    SqliteUtils::Anonymous(config_.GetName()).c_str(), err);
                 return err;
             }
             it = localDetailObservers_.erase(it);
