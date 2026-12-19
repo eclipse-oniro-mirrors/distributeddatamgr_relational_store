@@ -110,6 +110,21 @@ public:
     }
 };
 
+static std::shared_ptr<RdbStore> OpenStoreWithBusyRetry(
+    const RdbStoreConfig &config, RdbOpenCallback &callback, int &errCode)
+{
+    constexpr int maxAttempts = 5;
+    std::shared_ptr<RdbStore> store;
+    for (int attempt = 0; attempt < maxAttempts; ++attempt) {
+        store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+        if (store != nullptr || errCode != E_SQLITE_BUSY) {
+            break;
+        }
+        // Start a new open after SQLite releases the locks from the failed attempt.
+    }
+    return store;
+}
+
 /**
  * @brief Helper class for multi-process testing
  */
@@ -246,12 +261,9 @@ private:
         }
 
         DatabaseCallback helper;
-        auto store = RdbHelper::GetRdbStore(storeConfig, 1, helper, errCode);
-
-        if (errCode != E_OK && errCode != E_SQLITE_BUSY) {
-            return nullptr;
-        }
-        if (store == nullptr) {
+        auto store = OpenStoreWithBusyRetry(storeConfig, helper, errCode);
+        if (store == nullptr || (errCode != E_OK && errCode != E_SQLITE_BUSY)) {
+            ADD_FAILURE() << "Open " << config.dbName << " failed, err=" << errCode;
             return nullptr;
         }
 
@@ -365,7 +377,7 @@ protected:
             // Create the original file before spawning the child, so cleanup must happen here.
             databases_ = { dbName };
             CleanupDatabases();
-            store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+            store = OpenStoreWithBusyRetry(config, helper, errCode);
             if (errCode != E_OK || store == nullptr) {
                 return testing::AssertionFailure() << "Create original database failed, err=" << errCode;
             }
@@ -379,7 +391,7 @@ protected:
             return testing::AssertionFailure() << "Failed to start or synchronize child";
         }
         if (childPid == 0) {
-            auto rejected = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+            auto rejected = OpenStoreWithBusyRetry(config, helper, errCode);
             if (errCode != E_SQLITE_CORRUPT || rejected != nullptr) {
                 return testing::AssertionFailure() << "Expected encryption mismatch, err=" << errCode;
             }
@@ -389,7 +401,7 @@ protected:
         auto result = WaitChildProcess(childPid);
         store.reset();
         RdbHelper::ClearCache();
-        store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+        store = OpenStoreWithBusyRetry(config, helper, errCode);
         if (errCode != E_OK || store == nullptr) {
             return testing::AssertionFailure() << "Reopen original database failed, err=" << errCode;
         }
