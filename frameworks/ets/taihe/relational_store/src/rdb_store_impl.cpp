@@ -1443,8 +1443,8 @@ void RdbStoreImpl::UnlockCloudContainerSync()
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     ASSERT_THROW_NON_SYSTEM_ERROR(isSystemApp_, RDB_DO_NOTHING);
-    auto rdbErr = store->UnlockCloudContainerWithDetail();
-    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
+    auto errCode = store->UnlockCloudContainer();
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 Transaction RdbStoreImpl::CreateTransactionSync(

@@ -214,7 +214,7 @@ HWTEST_F(RdbStoreTest, Notify_001, TestSize.Level2)
     EXPECT_EQ(errCode, E_NOT_SUPPORT);
     EXPECT_FALSE(store.IsSlaveDiffFromMaster());
     EXPECT_FALSE(store.IsSlaveAvailable());
-    EXPECT_EQ(store.UnlockCloudContainerWithDetail().code, E_OK);
+    EXPECT_EQ(store.UnlockCloudContainer(), E_OK);
     EXPECT_EQ(store.GetDbType(), DB_SQLITE);
 }
 

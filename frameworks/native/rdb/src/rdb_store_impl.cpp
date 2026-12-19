@@ -1571,28 +1571,28 @@ std::pair<int32_t, uint32_t> RdbStoreImpl::LockCloudContainer()
     return result;
 }
 
-RdbErr RdbStoreImpl::UnlockCloudContainerWithDetail()
+int32_t RdbStoreImpl::UnlockCloudContainer()
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     if (config_.IsVector() || isMemoryRdb_ || isReadOnly_) {
-        return RdbErr{ E_NOT_SUPPORT };
+        return E_NOT_SUPPORT;
     }
     RdbRadar ret(Scene::SCENE_SYNC, __FUNCTION__, config_.GetBundleName());
     auto [errCode, service] = RdbMgr::GetInstance().GetRdbService(syncerParam_);
     if (errCode == E_NOT_SUPPORT) {
         LOG_ERROR("not support");
-        return RdbErr{ errCode };
+        return errCode;
     }
     if (errCode != E_OK) {
         LOG_ERROR("GetRdbService is failed, err is %{public}d, bundleName is %{public}s.", errCode,
             syncerParam_.bundleName_.c_str());
-        return RdbErr{ errCode };
+        return errCode;
     }
     errCode = service->UnlockCloudContainer(syncerParam_);
     if (errCode != E_OK) {
         LOG_ERROR("UnlockCloudContainer failed, err is %{public}d.", errCode);
     }
-    return RdbErr{ errCode };
+    return errCode;
 }
 
 RdbStoreImpl::RdbStoreImpl(const RdbStoreConfig &config)

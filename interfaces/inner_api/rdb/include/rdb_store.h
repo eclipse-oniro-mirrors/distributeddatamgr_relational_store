@@ -902,11 +902,6 @@ public:
 
     virtual int32_t UnlockCloudContainer();
 
-    /**
-     * @brief Unlock the cloud container; the returned RdbErr carries the error context.
-     */
-    virtual RdbErr UnlockCloudContainerWithDetail();
-
     virtual int InterruptBackup();
 
     virtual int32_t GetBackupStatus() const;
