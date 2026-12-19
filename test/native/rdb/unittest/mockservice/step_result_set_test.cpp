@@ -78,7 +78,7 @@ HWTEST_F(StepResultSetTest, StepResultSetPrepare_001, TestSize.Level2)
 
 /**
  * @tc.name: StepResultSetPrepare_002
- * @tc.desc: The step result set rejects a non-query statement and closes cleanly.
+ * @tc.desc: The step result set rejects a non-query statement.
  * @tc.type: FUNC
  */
 HWTEST_F(StepResultSetTest, StepResultSetPrepare_002, TestSize.Level2)
@@ -87,7 +87,16 @@ HWTEST_F(StepResultSetTest, StepResultSetPrepare_002, TestSize.Level2)
     EXPECT_CALL(*mockStatement, ReadOnly()).WillRepeatedly(Return(false));
     StepResultSet notSelect(NowTime(), mockConnection, SELECT_SQL, {}, StepOptions());
     EXPECT_EQ(notSelect.GoToNextRow(), E_ALREADY_CLOSED);
+}
 
+/**
+ * @tc.name: StepResultSetPrepare_003
+ * @tc.desc: The step result set steps a query statement and closes cleanly.
+ * @tc.type: FUNC
+ */
+HWTEST_F(StepResultSetTest, StepResultSetPrepare_003, TestSize.Level2)
+{
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
     EXPECT_CALL(*mockStatement, ReadOnly()).WillRepeatedly(Return(true));
     EXPECT_CALL(*mockStatement, Bind(_)).WillRepeatedly(Return(E_OK));
     StepResultSet resultSet(NowTime(), mockConnection, SELECT_SQL, {}, StepOptions());

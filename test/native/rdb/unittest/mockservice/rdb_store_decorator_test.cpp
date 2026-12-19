@@ -46,6 +46,7 @@ namespace {
 const std::string DECOR_DB = RDB_TEST_PATH + "decorator_cov_test.db";
 const std::string DECOR_CONFIG = RDB_TEST_PATH + "rdb_fault_inject_config.json";
 const std::string PLAIN_DB = RDB_TEST_PATH + "decorator_cov2_test.db";
+const std::string DECOR_BACKUP_DB = RDB_TEST_PATH + "decor_backup.db";
 const std::string PLAIN_BACKUP = RDB_TEST_PATH + "decorator_cov2_backup.db";
 const std::string FAIL_OPEN_DB = RDB_TEST_PATH + "no_such_dir/decorator_cov2_fail.db";
 constexpr const char *CREATE_TABLE_SQL = "CREATE TABLE IF NOT EXISTS test (id INTEGER PRIMARY KEY, name TEXT)";
@@ -100,6 +101,7 @@ void RdbStoreDecoratorTest::TearDown(void)
     RdbHelper::ClearCache();
     RdbHelper::DeleteRdbStore(DECOR_DB);
     RdbHelper::DeleteRdbStore(PLAIN_DB);
+    RdbHelper::DeleteRdbStore(DECOR_BACKUP_DB);
 }
 
 void RdbStoreDecoratorTest::RemoveConfig()

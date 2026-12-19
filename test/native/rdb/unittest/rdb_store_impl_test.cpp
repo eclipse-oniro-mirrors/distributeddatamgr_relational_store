@@ -3305,12 +3305,9 @@ HWTEST_F(RdbStoreImplTest, StoreImplErrMsg_001, TestSize.Level1)
     ValuesBucket valuesBucket(std::map<std::string, ValueObject> { { "id", ValueObject(1) },
         { "name", ValueObject("first") } });
     auto [err, rowId] = store_->InsertWithDetail("err_msg_ctx", valuesBucket);
-    auto errCode = err.code;
-    EXPECT_EQ(errCode, E_OK);
+    EXPECT_EQ(err.code, E_OK);
     // Duplicate primary key: the write path fails and the context is appended
     auto [errDup, dupRowId] = store_->InsertWithDetail("err_msg_ctx", valuesBucket);
-    auto dupCode = errDup.code;
-    EXPECT_EQ(dupCode, E_SQLITE_CONSTRAINT);
     EXPECT_EQ(errDup.code, E_SQLITE_CONSTRAINT);
     const std::string dbName = DATABASE_NAME.substr(DATABASE_NAME.find_last_of('/') + 1);
     EXPECT_EQ(errDup.msg, "UNIQUE constraint failed: err_msg_ctx.id database: " + dbName + " table: err_msg_ctx");
@@ -3334,8 +3331,6 @@ HWTEST_F(RdbStoreImplTest, StoreBaseErrMsg_001, TestSize.Level1)
     auto [code, rowId] = store->Insert("err_msg_base", valuesBucket);
     EXPECT_EQ(code, E_OK);
     auto [errDup, dupRowId] = store->InsertWithDetail("err_msg_base", valuesBucket);
-    auto dupCode = errDup.code;
-    EXPECT_EQ(dupCode, E_SQLITE_CONSTRAINT);
     EXPECT_EQ(errDup.code, E_SQLITE_CONSTRAINT);
     const std::string dbName = DATABASE_NAME.substr(DATABASE_NAME.find_last_of('/') + 1);
     EXPECT_EQ(errDup.msg, "UNIQUE constraint failed: err_msg_base.id database: " + dbName + " table: err_msg_base");
@@ -3353,13 +3348,10 @@ HWTEST_F(RdbStoreImplTest, StoreBaseErrMsg_002, TestSize.Level1)
 {
     std::shared_ptr<RdbStore> &store = store_;
     auto [err, transaction] = store->CreateTransactionWithDetail(Transaction::DEFERRED);
-    auto ret = err.code;
-    EXPECT_EQ(ret, E_OK);
+    EXPECT_EQ(err.code, E_OK);
     ASSERT_NE(transaction, nullptr);
     std::shared_ptr<Transaction> &trans = transaction;
     auto [execErr, value] = trans->ExecuteWithDetail("CREAATE TABLE t_errmsg_base(id int)");
-    auto execRet = execErr.code;
-    EXPECT_EQ(execRet, E_SQLITE_ERROR);
     EXPECT_EQ(execErr.code, E_SQLITE_ERROR);
     EXPECT_EQ(execErr.msg, "near \"CREAATE\": syntax error");
     EXPECT_EQ(trans->Rollback(), E_OK);
@@ -3378,8 +3370,7 @@ HWTEST_F(RdbStoreImplTest, StoreImplErrMsg_003, TestSize.Level1)
     ValuesBucket valuesBucket(std::map<std::string, ValueObject> { { "id", ValueObject(1) },
         { "name", ValueObject("first") } });
     auto [err, rowId] = store_->InsertWithDetail("err_msg_ret", valuesBucket);
-    auto code = err.code;
-    ASSERT_EQ(code, E_OK);
+    ASSERT_EQ(err.code, E_OK);
     auto [ret, results] = store_->ExecuteExt("INSERT INTO err_msg_ret(id) VALUES(1) RETURNING id", {});
     EXPECT_EQ(ret, E_SQLITE_CONSTRAINT);
     store_->ExecuteSql("DROP TABLE IF EXISTS err_msg_ret");
@@ -3462,14 +3453,10 @@ HWTEST_F(RdbStoreImplTest, RK_Branch_003, TestSize.Level1)
 HWTEST_F(RdbStoreImplTest, CD_ErrMsg_001, TestSize.Level1)
 {
     auto err = store_->CleanDirtyDataWithDetail("");
-    int errCode = err.code;
-    EXPECT_EQ(errCode, E_INVALID_ARGS);
     EXPECT_EQ(err.code, E_INVALID_ARGS);
     EXPECT_EQ(err.msg, "Invalid args: table is empty for clean dirty data");
 
     auto devErr = store_->CleanDeviceDirtyDataWithDetail("");
-    errCode = devErr.code;
-    EXPECT_EQ(errCode, E_INVALID_ARGS);
     EXPECT_EQ(devErr.code, E_INVALID_ARGS);
     EXPECT_EQ(devErr.msg, "Invalid args: table is empty for clean device dirty data");
 }
@@ -3509,8 +3496,6 @@ HWTEST_F(RdbStoreImplTest, TXN_ErrMsg_001, TestSize.Level1)
     EXPECT_EQ(transaction->Rollback(), E_OK);
 
     auto [err, rows] = transaction->BatchInsertWithDetail("err_msg_ctx", {});
-    auto code = err.code;
-    EXPECT_EQ(code, E_ALREADY_CLOSED);
     EXPECT_EQ(err.code, E_ALREADY_CLOSED);
 }
 
@@ -3560,13 +3545,9 @@ HWTEST_F(RdbStoreImplTest, CD_ErrMsg_002, TestSize.Level1)
     ASSERT_NE(store, nullptr);
 
     auto err = store->CleanDirtyDataWithDetail("test", 0);
-    errCode = err.code;
-    EXPECT_EQ(errCode, E_NOT_SUPPORT);
     EXPECT_EQ(err.code, E_NOT_SUPPORT);
 
     auto devErr = store->CleanDeviceDirtyDataWithDetail("test", 0);
-    errCode = devErr.code;
-    EXPECT_EQ(errCode, E_NOT_SUPPORT);
     EXPECT_EQ(devErr.code, E_NOT_SUPPORT);
     RdbHelper::DeleteRdbStore(config);
 }
@@ -3580,8 +3561,6 @@ HWTEST_F(RdbStoreImplTest, CD_ErrMsg_002, TestSize.Level1)
 HWTEST_F(RdbStoreImplTest, StoreImplErrMsg_002, TestSize.Level1)
 {
     auto err = store_->RollBackWithDetail();
-    int errCode = err.code;
-    EXPECT_EQ(errCode, E_NO_TRANSACTION_IN_SESSION);
     EXPECT_EQ(err.code, E_NO_TRANSACTION_IN_SESSION);
     EXPECT_EQ(err.msg, "No transaction in session for rollback");
 }
@@ -3595,8 +3574,7 @@ HWTEST_F(RdbStoreImplTest, StoreImplErrMsg_002, TestSize.Level1)
 HWTEST_F(RdbStoreImplTest, R_ErrMsg_001, TestSize.Level1)
 {
     auto [err, value] = store_->ExecuteWithDetail("CREAATE TABLE r_errmsg_test(id int)");
-    auto ret = err.code;
-    EXPECT_EQ(ret, E_SQLITE_ERROR);
+    EXPECT_EQ(err.code, E_SQLITE_ERROR);
     EXPECT_EQ(err.msg, "near \"CREAATE\": syntax error");
 }
 
@@ -3609,8 +3587,7 @@ HWTEST_F(RdbStoreImplTest, R_ErrMsg_001, TestSize.Level1)
 HWTEST_F(RdbStoreImplTest, R_ErrMsg_002, TestSize.Level1)
 {
     auto [err, value] = store_->ExecuteWithDetail("INSERT INTO r_errmsg_nonexistent_tbl VALUES(1)");
-    auto ret = err.code;
-    EXPECT_EQ(ret, E_SQLITE_ERROR);
+    EXPECT_EQ(err.code, E_SQLITE_ERROR);
     EXPECT_EQ(err.msg, "no such table: r_errmsg_nonexistent_tbl");
 }
 
@@ -3624,11 +3601,9 @@ HWTEST_F(RdbStoreImplTest, R_ErrMsg_002, TestSize.Level1)
 HWTEST_F(RdbStoreImplTest, R_ErrMsg_003, TestSize.Level1)
 {
     auto [err, val1] = store_->ExecuteWithDetail("CREATE TABLE r_errmsg_dup(id int)");
-    auto ret1 = err.code;
-    EXPECT_EQ(ret1, E_OK);
+    EXPECT_EQ(err.code, E_OK);
     auto [err2, val2] = store_->ExecuteWithDetail("CREATE TABLE r_errmsg_dup(id int)");
-    auto ret2 = err2.code;
-    EXPECT_EQ(ret2, E_SQLITE_ERROR);
+    EXPECT_EQ(err2.code, E_SQLITE_ERROR);
     EXPECT_EQ(err2.msg, "table r_errmsg_dup already exists");
     store_->ExecuteSql("DROP TABLE IF EXISTS r_errmsg_dup");
 }
@@ -3642,14 +3617,11 @@ HWTEST_F(RdbStoreImplTest, R_ErrMsg_003, TestSize.Level1)
 HWTEST_F(RdbStoreImplTest, R_ErrMsg_004, TestSize.Level1)
 {
     auto [err, val1] = store_->ExecuteWithDetail("CREATE TABLE r_errmsg_unique(id INTEGER PRIMARY KEY)");
-    auto ret1 = err.code;
-    EXPECT_EQ(ret1, E_OK);
+    EXPECT_EQ(err.code, E_OK);
     auto [err2, val2] = store_->ExecuteWithDetail("INSERT INTO r_errmsg_unique VALUES(1)");
-    auto ret2 = err2.code;
-    EXPECT_EQ(ret2, E_OK);
+    EXPECT_EQ(err2.code, E_OK);
     auto [err3, val3] = store_->ExecuteWithDetail("INSERT INTO r_errmsg_unique VALUES(1)");
-    auto ret3 = err3.code;
-    EXPECT_EQ(ret3, E_SQLITE_CONSTRAINT);
+    EXPECT_EQ(err3.code, E_SQLITE_CONSTRAINT);
     EXPECT_EQ(err3.msg, "UNIQUE constraint failed: r_errmsg_unique.id");
     store_->ExecuteSql("DROP TABLE IF EXISTS r_errmsg_unique");
 }
@@ -3663,8 +3635,7 @@ HWTEST_F(RdbStoreImplTest, R_ErrMsg_004, TestSize.Level1)
 HWTEST_F(RdbStoreImplTest, R_ErrMsg_005, TestSize.Level1)
 {
     auto err = store_->BackupWithDetail("/proc/version", {}, true);
-    int errCode = err.code;
-    EXPECT_EQ(errCode, E_ERROR);
+    EXPECT_EQ(err.code, E_ERROR);
     EXPECT_EQ(err.msg, "Failed to rename backup file");
 }
 
@@ -3684,8 +3655,7 @@ HWTEST_F(RdbStoreImplTest, R_ErrMsg_006, TestSize.Level1)
         trans.push_back(t);
     }
     auto [err, t] = store_->CreateTransactionWithDetail(Transaction::DEFERRED);
-    auto ret = err.code;
-    EXPECT_EQ(ret, E_DATABASE_BUSY);
+    EXPECT_EQ(err.code, E_DATABASE_BUSY);
     const std::string dbName = DATABASE_NAME.substr(DATABASE_NAME.find_last_of('/') + 1);
     EXPECT_EQ(err.msg, "Database busy, dbName: " + dbName);
     for (auto &tr : trans) {

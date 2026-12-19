@@ -262,7 +262,7 @@ HWTEST_F(TransDbTest, UpdateWithDetail_002, TestSize.Level2)
 
 /**
  * @tc.name: DeleteWithDetail_001
- * @tc.desc: Delete returns E_INVALID_ARGS for an empty table and surfaces statement failures.
+ * @tc.desc: Delete rejects an empty table name with E_INVALID_ARGS.
  * @tc.type: FUNC
  */
 HWTEST_F(TransDbTest, DeleteWithDetail_001, TestSize.Level2)
@@ -270,12 +270,29 @@ HWTEST_F(TransDbTest, DeleteWithDetail_001, TestSize.Level2)
     AbsRdbPredicates empty("");
     auto emptyTable = transDb_->DeleteWithDetail(empty, DeleteConfig{});
     EXPECT_EQ(emptyTable.first.code, E_INVALID_ARGS);
+}
 
+/**
+ * @tc.name: DeleteWithDetail_003
+ * @tc.desc: Delete surfaces the CreateStatement failure code.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransDbTest, DeleteWithDetail_003, TestSize.Level2)
+{
     AbsRdbPredicates predicates("test");
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_ERROR, nullptr)));
     auto noStmt = transDb_->DeleteWithDetail(predicates, DeleteConfig{});
     EXPECT_EQ(noStmt.first.code, E_ERROR);
+}
 
+/**
+ * @tc.name: DeleteWithDetail_004
+ * @tc.desc: Delete reports E_ERROR when CreateStatement yields a null statement.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransDbTest, DeleteWithDetail_004, TestSize.Level2)
+{
+    AbsRdbPredicates predicates("test");
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_OK, nullptr)));
     auto nullStmt = transDb_->DeleteWithDetail(predicates, DeleteConfig{});
     EXPECT_EQ(nullStmt.first.code, E_ERROR);
@@ -320,33 +337,60 @@ HWTEST_F(TransDbTest, ExecuteWithDetail_001, TestSize.Level2)
 
 /**
  * @tc.name: ExecuteWithDetail_002
- * @tc.desc: Execute maps INSERT/UPDATE/PRAGMA/DDL statement results to the returned value object.
+ * @tc.desc: Execute maps an INSERT statement result to the last insert row id.
  * @tc.type: FUNC
  */
 HWTEST_F(TransDbTest, ExecuteWithDetail_002, TestSize.Level1)
 {
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
     EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>())).WillRepeatedly(Return(E_OK));
-    EXPECT_CALL(*mockStatement, Changes()).WillOnce(Return(1)).WillOnce(Return(3));
+    EXPECT_CALL(*mockStatement, Changes()).WillOnce(Return(1));
     EXPECT_CALL(*mockStatement, LastInsertRowId()).WillOnce(Return(STMT_ROWID));
-    EXPECT_CALL(*mockStatement, GetColumnCount()).WillOnce(Return(1)).WillRepeatedly(Return(2));
-    EXPECT_CALL(*mockStatement, GetColumn(_)).WillOnce(Return(std::make_pair(E_OK, ValueObject(int64_t(5)))));
-    EXPECT_CALL(*mockStatement, Prepare(_)).WillRepeatedly(Return(E_OK));
-    EXPECT_CALL(*mockStatement, ExecuteForValue(_))
-        .WillRepeatedly(Return(std::make_pair(E_OK, ValueObject(int64_t(7)))));
-
     auto inserted = transDb_->ExecuteWithDetail("INSERT INTO test (id) VALUES (1)", {});
     EXPECT_EQ(inserted.first.code, E_OK);
     EXPECT_EQ(inserted.second, ValueObject(int64_t(STMT_ROWID)));
+}
 
+/**
+ * @tc.name: ExecuteWithDetail_003
+ * @tc.desc: Execute maps an UPDATE statement result to the changed row count.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransDbTest, ExecuteWithDetail_003, TestSize.Level1)
+{
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>())).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*mockStatement, Changes()).WillOnce(Return(3));
     auto updated = transDb_->ExecuteWithDetail("UPDATE test SET id = 2", {});
     EXPECT_EQ(updated.first.code, E_OK);
     EXPECT_EQ(updated.second, ValueObject(3));
+}
 
+/**
+ * @tc.name: ExecuteWithDetail_004
+ * @tc.desc: Execute maps a PRAGMA statement result to the single column value.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransDbTest, ExecuteWithDetail_004, TestSize.Level1)
+{
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>())).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*mockStatement, GetColumnCount()).WillOnce(Return(1));
+    EXPECT_CALL(*mockStatement, GetColumn(_)).WillOnce(Return(std::make_pair(E_OK, ValueObject(int64_t(5)))));
     auto pragma = transDb_->ExecuteWithDetail("PRAGMA user_version", {});
     EXPECT_EQ(pragma.first.code, E_OK);
     EXPECT_EQ(pragma.second, ValueObject(int64_t(5)));
+}
 
+/**
+ * @tc.name: ExecuteWithDetail_005
+ * @tc.desc: Execute returns E_OK with an empty value object for a DDL statement.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransDbTest, ExecuteWithDetail_005, TestSize.Level1)
+{
+    EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillRepeatedly(Return(std::make_pair(E_OK, mockStatement)));
+    EXPECT_CALL(*mockStatement, Execute(An<const std::vector<ValueObject> &>())).WillRepeatedly(Return(E_OK));
     auto ddl = transDb_->ExecuteWithDetail("CREATE TABLE test (id INTEGER)", {});
     EXPECT_EQ(ddl.first.code, E_OK);
 }
@@ -368,17 +412,33 @@ HWTEST_F(TransDbTest, ExecuteExt_001, TestSize.Level2)
 
 /**
  * @tc.name: Sync_001
- * @tc.desc: TransDB Sync rejects non-TIME_FIRST modes and empty tables, then falls back to the base sink.
+ * @tc.desc: TransDB Sync rejects a non-TIME_FIRST sync mode with E_INVALID_ARGS.
  * @tc.type: FUNC
  */
 HWTEST_F(TransDbTest, Sync_001, TestSize.Level2)
 {
     SyncOption invalidMode{ OHOS::DistributedRdb::SyncMode::PUSH, false, false };
     EXPECT_EQ(transDb_->Sync(invalidMode, { "test" }, nullptr), E_INVALID_ARGS);
+}
 
+/**
+ * @tc.name: Sync_002
+ * @tc.desc: TransDB Sync rejects an empty table list with E_INVALID_ARGS.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransDbTest, Sync_002, TestSize.Level2)
+{
     SyncOption emptyTables{ OHOS::DistributedRdb::SyncMode::TIME_FIRST, false, false };
     EXPECT_EQ(transDb_->Sync(emptyTables, {}, nullptr), E_INVALID_ARGS);
+}
 
+/**
+ * @tc.name: Sync_003
+ * @tc.desc: TransDB Sync with valid arguments falls back to the base sink and returns E_NOT_SUPPORT.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransDbTest, Sync_003, TestSize.Level2)
+{
     SyncOption valid{ OHOS::DistributedRdb::SyncMode::TIME_FIRST, false, false };
     EXPECT_EQ(transDb_->Sync(valid, { "test" }, nullptr), E_NOT_SUPPORT);
 }
