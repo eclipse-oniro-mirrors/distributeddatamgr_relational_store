@@ -37,6 +37,7 @@ copy_taihe_idl("cloud_data_taihe_idl") {
 
 ohos_taihe("cloud_data_generate") {
   taihe_generated_file_path = "$taihe_generated_file_path"
+  use_ats = true
   deps = [
     ":cloud_data_taihe_idl",
     "${relational_store_frameworks_path}/ets/taihe/relational_store:copy_taihe",
@@ -128,7 +129,7 @@ taihe_shared_library("cloud_data_taihe") {
 
 generate_static_abc("clouddata_abc") {
   base_url = "$taihe_generated_file_path"
-  files = [ "$taihe_generated_file_path/@ohos.data.cloudData.ets" ]
+  files = [ "$taihe_generated_file_path/@ohos.data.cloudData.ats" ]
   dst_file = "$target_out_dir/cloudData.abc"
   is_boot_abc = "True"
   device_dst_file = "/system/framework/cloudData.abc"
@@ -145,7 +146,7 @@ ohos_prebuilt_etc("clouddata_etc") {
 
 generate_static_abc("clouddata_commontype_abc") {
   base_url = "$taihe_generated_file_path"
-  files = [ "$taihe_generated_file_path/@ohos.data.commonType.ets" ]
+  files = [ "$taihe_generated_file_path/@ohos.data.commonType.ats" ]
   dst_file = "$target_out_dir/cloudDataCommonType.abc"
   is_boot_abc = "True"
   device_dst_file = "/system/framework/cloudDataCommonType.abc"

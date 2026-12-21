@@ -131,7 +131,7 @@ int64_t RdbTimeoutInterruptTest::QueryCount(const std::string &sql)
 
 /* *
  * @tc.name: BatchInsert_Timeout_001
- * @tc.desc: BatchInsert with 200ms timeout, interrupt should be effective.
+ * @tc.desc: BatchInsert with 300ms timeout, interrupt should be effective.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbTimeoutInterruptTest, BatchInsert_Timeout_001, TestSize.Level1)
@@ -145,13 +145,13 @@ HWTEST_F(RdbTimeoutInterruptTest, BatchInsert_Timeout_001, TestSize.Level1)
     auto rows = BuildLargeRows(BATCH_ROW_COUNT);
 
     BatchInsertConfig config;
-    config.timeoutMs = 500;
+    config.timeoutMs = 300;
     auto start = std::chrono::steady_clock::now();
     auto [errCode, insertResult] =
         store_->BatchInsert(tableName, rows, config);
     auto end = std::chrono::steady_clock::now();
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-    printf("BatchInsert_Timeout_003: elapsed=%lldms, errCode=%d, timeoutMs=%lld\n",
+    printf("BatchInsert_Timeout_001: elapsed=%lldms, errCode=%d, timeoutMs=%lld\n",
         static_cast<long long>(elapsed), errCode, static_cast<long long>(config.timeoutMs));
 
     ASSERT_EQ(errCode, E_SQLITE_INTERRUPT);

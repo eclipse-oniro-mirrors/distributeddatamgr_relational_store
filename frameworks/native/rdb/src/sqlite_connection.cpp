@@ -83,6 +83,7 @@ constexpr int32_t SERVICE_GID = 3012;
 constexpr int32_t BINLOG_FILE_REPLAY_LIMIT = 128;
 constexpr int32_t BINLOG_FILE_NOTIFY_LIMIT = 30;
 constexpr int64_t BINLOG_REPLAY_REPORT_TIME = 15 * 60 * 1000; // ms
+constexpr int64_t BINLOG_REPLAY_RETRY_WAIT = 5000; // wait 5s before retrying a busy replay
 ConcurrentMap<uint64_t, Connection::ReplayCallBack> SqliteConnection::replayCallback_ = {};
 __attribute__((used))
 const int32_t SqliteConnection::regCreator_ = Connection::RegisterCreator(DB_SQLITE, SqliteConnection::Create);
@@ -674,7 +675,7 @@ int32_t SqliteConnection::CheckReplicaIntegrity(const RdbStoreConfig &config)
     }
     connection->slaveConnection_ = conn;
     if (SqliteUtils::IsSupportBinlog(config)) {
-        SqliteConnection::ReplayBinlog(config.GetPath(), conn, false);
+        SqliteConnection::ReplayBinlog(config.GetPath(), conn, config, false);
     }
     return connection->VerifySlaveIntegrity();
 }
@@ -1019,8 +1020,8 @@ int PrepareGenerateKey(const RdbStoreConfig &config, const RdbStoreConfig::Crypt
     return E_OK;
 }
 
-int RekeyToEncrypt(const RdbStoreConfig &config, CodecConfig &rekeyCfg, CodecRekeyConfig &rekeyConfig,
-    const RdbStoreConfig::CryptoParam &cryptoParam)
+int RekeyToEncrypt(
+    const RdbStoreConfig &config, CodecRekeyConfig &rekeyConfig, const RdbStoreConfig::CryptoParam &cryptoParam)
 {
     std::vector<uint8_t> key = cryptoParam.encryptKey_;
     if (key.empty()) {
@@ -1036,13 +1037,8 @@ int RekeyToEncrypt(const RdbStoreConfig &config, CodecConfig &rekeyCfg, CodecRek
         LOG_ERROR("key is empty, name = %{public}s", SqliteUtils::Anonymous(config.GetName()).c_str());
         return E_ERROR;
     }
-    rekeyCfg.pKey = static_cast<const void *>(key.data());
-    rekeyCfg.nKey = static_cast<int>(key.size());
-    auto err = memcpy_s(&rekeyConfig.rekeyCfg, sizeof(rekeyConfig.rekeyCfg), &rekeyCfg, sizeof(rekeyCfg));
-    if (err != 0) {
-        LOG_ERROR("memcpy_s rekeyConfig.rekeyCfg failed, err = %{public}d", err);
-        return E_ERROR;
-    }
+    rekeyConfig.rekeyCfg.pKey = static_cast<const void *>(key.data());
+    rekeyConfig.rekeyCfg.nKey = static_cast<int>(key.size());
 
     int errCode = sqlite3_rekey_v3(&rekeyConfig);
     if (errCode != SQLITE_OK) {
@@ -1064,9 +1060,6 @@ int RekeyToEncrypt(const RdbStoreConfig &config, CodecConfig &rekeyCfg, CodecRek
 
 int SqliteConnection::RekeyEx(const RdbStoreConfig &config, const RdbStoreConfig::CryptoParam &cryptoParam)
 {
-    std::vector<uint8_t> key;
-    RdbPassword rdbPwd;
-    int errCode = E_OK;
     auto path = config.GetPath();
     const char *dbPath = path.c_str();
     auto param = config.GetCryptoParam();
@@ -1077,8 +1070,7 @@ int SqliteConnection::RekeyEx(const RdbStoreConfig &config, const RdbStoreConfig
     if (cryptoParam.encryptAlgo == EncryptAlgo::PLAIN_TEXT) {
         return RekeyToPlainText(config, rekeyConfig, cryptoParam);
     }
-    errCode = RekeyToEncrypt(config, rekeyConfig.rekeyCfg, rekeyConfig, cryptoParam);
-    return errCode;
+    return RekeyToEncrypt(config, rekeyConfig, cryptoParam);
 }
 
 void SqliteConnection::SetDwrEnable(const RdbStoreConfig &config)
@@ -1874,7 +1866,7 @@ ExchangeStrategy SqliteConnection::GenerateExchangeStrategy(std::shared_ptr<Slav
     }
     // Allow binlog replay in non-open-database scenarios.
     if (SqliteUtils::IsSupportBinlog(config_) && isRelpay) {
-        SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, false);
+        SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, config_, false);
     }
     auto sCountRes = slaveConnection_->ExecuteForValue(QUERY_TABLE_COUNT_SQL);
     auto sIdxCountRes = slaveConnection_->ExecuteForValue(QUERY_INDEX_COUNT_SQL);
@@ -2053,7 +2045,7 @@ int32_t SqliteConnection::InnerRepair(const RdbStoreConfig &config)
     }
     connection->slaveConnection_ = conn;
     if (SqliteUtils::IsSupportBinlog(config)) {
-        SqliteConnection::ReplayBinlog(config.GetPath(), conn, false);
+        SqliteConnection::ReplayBinlog(config.GetPath(), conn, config, false);
     }
     ret = connection->VerifySlaveIntegrity();
     if (ret != E_OK) {
@@ -2388,16 +2380,16 @@ void SqliteConnection::BinlogOnErrFunc(void *pCtx, int errNo, char *errMsg, cons
     LOG_WARN("binlog failed, mark invalid errNo:%{public}d, errMsg:%{public}s, path:%{public}s", errNo,
         errMsgStr.c_str(), SqliteUtils::Anonymous(dbPathStr).c_str());
     RdbStoreConfig cfg(dbPathStr);
-    std::string dbName = SqliteUtils::Anonymous(cfg.GetName());
-    std::string appendix = "slave binlog replay failed, dbName:" + dbName +
-        ", errNo:" + std::to_string(errNo) + ", errMsg:" + errMsgStr;
+    std::string appendix = "dbName:" + SqliteUtils::Anonymous(cfg.GetName()) + " " + errMsgStr;
     auto pool = TaskExecutor::GetInstance().GetExecutor();
+    if (!SqliteUtils::IsBinlogRetryableLockError(errNo)) {
+        SqliteUtils::SetSlaveInvalid(dbPathStr, SqliteUtils::MapBinlogErrToSlaveReason(errNo));
+    }
     if (pool != nullptr) {
         pool->Execute([cfg, appendix]() {
-            Reportor::ReportSlaveInconsistent(cfg, appendix);
+            Reportor::ReportSlaveInconsistent(cfg, appendix, false);
         });
     }
-    SqliteUtils::SetSlaveInvalid(dbPathStr, SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
 }
 
 int SqliteConnection::BinlogOpenHandle(const std::string &dbPath, sqlite3 *&dbHandle, bool isMemoryRdb)
@@ -2582,7 +2574,8 @@ int SqliteConnection::ReplayBinlogSqlite(sqlite3 *dbFrom, sqlite3 *slaveDb, cons
 }
 
 void SqliteConnection::ReplayBinlog(
-    const std::string &dbPath, std::shared_ptr<SqliteConnection> slaveConn, bool isNeedClean)
+    const std::string &dbPath, std::shared_ptr<SqliteConnection> slaveConn, const RdbStoreConfig &masterConfig,
+    bool isNeedClean)
 {
     auto errCode = SqliteConnection::CheckPathExist(dbPath);
     if (errCode != E_OK) {
@@ -2594,10 +2587,10 @@ void SqliteConnection::ReplayBinlog(
         return;
     }
     if (slaveConn->config_.GetHaMode() == HAMode::MANUAL_TRIGGER) {
-        size_t binlogFileCount = SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(slaveConn->config_));
+        size_t binlogFileCount = SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(masterConfig));
         if (binlogFileCount > BINLOG_FILE_REPLAY_LIMIT) {
             LOG_WARN("binlog file count over limit: %{public}s", SqliteUtils::Anonymous(dbPath).c_str());
-            Reportor::ReportSlaveInconsistent(slaveConn->config_, "slave binlog replay over limit, fileCount:" +
+            Reportor::ReportSlaveInconsistent(masterConfig, "slave binlog replay over limit, fileCount:" +
                 std::to_string(binlogFileCount));
             SqliteUtils::SetSlaveInvalid(dbPath, SqliteUtils::SlaveInvalidReason::BINLOG_REPLAY_FAILED);
             return;
@@ -2636,6 +2629,11 @@ void SqliteConnection::ReplayBinlog(const RdbStoreConfig &config, bool chkBinlog
         LOG_WARN("main db does not exist");
         return;
     }
+    if (SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(config)) >= BINLOG_FILE_NOTIFY_LIMIT) {
+        LOG_WARN("binlog files accumulated, notify all tables change for %{public}s",
+            SqliteUtils::Anonymous(config.GetPath()).c_str());
+        sqlite3_notify_data_change_binlog(dbHandle_, nullptr);
+    }
     if (chkBinlogCount && slaveConnection_->config_.GetHaMode() == HAMode::MANUAL_TRIGGER) {
         size_t binlogFileCount = SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(config));
         if (binlogFileCount > BINLOG_FILE_REPLAY_LIMIT) {
@@ -2646,12 +2644,21 @@ void SqliteConnection::ReplayBinlog(const RdbStoreConfig &config, bool chkBinlog
             return;
         }
     }
-    if (SqliteUtils::GetFileCount(SqliteUtils::GetBinlogFolderPath(config)) >= BINLOG_FILE_NOTIFY_LIMIT) {
-        LOG_WARN("binlog files accumulated, notify all tables change for %{public}s",
-            SqliteUtils::Anonymous(config.GetPath()).c_str());
-        sqlite3_notify_data_change_binlog(dbHandle_, nullptr);
-    }
     int err = SqliteConnection::ReplayBinlogSqlite(dbHandle_, slaveConnection_->dbHandle_, config);
+    // retry only for the binlog full callback path (chkBinlogCount == true), other callers do not retry.
+    if (chkBinlogCount && (err == E_SQLITE_BUSY || err == E_SQLITE_LOCKED)) {
+        LOG_WARN("binlog replay busy, wait and retry once. err:%{public}d, %{public}s", err,
+            SqliteUtils::Anonymous(config.GetPath()).c_str());
+        std::this_thread::sleep_for(std::chrono::milliseconds(BINLOG_REPLAY_RETRY_WAIT));
+        if (!SqliteUtils::IsSlaveInterrupted(config.GetPath()) && slaveConnection_ != nullptr &&
+            slaveConnection_->dbHandle_ != nullptr) {
+            // replay failure may have closed the binlog handle, re-enable binlog before retrying.
+            (void)sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
+            if (SetBinlog() == E_OK) {
+                err = SqliteConnection::ReplayBinlogSqlite(dbHandle_, slaveConnection_->dbHandle_, config);
+            }
+        }
+    }
     if (err != E_OK) {
         LOG_WARN("replay err:%{public}d", err);
     } else {
@@ -2799,7 +2806,7 @@ ExchangeStrategy SqliteConnection::ExchangeCompareInTrigger(bool isReplayed)
     // Recovery scenario: both main and slave are empty but the binlog still has pending
     // entries; replay the binlog and re-compare to decide whether to restore.
     if (SqliteUtils::IsSupportBinlog(config_)) {
-        SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, false);
+        SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, config_, false);
         return ExchangeCompareInTrigger(true);
     }
     return ExchangeStrategy::NOT_HANDLE;
@@ -2824,7 +2831,7 @@ ExchangeStrategy SqliteConnection::ExchangeCompareWithMainEmpty(bool isReplayed,
     // (skipped when async restore is in use, since the slave count stays stale until it finishes).
     if (SqliteUtils::IsSupportBinlog(config_) && !SqliteUtils::IsUseAsyncRestore(config_, config_.GetPath(),
         SqliteUtils::GetSlavePath(config_))) {
-        SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, false);
+        SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, config_, false);
         auto [sRet, sObj] = slaveConnection_->ExecuteForValue(QUERY_TABLE_COUNT_SQL);
         auto [mRet, mObj] = ExecuteForValue(QUERY_TABLE_COUNT_SQL);
         sCount = static_cast<int64_t>(sObj);

@@ -683,7 +683,6 @@ void RdbStoreImpl::NotifyDataChange()
     if (isReadOnly_ || (config_.GetDBType() == DB_VECTOR) || !config_.GetRegisterInfo(RegisterType::CLIENT_OBSERVER)) {
         return;
     }
-    config_.SetRegisterInfo(RegisterType::CLIENT_OBSERVER, false);
     int errCode = RegisterDataChangeCallback();
     if (errCode != E_OK) {
         LOG_ERROR("RegisterDataChangeCallback is failed, err is %{public}d.", errCode);
@@ -735,7 +734,7 @@ RdbErr RdbStoreImpl::SetDistributedTablesWithDetail(
     if (IsInvalidDistributedConfig(distributedConfig)) {
         return RdbErr{ E_INVALID_ARGS, "Invalid args: distributed config is invalid" };
     }
-    isNeedSetAcl_ = true;
+    isNeedSetAcl_.store(true);
     SetFileGid(config_, SERVICE_GID);
     if (tables.empty()) {
         LOG_WARN("The distributed tables to be set is empty.");
@@ -1756,7 +1755,7 @@ int32_t RdbStoreImpl::Init(int version, RdbOpenCallback &openCallback, bool isNe
         return errCode;
     }
     if (isNeedSetAcl) {
-        isNeedSetAcl_ = true;
+        isNeedSetAcl_.store(true);
         SetFileGid(config_, SERVICE_GID);
     }
     InitSyncerParam(config_, created);
@@ -3383,7 +3382,7 @@ int RdbStoreImpl::StartAsyncRestore(std::shared_ptr<ConnectionPool> pool, const 
             keyFilesPtr->Unlock();
             return E_ERROR;
         }
-        bool isNeedSetAcl = isNeedSetAcl_ || SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID);
+        const bool isNeedSetAcl = isNeedSetAcl_.load() || SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID);
         taskPool->Execute([keyFilesPtr, config = config_, pool, isNeedSetAcl, isForceRestore] {
             auto dbPath = config.GetPath();
             LOG_INFO("async restore started for %{public}s", SqliteUtils::Anonymous(dbPath).c_str());
@@ -3449,10 +3448,12 @@ RdbErr RdbStoreImpl::RestoreInner(
     bool isUseAsync = SqliteUtils::IsUseAsyncRestore(config_, path_, destPath);
     LOG_INFO("restore start, using async=%{public}d", isUseAsync);
     if (!isUseAsync) {
-        bool isNeedSetAcl = isNeedSetAcl_ || SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID);
+        const bool neededAclBeforeRestore = isNeedSetAcl_.load() ||
+                                            SqliteUtils::HasAccessAcl(config_.GetPath(), SERVICE_GID);
         auto err = pool->ChangeDbFileForRestore(path_, destPath, newKey, slaveStatus_, isForceRestore);
         LOG_INFO("restore finished, sync mode rc=%{public}d", err);
-        if (isNeedSetAcl) {
+        // SetDistributedTables may have granted access to the old file during restore.
+        if (neededAclBeforeRestore || isNeedSetAcl_.load()) {
             SetFileGid(config_, SERVICE_GID);
         }
         return err == E_OK ? RdbErr{ E_OK } : RdbErr{ err, "Failed to change db file for restore" };

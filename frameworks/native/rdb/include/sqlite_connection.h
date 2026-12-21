@@ -207,7 +207,8 @@ private:
         uint32_t maxFileSize);
     static void BinlogOnFullFunc(void *pCtx, unsigned short currentCount, const char *dbPath);
     static int ReplayBinlogSqlite(sqlite3 *dbFrom, sqlite3 *slaveDb, const RdbStoreConfig &config);
-    static void ReplayBinlog(const std::string &dbPath, std::shared_ptr<SqliteConnection> slaveConn, bool isNeedClean);
+    static void ReplayBinlog(const std::string &dbPath, std::shared_ptr<SqliteConnection> slaveConn,
+        const RdbStoreConfig &masterConfig, bool isNeedClean);
     static Connection::ReplayCallBack GetReplayCallback(const std::string &dbPath);
     /**
      * @brief The lifecycle of config must be shorter than that of param..

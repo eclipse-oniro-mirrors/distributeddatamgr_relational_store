@@ -28,6 +28,7 @@ copy_taihe_idl("copy_taihe") {
 
 ohos_taihe("run_taihe") {
   taihe_generated_file_path = "$taihe_generated_file_path"
+  use_ats = true
   deps = [ ":copy_taihe" ]
   outputs = [
     "$taihe_generated_file_path/src/ohos.data.relationalStore.ani.cpp",
@@ -124,7 +125,7 @@ taihe_shared_library("relationalstore_ani") {
 
 generate_static_abc("relationalstore_abc") {
   base_url = "$taihe_generated_file_path"
-  files = [ "$taihe_generated_file_path/@ohos.data.relationalStore.ets" ]
+  files = [ "$taihe_generated_file_path/@ohos.data.relationalStore.ats" ]
   dst_file = "$target_out_dir/relationalstore.abc"
   is_boot_abc = "True"
   device_dst_file = "/system/framework/relationalstore.abc"

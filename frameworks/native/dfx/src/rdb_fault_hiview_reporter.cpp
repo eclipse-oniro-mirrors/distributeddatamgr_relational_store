@@ -39,6 +39,7 @@
 namespace OHOS::NativeRdb {
 using namespace OHOS::Rdb;
 static constexpr const char *CORRUPTED_EVENT = "DATABASE_CORRUPTED";
+static constexpr const char *BINLOG_FAULT_EVENT = "DISTRIBUTED_DATA_BINLOG_FAULT";
 static constexpr const char *FAULT_EVENT = "DISTRIBUTED_DATA_RDB_FAULT";
 static constexpr const char *DISTRIBUTED_DATAMGR = "DISTDATAMGR";
 static constexpr const char *DB_CORRUPTED_POSTFIX = ".corruptedflg";
@@ -129,19 +130,27 @@ void RdbFaultHiViewReporter::ReportSlaveCorruptWithMasterCheck(const RdbCorrupte
     }
 }
 
-void RdbFaultHiViewReporter::ReportSlaveInconsistent(const RdbStoreConfig &config, const std::string &msg)
+void RdbFaultHiViewReporter::ReportSlaveInconsistent(const RdbStoreConfig &config, const std::string &msg,
+    bool isChkInvalid)
 {
-    if (SqliteUtils::IsSlaveInvalid(config.GetPath())) {
+    if (isChkInvalid && SqliteUtils::IsSlaveInvalid(config.GetPath())) {
         return;
     }
+    auto event = CreateSlaveEvent(config, E_DFX_MASTER_SLAVE_INCONSISTENT, RdbSubCase::INCONSISTENT, msg);
+    WriteEvent(BINLOG_FAULT_EVENT, event);
+}
+
+RdbCorruptedEvent RdbFaultHiViewReporter::CreateSlaveEvent(const RdbStoreConfig &config, int32_t errCode,
+    const char *subCase, const std::string &msg)
+{
     RdbStoreConfig slaveCfg(SqliteUtils::GetSlavePath(config));
-    auto event = Create(slaveCfg, E_DFX_MASTER_SLAVE_INCONSISTENT, msg, false, true);
-    event.subCaseDesc = RdbSubCase::INCONSISTENT;
+    auto event = Create(slaveCfg, errCode, msg, false, true);
+    event.subCaseDesc = subCase;
     DfxInfo dfxInfo;
     CollectDfxInfo(config, dfxInfo);
     event.appendix += SqliteUtils::FormatDebugInfo(event.debugInfos, "");
     event.appendix += SqliteUtils::FormatDfxInfo(dfxInfo);
-    ReportCorrupted(event);
+    return event;
 }
 
 void RdbFaultHiViewReporter::CollectDfxInfo(const RdbStoreConfig &config, DfxInfo &dfxInfo)
@@ -182,7 +191,7 @@ void RdbFaultHiViewReporter::ReportRestore(const RdbCorruptedEvent &eventInfo, b
     memCorruptReportedFlg_ = false;
 }
 
-void RdbFaultHiViewReporter::ReportCorrupted(const RdbCorruptedEvent &eventInfo)
+void RdbFaultHiViewReporter::WriteEvent(const char *eventName, const RdbCorruptedEvent &eventInfo)
 {
     std::string bundleName = GetBundleName(eventInfo.bundleName);
     if (bundleName.empty()) {
@@ -211,7 +220,12 @@ void RdbFaultHiViewReporter::ReportCorrupted(const RdbCorruptedEvent &eventInfo)
         { .name = "ERROR_TIME", .t = HISYSEVENT_STRING, .v = { .s = occurTime.data() }, .arraySize = 0 },
     };
     auto size = sizeof(params) / sizeof(params[0]);
-    OH_HiSysEvent_Write(DISTRIBUTED_DATAMGR, CORRUPTED_EVENT, HISYSEVENT_FAULT, params, size);
+    OH_HiSysEvent_Write(DISTRIBUTED_DATAMGR, eventName, HISYSEVENT_FAULT, params, size);
+}
+
+void RdbFaultHiViewReporter::ReportCorrupted(const RdbCorruptedEvent &eventInfo)
+{
+    WriteEvent(CORRUPTED_EVENT, eventInfo);
 }
 
 void RdbFaultHiViewReporter::ReportRAGFault(const std::string &errMsg, const std::string &functionName,

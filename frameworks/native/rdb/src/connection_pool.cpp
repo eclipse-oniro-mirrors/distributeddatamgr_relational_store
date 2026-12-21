@@ -18,12 +18,14 @@
 
 #include <base_transaction.h>
 
+#include <chrono>
 #include <cinttypes>
 #include <condition_variable>
 #include <iterator>
 #include <mutex>
 #include <sstream>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -51,6 +53,8 @@ using PerfStat = DistributedRdb::PerfStat;
 using Reportor = RdbFaultHiViewReporter;
 constexpr int32_t TRANSACTION_TIMEOUT(2);
 constexpr int64_t WAIT_TIME = 2;
+constexpr int32_t RESTORE_BUSY_RETRY_TIMES = 3;
+constexpr uint32_t RESTORE_BUSY_RETRY_INTERVAL_MS = 500;
 
 TmpFileGuard::TmpFileGuard(const std::string &path) : path_(path) {}
 
@@ -601,18 +605,72 @@ int ConnPool::ChangeDbFileForRestore(const std::string &newPath, const std::stri
     return RestoreByDbSqliteType(newPath, backupPath, slaveStatus, isForceRestore);
 }
 
+namespace {
+bool IsRestoreRetryCancelled(const std::shared_ptr<SlaveStatus> &slaveStatus)
+{
+    return *slaveStatus == SlaveStatus::BACKUP_INTERRUPT || *slaveStatus == SlaveStatus::DB_CLOSING;
+}
+} // namespace
+
+int ConnPool::PrepareRestoreRetry(int32_t retryTimes, std::shared_ptr<SlaveStatus> slaveStatus)
+{
+    if (IsRestoreRetryCancelled(slaveStatus)) {
+        LOG_INFO("restore retry cancelled or closing, retryTimes:%{public}d, status:%{public}d", retryTimes,
+            static_cast<int>(*slaveStatus));
+        return E_CANCEL;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(RESTORE_BUSY_RETRY_INTERVAL_MS));
+    if (IsRestoreRetryCancelled(slaveStatus)) {
+        LOG_INFO("restore retry cancelled or closing after wait, retryTimes:%{public}d, status:%{public}d", retryTimes,
+            static_cast<int>(*slaveStatus));
+        return E_CANCEL;
+    }
+    int err = ReopenConns();
+    if (err == E_OK) {
+        return E_OK;
+    }
+    LOG_WARN("restore retry reopen pool failed, retry directly, err:%{public}d, retryTimes:%{public}d, db:%{public}s",
+        err, retryTimes, SqliteUtils::Anonymous(config_.GetPath()).c_str());
+    err = ReopenConns();
+    if (err != E_OK) {
+        LOG_WARN("restore retry reopen pool failed twice, err:%{public}d, retryTimes:%{public}d, db:%{public}s", err,
+            retryTimes, SqliteUtils::Anonymous(config_.GetPath()).c_str());
+    }
+    return err;
+}
+
 int ConnPool::RestoreByDbSqliteType(const std::string &newPath, const std::string &backupPath,
     std::shared_ptr<SlaveStatus> slaveStatus, const bool isForceRestore)
 {
-    if (SqliteUtils::IsSlaveDbName(backupPath) && config_.GetHaMode() != HAMode::SINGLE) {
+    if (!SqliteUtils::IsSlaveDbName(backupPath) || config_.GetHaMode() == HAMode::SINGLE) {
+        return RestoreMasterDb(newPath, backupPath);
+    }
+    int rc = E_SQLITE_BUSY;
+    for (int32_t retryTimes = 0; retryTimes <= RESTORE_BUSY_RETRY_TIMES; retryTimes++) {
+        if (retryTimes > 0) {
+            int err = PrepareRestoreRetry(retryTimes, slaveStatus);
+            if (err == E_CANCEL || (err != E_OK && retryTimes == RESTORE_BUSY_RETRY_TIMES)) {
+                return err;
+            }
+            if (err != E_OK) {
+                LOG_WARN("restore retry reopen failed, enter next round, err:%{public}d, "
+                         "retryTimes:%{public}d, db:%{public}s",
+                    err, retryTimes, SqliteUtils::Anonymous(config_.GetPath()).c_str());
+                continue;
+            }
+        }
         auto connection = AcquireConnection(false);
         if (connection == nullptr) {
             return E_DATABASE_BUSY;
         }
-        return connection->Restore(backupPath, {}, slaveStatus, isForceRestore);
+        rc = connection->Restore(backupPath, {}, slaveStatus, isForceRestore);
+        if (rc != E_SQLITE_BUSY && rc != E_SQLITE_LOCKED) {
+            return rc;
+        }
+        LOG_WARN("sync restore busy or locked, retryTimes:%{public}d, rc:%{public}d, db:%{public}s", retryTimes, rc,
+            SqliteUtils::Anonymous(config_.GetPath()).c_str());
     }
-
-    return RestoreMasterDb(newPath, backupPath);
+    return rc;
 }
 
 void ConnPool::CleanRestoreTempFile(const std::string &dbPath)

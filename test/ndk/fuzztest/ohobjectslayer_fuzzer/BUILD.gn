@@ -1,0 +1,68 @@
+# Copyright (c) 2026 Huawei Device Co., Ltd.
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#####################hydra-fuzz###################
+import("//build/config/features.gni")
+import("//build/test.gni")
+import("//foundation/distributeddatamgr/relational_store/relational_store.gni")
+import("//foundation/distributeddatamgr/relational_store/relational_store_deps.gni")
+##############################fuzztest##########################################
+ohos_fuzztest("OhObjectsLayerFuzzTest") {
+  module_out_path = "relational_store/relational_store"
+  include_dirs = [
+    "${relational_store_base_path}/interfaces/ndk/include",
+    "${relational_store_innerapi_path}/rdb/include",
+    "${relational_store_innerapi_path}/appdatafwk/include",
+    "${relational_store_base_path}/interfaces/ndk/src",
+    "${relational_store_common_path}/include",
+    "${relational_store_native_path}/rdb/include",
+  ]
+  cflags = [
+    "-g",
+    "-O0",
+    "-Wno-unused-variable",
+    "-fno-omit-frame-pointer",
+    "-Werror=vla",
+  ]
+  fuzz_config_file =
+      "${relational_store_base_path}/test/ndk/fuzztest/ohobjectslayer_fuzzer"
+  sources = [ "ohobjectslayer_fuzzer.cpp" ]
+  deps = [
+    "${relational_store_base_path}/interfaces/ndk:native_rdb_ndk",
+    "${relational_store_innerapi_path}/rdb:native_rdb",
+  ]
+  deps += deps_ability_base_zuri
+  deps += deps_ability_runtime_dataobs_manager
+  deps += deps_hilog
+  deps += deps_ipc_core
+  deps += deps_distributeddb
+  deps += deps_distributeddb_client
+  external_deps = [
+    "c_utils:utils",
+  ]
+  external_deps += external_deps_ability_base_zuri
+  external_deps += external_deps_ability_runtime_dataobs_manager
+  external_deps += external_deps_hilog
+  external_deps += external_deps_ipc_core
+  external_deps += external_deps_distributeddb
+  external_deps += external_deps_distributeddb_client
+}
+###############################################################################
+group("fuzztest") {
+  testonly = true
+  deps = []
+  deps += [
+    # deps file
+    ":OhObjectsLayerFuzzTest",
+  ]
+}
+###############################################################################

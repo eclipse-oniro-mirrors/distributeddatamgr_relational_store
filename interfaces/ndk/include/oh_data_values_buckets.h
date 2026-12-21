@@ -66,6 +66,9 @@ OH_Data_VBuckets *OH_VBuckets_Create(void);
 /**
  * @brief Destroys an OH_Data_VBuckets instance object.
  *
+ * This API destroys only the OH_Data_VBuckets object itself. The rows added through {@link OH_VBuckets_PutRow} or
+ * {@link OH_VBuckets_PutRows} are not destroyed and must be destroyed by the caller separately.
+ *
  * @param buckets Represents a pointer to an instance of OH_Data_VBuckets.
  * @return Returns the error code.
  *         Returns {@link RDB_OK} if the execution is successful.
@@ -77,8 +80,15 @@ int OH_VBuckets_Destroy(OH_Data_VBuckets *buckets);
 /**
  * @brief Add an OH_VBucket to OH_Data_VBuckets object.
  *
+ * This API adds only the pointer of row to the OH_Data_VBuckets object, without copying the data of row or taking
+ * over the ownership of row. The lifecycle of row is managed by the caller: row must remain valid until all APIs
+ * that use the OH_Data_VBuckets object (for example, {@link OH_Rdb_BatchInsert}) complete execution, and must be
+ * destroyed by calling the destroy method of row only after that. If row is destroyed early, OH_Data_VBuckets
+ * holds a dangling pointer, and dereferencing it in subsequent APIs is undefined behavior (use-after-free) that
+ * may crash or produce unexpected results.
+ *
  * @param buckets Represents a pointer to an instance of OH_Data_VBuckets.
- * @param row Represents a pointer to an instance of OH_VBucket.
+ * @param row Represents a pointer to an instance of OH_VBucket. The ownership of row is retained by the caller.
  * @return Returns the error code.
  *         Returns {@link RDB_OK} if the execution is successful.
  *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
@@ -88,6 +98,10 @@ int OH_VBuckets_PutRow(OH_Data_VBuckets *buckets, const OH_VBucket *row);
 
 /**
  * @brief Add an OH_Data_VBuckets to OH_Data_VBuckets object.
+ *
+ * Similar to {@link OH_VBuckets_PutRow}, this API adds only the pointers of the rows in rows, without copying the
+ * data or taking over the ownership. The rows must remain valid until related operations (for example,
+ * {@link OH_Rdb_BatchInsert}) complete execution, and must be destroyed by the caller.
  *
  * @param buckets Represents a pointer to an instance of OH_Data_VBuckets.
  * @param rows Represents a pointer to an instance of OH_Data_VBuckets.

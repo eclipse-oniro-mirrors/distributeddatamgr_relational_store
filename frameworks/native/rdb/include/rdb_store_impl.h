@@ -16,6 +16,7 @@
 #ifndef NATIVE_RDB_RDB_STORE_IMPL_H
 #define NATIVE_RDB_RDB_STORE_IMPL_H
 
+#include <atomic>
 #include <cstdint>
 #include <future>
 #include <list>
@@ -397,7 +398,7 @@ private:
     bool isReadOnly_ = false;
     bool isMemoryRdb_ = false;
     bool isUseReplicaDb_ = false;
-    bool isNeedSetAcl_ = false;
+    std::atomic<bool> isNeedSetAcl_{ false };
     bool isSilentAccessible_ = false;
     uint32_t rebuild_ = RebuiltType::NONE;
     int32_t initStatus_ = -1;

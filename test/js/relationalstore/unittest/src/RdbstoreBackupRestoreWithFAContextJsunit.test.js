@@ -255,41 +255,28 @@ describe('rdbStoreBackupRestoreWithFAContextTest', function () {
     /**
      * @tc.name RDB BackupRestore test
      * @tc.number SUB_DDM_RDB_JS_RdbBackupRestoreTest_0060
-     * @tc.desc RDB restore function test
+     * @tc.desc Restore with a valid backup must report 14800014 after the same store is closed.
      */
     it('RdbBackupRestoreBackupTest_0060', 0, async function (done) {
         console.log(TAG + "************* RdbBackupRestoreBackupTest_0060 start *************")
 
-        const STORE_NAME = "AfterCloseTest.db";
-        const rdbStore = await data_relationalStore.getRdbStore(
-            context,
-            {
-                name: STORE_NAME,
-                securityLevel: data_relationalStore.SecurityLevel.S1
-            }
-        )
-
-        let dbName = "notExistName.db"
-        BackupTest(dbName);
+        const storeName = "RestoreAfterClose.db"
+        const store = await data_relationalStore.getRdbStore(context, {
+            name: storeName,
+            securityLevel: data_relationalStore.SecurityLevel.S1
+        })
 
         try {
-            await rdbStore.close();
-            console.info(`${TAG} close succeeded`);
+            await store.backup(DATABASE_BACKUP_NAME)
+            await store.close()
+            await store.restore(DATABASE_BACKUP_NAME)
+            expect().assertFail()
         } catch (err) {
-            expect(null).assertFail();
-            console.error(`${TAG} close failed, code is ${err.code},message is ${err.message}`);
-        }
-
-        try {
-            await rdbStore.restore(dbName)
-        } catch (err) {
-            console.log("catch err: failed, err: code=" + err.code + " message=" + err.message)
             expect("14800014").assertEqual(err.code)
         }
-
-        await data_relationalStore.deleteRdbStore(context, STORE_NAME);
-        done();
+        await data_relationalStore.deleteRdbStore(context, storeName)
         console.log(TAG + "************* RdbBackupRestoreBackupTest_0060 end *************")
+        done();
     })
     /**
      * @tc.name RDB BackupRestore by sql test
