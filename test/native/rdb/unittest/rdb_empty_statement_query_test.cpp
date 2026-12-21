@@ -68,13 +68,15 @@ void ExpectEmptyStatementRejected(const std::shared_ptr<ResultSet> &resultSet, c
     EXPECT_EQ(resultSet->Close(), E_OK) << "Close, sql=" << sql;
 }
 
-void ExpectStoreStillUsable(const std::shared_ptr<RdbStore> &store)
+int CheckStoreUsable(RdbStore &store)
 {
-    ASSERT_NE(store, nullptr) << "Missing store after empty SQL";
-    auto valid = store->QueryByStep("SELECT 1");
-    ASSERT_NE(valid, nullptr) << "Missing result after SQL without a statement";
-    EXPECT_EQ(valid->GoToFirstRow(), E_OK) << "Store unusable after SQL without a statement";
+    auto valid = store.QueryByStep("SELECT 1");
+    if (valid == nullptr) {
+        return E_ERROR;
+    }
+    const int errCode = valid->GoToFirstRow();
     EXPECT_EQ(valid->Close(), E_OK) << "Close valid result failed";
+    return errCode;
 }
 
 void RdbEmptyStatementQueryTest::SetUp()
@@ -108,7 +110,7 @@ HWTEST_F(RdbEmptyStatementQueryTest, Rdb_QueryByStep_EmptyStatement_RejectsPreCo
     for (const auto &sql : EMPTY_STATEMENT_SQL) {
         ExpectEmptyStatementRejected(store_->QueryByStep(sql), sql);
     }
-    ExpectStoreStillUsable(store_);
+    EXPECT_EQ(CheckStoreUsable(*store_), E_OK) << "Store unusable after SQL without a statement";
 }
 
 /**
@@ -121,7 +123,7 @@ HWTEST_F(RdbEmptyStatementQueryTest, Rdb_QuerySql_EmptyStatement_RejectsPreCount
     for (const auto &sql : EMPTY_STATEMENT_SQL) {
         ExpectEmptyStatementRejected(store_->QuerySql(sql), sql);
     }
-    ExpectStoreStillUsable(store_);
+    EXPECT_EQ(CheckStoreUsable(*store_), E_OK) << "Store unusable after SQL without a statement";
 }
 
 /**
@@ -169,7 +171,7 @@ HWTEST_F(RdbEmptyStatementQueryTest, Rdb_QueryByStep_NoPreCount_PreservesStepErr
         EXPECT_EQ(lazy->GetRowCount(count), E_SQLITE_MISUSE) << "Unexpected lazy count error, sql=" << sql;
         EXPECT_EQ(lazy->Close(), E_OK) << "Close after lazy count failed, sql=" << sql;
     }
-    ExpectStoreStillUsable(store_);
+    EXPECT_EQ(CheckStoreUsable(*store_), E_OK) << "Store unusable after SQL without a statement";
 }
 
 /**

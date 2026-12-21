@@ -85,8 +85,9 @@ SqliteGlobalConfig::SqliteGlobalConfig()
 SqliteGlobalConfig::~SqliteGlobalConfig()
 {
     sqlite3_unregister_cksumvfs();
-    sqlite3_config(SQLITE_CONFIG_CORRUPTION, nullptr, nullptr);
+    // Disable logging first: clearing the corruption callback after initialization logs SQLITE_MISUSE.
     sqlite3_config(SQLITE_CONFIG_LOG, nullptr, nullptr);
+    sqlite3_config(SQLITE_CONFIG_CORRUPTION, nullptr, nullptr);
     LOG_INFO("Destruct.");
 }
 

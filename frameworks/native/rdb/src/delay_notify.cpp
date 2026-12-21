@@ -189,6 +189,7 @@ void DelayNotify::ExecuteTask()
 
 void DelayNotify::SetAutoSyncInterval(uint32_t interval)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     autoSyncInterval_ = interval;
 }
 
@@ -199,6 +200,7 @@ void DelayNotify::RestoreDefaultSyncInterval()
 
 void DelayNotify::Pause()
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     StopTimer();
     pauseCount_.fetch_add(1, std::memory_order_relaxed);
 }

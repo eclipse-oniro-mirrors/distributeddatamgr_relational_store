@@ -139,12 +139,12 @@ Commit 信息 **MUST** 包含 `Co-Authored-By` 协作者署名，依据 git 实�
 
 ## 已知陷阱
 
+- 新增调用点或执行场景时 **MUST** 重新评估被调用函数及共享状态的线程模型。原单线程路径若引入并发调用，**MUST** 补齐必要的锁或等效同步保护，禁止沿用原单线程安全假设。
 - 共享资源 **MUST** 考虑多进程并发访问场景，跨进程访问通过 IPC（DataShare 用 `rdb_data_share_adapter` 做 IPC 隔离）；共享资源包括内存数据结构与磁盘 DB 文件（含 slave DB、binlog 文件夹、WAL/shm 辅助文件）——应用进程与 service 进程（`RdbService`）可能同时打开同一 DB 文件，删除/迁移/重命名 DB 文件前 **MUST** 确认其他进程不持有该文件的连接（如迁移前 `service->Disable()` 释放连接、操作后 `service->Enable()` 恢复）；**NEVER** 忽略共享资源的多进程并发访问场景。
 - **MUST** 考虑 SA 进程未启动或不存在场景，做降级/容错处理（检查 SA 可用性后再调用，不可用时返回本地缓存或默认值）；**NEVER** 硬依赖 SA 进程。
 - **读写链接选用**：`RdbStore::BeginTransaction()` 的写事务只作用于写连接，读连接为独立快照、不在事务内。因此 **NEVER** 将存量代码的连接从写改读或从读改写（读操作看似应走读连接，但会破坏事务内 read-your-writes、并发与锁行为），否则属改变接口行为语义的破坏性变更。
 - **临时链接管理**：临时连接 **MUST** 通过 `ConnectionPool::CreateConn` 创建并纳入 `temps_` 统一管理；**NEVER** 直接调用 `Connection::Create` 创建游离临时连接。
 - **文件描述符管理**：禁止使用裸 `open()`/`close()` 操作 fd。优先使用 C++ 文件流（`std::ifstream`/`std::ofstream`/`std::fstream`）或 `fopen()`/`fclose()` 等带缓冲的高级接口。如确需直接操作 fd（如 `SQLite` 底层文件操作、IPC 数据传递），**MUST** 使用 `fdsan` 接口（`fdsan_exchange_tag`/`fdsan_close`）管理 fd 生命周期，防止 fd 泄漏和 use-after-close。
-- 修复崩溃时 **MUST** 核对共用逻辑的各调用路径，用例须说明兼容性意图并断言原有错误码和报错时机。例如，纯注释 SQL 的预统计崩溃应在填充结果块时拦截。在 `Prepare` 统一拒绝会改变 `ExecuteSql`、关闭预统计后调用 `GoToNextRow()`和参数绑定的错误码。
 
 | Agent 会说的借口       | 现实                                                |
 | ---------------------- | --------------------------------------------------- |
@@ -178,6 +178,8 @@ Commit 信息 **MUST** 包含 `Co-Authored-By` 协作者署名，依据 git 实�
 
 ## 修改类任务验证步骤模板
 
+编译前 **MUST** 核实目标产品和设备形态。优先采用用户已指定的设备，结合最近构建日志与 `out/<product>/args.gn` 检查并复用匹配的产品及 GN 配置。无法明确目标时先向用户确认，禁止直接套用示例产品。
+
 1. **格式化**（按用户需要）：修改完代码后 MUST 先询问用户是否需要格式化，按用户意愿执行。用户同意时运行：
    ```bash
    ${OHOS_ROOT}/prebuilts/clang/ohos/linux-x86_64/llvm/bin/clang-format --style=file -i <修改的文件>
@@ -187,17 +189,16 @@ Commit 信息 **MUST** 包含 `Co-Authored-By` 协作者署名，依据 git 实�
    ${OHOS_ROOT}/prebuilts/clang/ohos/linux-x86_64/llvm/bin/clang-tidy -p=<build-out-dir> <修改的文件>
    ```
 
-2. **编译构建**（MUST，确认修改不引入编译错误）：
+2. **编译构建**（MUST，一次构建单元测试目标及其生产代码依赖，避免重复构建）：
    ```bash
-   ./build.sh --product-name rk3568 --build-target relational_store
+   ./build.sh --product-name <product> --build-target relational_store_test
    ```
+   `relational_store_test` 包含 `relational_store` 的生产代码依赖，一次即可完成相关构建。非必要不再单独构建 `relational_store`。
+   已有对应产品的构建输出，且自上次 GN 生成以来未修改 `BUILD.gn`、`*.gni`、产品配置或依赖元数据时，优先追加 `--fast-rebuild` 跳过准备和 GN 阶段。尚无构建产物或构建配置发生变化时须正常执行 GN。
 
-3. **单元测试**（MUST，确认修改不破坏现有功能）：
-   ```bash
-   ./build.sh --product-name rk3568 --build-target relational_store_test
-   ```
+3. **运行单元测试**（MUST）：运行所改模块对应的测试程序，检查断言结果。测试目标构建成功仅代表编译通过。
 
-> Claim "done" MUST 有编译构建和单元测试 2 步验证结果；格式化按用户意愿，不强制。
+> Claim "done" MUST 有编译构建和单元测试运行结果；格式化按用户意愿，不强制。
 
 ## 完成回复与验证回退
 

@@ -15,6 +15,8 @@
 
 #include "rdb_manager_impl.h"
 
+#include <chrono>
+#include <future>
 #include <gtest/gtest.h>
 
 #include "rdb_service_proxy.h"
@@ -74,6 +76,37 @@ HWTEST_F(RdbManagerImplTest, OnRemoteDied_001, TestSize.Level1)
     auto& manager = RdbManager::GetInstance();
     
     EXPECT_NO_FATAL_FAILURE(manager.OnRemoteDied());
+}
+
+/**
+ * @tc.name: GetServiceSnapshot_001
+ * @tc.desc: Death recovery must wait for both the proxy and its reconnect parameters to be published.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbManagerImplTest, GetServiceSnapshot_001, TestSize.Level1)
+{
+    RdbManagerImpl manager;
+    std::promise<void> started;
+    std::unique_lock<std::mutex> lock(manager.mutex_);
+    manager.param_.bundleName_ = "old.bundle";
+
+    auto reader = std::async(std::launch::async, [&manager, &started] {
+        started.set_value();
+        return manager.GetServiceSnapshot();
+    });
+    started.get_future().wait();
+    EXPECT_EQ(reader.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout);
+    manager.rdbService_ = std::make_shared<RdbServiceProxy>(sptr<IRemoteObject>{});
+    std::weak_ptr<RdbService> published = manager.rdbService_;
+    manager.param_.bundleName_ = "new.bundle";
+    lock.unlock();
+
+    auto [service, param] = reader.get();
+    manager.ResetServiceHandle();
+    manager.param_.bundleName_ = "next.bundle";
+    ASSERT_NE(service, nullptr);
+    EXPECT_EQ(service, published.lock());
+    EXPECT_EQ(param.bundleName_, "new.bundle");
 }
 
 /**

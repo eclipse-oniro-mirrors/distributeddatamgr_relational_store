@@ -17,6 +17,7 @@
 #include "napi_rdb_store.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cinttypes>
 #include <cstdint>
 #include <regex>
@@ -1872,6 +1873,23 @@ AppDataMgrJsKit::UvQueue::Args RdbStoreProxy::MakeSyncErrorCallbackExt(
     };
 }
 
+namespace {
+napi_value CreateSyncReturnValue(napi_env env, napi_ref callback, napi_deferred &defer)
+{
+    napi_value value = nullptr;
+    if (callback == nullptr) {
+        napi_status status = napi_create_promise(env, &defer, &value);
+        RDB_NAPI_ASSERT_BASE(env, status == napi_ok,
+            std::make_shared<InnerError>("failed(" + std::to_string(status) + ") to create promise"), nullptr);
+    } else {
+        napi_status undefStatus = napi_get_undefined(env, &value);
+        RDB_NAPI_ASSERT_BASE(env, undefStatus == napi_ok,
+            std::make_shared<InnerError>("failed(" + std::to_string(undefStatus) + ") to get undefined"), nullptr);
+    }
+    return value;
+}
+} // namespace
+
 napi_value RdbStoreProxy::Sync(napi_env env, napi_callback_info info)
 {
     auto context = std::make_shared<RdbStoreContext>();
@@ -1883,28 +1901,24 @@ napi_value RdbStoreProxy::Sync(napi_env env, napi_callback_info info)
     };
     context->SetAction(env, info, std::move(input), nullptr, nullptr);
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
-    RdbStoreProxy *obj = reinterpret_cast<RdbStoreProxy *>(context->boundObj);
-    auto queue = obj->queue_;
-    napi_value promise = nullptr;
+    auto queue = reinterpret_cast<RdbStoreProxy *>(context->boundObj)->queue_;
     auto defer = context->defer_;
     auto callback = context->callback_;
-    if (callback == nullptr) {
-        napi_status status = napi_create_promise(env, &defer, &promise);
-        RDB_NAPI_ASSERT_BASE(env, status == napi_ok,
-            std::make_shared<InnerError>("failed(" + std::to_string(status) + ") to create promise"), nullptr);
-    } else {
-        napi_status undefStatus = napi_get_undefined(env, &promise);
-        RDB_NAPI_ASSERT_BASE(env, undefStatus == napi_ok,
-            std::make_shared<InnerError>("failed(" + std::to_string(undefStatus) + ") to get undefined"), nullptr);
-    }
+    auto promise = CreateSyncReturnValue(env, callback, defer);
+    CHECK_RETURN_NULL(promise != nullptr);
     RDB_NAPI_ASSERT_BASE(env,
         context->predicatesProxy != nullptr && context->predicatesProxy->GetPredicates() != nullptr,
         std::make_shared<InnerErrorExt>(NativeRdb::E_INVALID_ARGS), nullptr);
     auto predicates = *context->predicatesProxy->GetPredicates();
     auto exec = [queue, defer, callback, predicates, rdbStore = context->StealRdbStore(),
                     enumArg = context->enumArg]() mutable {
+        auto completed = std::make_shared<std::atomic_bool>(false);
         SyncOption option{ static_cast<DistributedRdb::SyncMode>(enumArg), false, false };
-        auto ret = rdbStore->Sync(option, predicates, [queue, defer, callback](const SyncResult &result) {
+        auto ret = rdbStore->Sync(option, predicates, [queue, defer, callback, completed](const SyncResult &result) {
+            if (completed->exchange(true)) {
+                LOG_WARN("Sync already completed, ignoring OnComplete.");
+                return;
+            }
             auto args = [result](napi_env env, int &argc, napi_value *argv) {
                 argv[1] = JSUtils::Convert2JSValue(env, result);
             };
@@ -1912,6 +1926,10 @@ napi_value RdbStoreProxy::Sync(napi_env env, napi_callback_info info)
                      : queue->AsyncPromise({ defer }, args, "DistributedSync::OnComplete");
         });
         if (ret != NativeRdb::E_OK) {
+            if (completed->exchange(true)) {
+                LOG_WARN("Sync already completed, ignoring OnError, ret:%{public}d.", ret);
+                return;
+            }
             auto args = MakeSyncErrorCallback(rdbStore, ret);
             callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnError")
                      : queue->AsyncPromise({ defer }, args, "DistributedSync::OnError");
@@ -1969,34 +1987,34 @@ napi_value RdbStoreProxy::SyncEx(napi_env env, napi_callback_info info)
     };
     context->InitAction(env, info, std::move(input), nullptr, nullptr);
     CHECK_RETURN_NULL(context->error == nullptr || context->error->GetCode() == OK);
-    RdbStoreProxy *obj = reinterpret_cast<RdbStoreProxy *>(context->boundObj);
-    auto queue = obj->queue_;
-    napi_value promise = nullptr;
+    auto queue = reinterpret_cast<RdbStoreProxy *>(context->boundObj)->queue_;
     auto defer = context->defer_;
     auto callback = context->callback_;
-    if (callback == nullptr) {
-        napi_status status = napi_create_promise(env, &defer, &promise);
-        RDB_NAPI_ASSERT_BASE(env, status == napi_ok,
-            std::make_shared<InnerError>("failed(" + std::to_string(status) + ") to create promise"), nullptr);
-    } else {
-        napi_status undefStatus = napi_get_undefined(env, &promise);
-        RDB_NAPI_ASSERT_BASE(env, undefStatus == napi_ok,
-            std::make_shared<InnerError>("failed(" + std::to_string(undefStatus) + ") to get undefined"), nullptr);
-    }
+    auto promise = CreateSyncReturnValue(env, callback, defer);
+    CHECK_RETURN_NULL(promise != nullptr);
 
     auto predicates = *context->rdbPredicates;
-    auto syncCallback = [queue, defer, callback](const SyncResultEx &result) {
-        auto args = [result](napi_env env, int &argc, napi_value *argv) {
-            argv[1] = JSUtils::Convert2JSValue(env, result);
+    auto exec = [queue, defer, callback, predicates, rdbStore = context->StealRdbStore(),
+                    enumArg = context->syncMode]() mutable {
+        auto completed = std::make_shared<std::atomic_bool>(false);
+        auto syncCallback = [queue, defer, callback, completed](const SyncResultEx &result) {
+            if (completed->exchange(true)) {
+                LOG_WARN("SyncEx already completed, ignoring OnComplete.");
+                return;
+            }
+            auto args = [result](napi_env env, int &argc, napi_value *argv) {
+                argv[1] = JSUtils::Convert2JSValue(env, result);
+            };
+            callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnCompleteEx")
+                     : queue->AsyncPromise({ defer }, args, "DistributedSync::OnCompleteEx");
         };
-        callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnCompleteEx")
-                 : queue->AsyncPromise({ defer }, args, "DistributedSync::OnCompleteEx");
-    };
-    auto exec = [queue, defer, callback, predicates, rdbStore = context->StealRdbStore(), enumArg = context->syncMode,
-                    syncCallback]() mutable {
         SyncOption option{ static_cast<DistributedRdb::SyncMode>(enumArg), false, true };
         auto ret = rdbStore->SyncEx(option, predicates, syncCallback);
         if (ret != NativeRdb::E_OK) {
+            if (completed->exchange(true)) {
+                LOG_WARN("SyncEx already completed, ignoring OnError, ret:%{public}d.", ret);
+                return;
+            }
             auto args = MakeSyncErrorCallbackExt(rdbStore, ret);
             callback ? queue->AsyncCall({ callback }, args, {}, "DistributedSync::OnErrorEx")
                      : queue->AsyncPromise({ defer }, args, "DistributedSync::OnErrorEx");

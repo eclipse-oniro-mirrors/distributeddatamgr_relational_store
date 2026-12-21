@@ -16,6 +16,7 @@
 
 #include <fstream>
 #include <map>
+#include <memory>
 #include <string>
 #include "acl.h"
 #include "block_data.h"
@@ -27,6 +28,7 @@
 #include "rdb_open_callback.h"
 #include "rdb_store_impl.h"
 #include "rdb_platform.h"
+#include "sqlite_connection.h"
 #include "sqlite_utils.h"
 
 using namespace testing::ext;
@@ -215,3 +217,49 @@ HWTEST_F(RdbStoreBackupRestoreTest, Rdb_BackupRestoreTest_017, TestSize.Level2)
     RdbHelper::DeleteRdbStore(RdbStoreBackupRestoreTest::BACKUP_DATABASE_NAME);
 }
 
+/**
+ * @tc.name: Rdb_Restore_AclRequestedDuringRestore_001
+ * @tc.desc: Preserve a service ACL requested after the initial ACL check but before the database is replaced.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreBackupRestoreTest, Rdb_Restore_AclRequestedDuringRestore_001, TestSize.Level2)
+{
+    RdbStoreConfig config(DATABASE_NAME);
+    RdbStoreBackupRestoreTestOpenCallback helper;
+    int errCode = E_ERROR;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(store->Backup(BACKUP_DATABASE_NAME), E_OK);
+
+    // Restore the same backup without a request first. A blanket grant would mask a missed ACL recheck.
+    ASSERT_FALSE(SqliteUtils::HasAccessAcl(DATABASE_NAME, SERVICE_GID));
+    ASSERT_EQ(store->Restore(BACKUP_DATABASE_NAME), E_OK);
+    ASSERT_FALSE(SqliteUtils::HasAccessAcl(DATABASE_NAME, SERVICE_GID)) << "Restore granted an unrequested ACL";
+
+    auto impl = std::static_pointer_cast<RdbStoreImpl>(store);
+    auto pool = impl->GetPool();
+    ASSERT_NE(pool, nullptr);
+    auto writer = std::static_pointer_cast<SqliteConnection>(pool->AcquireConnection(false));
+    ASSERT_NE(writer, nullptr);
+
+    // SQLite destroys the function when restore closes the old writer, before replacing the file.
+    auto requestAcl = [](void *data) {
+        std::unique_ptr<std::weak_ptr<RdbStore>> weakStore(static_cast<std::weak_ptr<RdbStore> *>(data));
+        auto current = weakStore->lock();
+        ASSERT_NE(current, nullptr);
+        EXPECT_EQ(current->SetDistributedTables({}), E_OK);
+        EXPECT_TRUE(SqliteUtils::HasAccessAcl(DATABASE_NAME, SERVICE_GID)) << "Old file must receive the ACL";
+    };
+    ASSERT_EQ(sqlite3_create_function_v2(
+                  writer->dbHandle_, "request_acl", 0, SQLITE_UTF8, new std::weak_ptr<RdbStore>(store),
+                  [](sqlite3_context *, int, sqlite3_value **) {}, nullptr, nullptr, requestAcl),
+        SQLITE_OK);
+    writer.reset();
+    ASSERT_FALSE(impl->isNeedSetAcl_.load());
+    ASSERT_FALSE(SqliteUtils::HasAccessAcl(DATABASE_NAME, SERVICE_GID));
+
+    ASSERT_EQ(store->Restore(BACKUP_DATABASE_NAME), E_OK);
+    EXPECT_TRUE(impl->isNeedSetAcl_.load()) << "Restore must have closed the old writer";
+    EXPECT_TRUE(SqliteUtils::HasAccessAcl(DATABASE_NAME, SERVICE_GID)) << "Replacement file lost the service ACL";
+}

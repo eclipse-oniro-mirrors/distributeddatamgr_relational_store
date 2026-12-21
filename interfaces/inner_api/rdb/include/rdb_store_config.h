@@ -244,38 +244,53 @@ enum SilentAccessibleStatus : int32_t {
 
 struct RegisterInfo {
 public:
+    static_assert(RegisterType::OBSERVER_END <= 8, "RegisterType exceeds info_ bit width");
+
     RegisterInfo()
     {
         info_ = 0;
     }
 
-    RegisterInfo(const RegisterInfo &info)
+    RegisterInfo(const RegisterInfo &info) : info_(info.GetInfo())
     {
-        info_ = info.info_;
     }
 
     bool Get(RegisterType type)
     {
-        uint8_t bit = type % sizeof(uint8_t);
-        std::lock_guard<std::mutex> lockGuard(mutex_);
-        return (1 << bit) & info_;
+        if (type >= RegisterType::OBSERVER_END) {
+            return false;
+        }
+        return (GetInfo() & (1U << type)) != 0;
     }
 
     void Set(RegisterType type, bool state)
     {
-        uint8_t bit = type % sizeof(uint8_t);
+        if (type >= RegisterType::OBSERVER_END) {
+            return;
+        }
+        const uint8_t mask = static_cast<uint8_t>(1U << type);
         std::lock_guard<std::mutex> lockGuard(mutex_);
-        info_ |= 1 << bit;
+        if (state) {
+            info_ |= mask;
+        } else {
+            info_ &= ~mask;
+        }
     }
 
-    bool operator==(const RegisterInfo& info)
+    bool operator==(const RegisterInfo &info)
+    {
+        return this == &info || GetInfo() == info.GetInfo();
+    }
+
+private:
+    uint8_t GetInfo() const
     {
         std::lock_guard<std::mutex> lockGuard(mutex_);
-        return info_ == info.info_;
+        return info_;
     }
-private:
+
     uint8_t info_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
 };
 
 struct CollatorLocales {

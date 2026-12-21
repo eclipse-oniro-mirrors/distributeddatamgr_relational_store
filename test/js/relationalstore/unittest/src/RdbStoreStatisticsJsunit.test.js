@@ -553,28 +553,28 @@ describe('RdbStoreStatisticsTest', function () {
     })
 
     /**
-     * @tc.name AbNormal case for Statistics when store is closed
+     * @tc.name Register statistics on a closed store
      * @tc.number testRdbStoreStatistics0016
-     * @tc.desc 1. close store
-     *          2. Register callback for statistics
-     *
+     * @tc.desc Expect 14800014 after closing a separate store, leaving the shared store open for afterEach.
      */
-    it('testRdbStoreStatistics0016', 0, async function () {
+    it('testRdbStoreStatistics0016', 0, async function (done) {
         console.info(TAG + "************* testRdbStoreStatistics0016 start *************");
-        await rdbStore.close().then(() => {
-            console.info(`close succeeded`);
-        }).catch((err) => {
-            console.error(`close failed, code is ${err.code},message is ${err.message}`);
-        })
+        const name = "StatisticsAfterClose.db";
+        const store = await relationalStore.getRdbStore(context, {
+            name: name,
+            securityLevel: relationalStore.SecurityLevel.S1,
+        });
 
         try {
-            rdbStore.on('statistics', (SqlExeInfo) => {
-            })
+            await store.close();
+            store.on('statistics', () => {});
+            expect().assertFail();
         } catch (err) {
-            console.error(TAG + `on statistics fail, code:${err.code}, message: ${err.message}`);
             expect('14800014').assertEqual(err.code);
         }
+        await relationalStore.deleteRdbStore(context, name);
         console.info(TAG + "************* testRdbStoreStatistics0016 end *************");
+        done();
     })
     console.info(TAG + "*************Unit Test End*************");
 })
