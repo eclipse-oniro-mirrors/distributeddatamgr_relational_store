@@ -1355,3 +1355,64 @@ HWTEST_F(RdbMockInjectTest, RdbFaultInject_PerDbBudgetIsolation_051, TestSize.Le
     RdbHelper::DeleteRdbStore(TEST_DB_B);
 }
 
+
+/**
+ * @tc.name: RdbFaultInject_SingleEntryOnce_052
+ * @tc.desc: Verify the legacy and the RdbErr-carrying Insert interfaces pass
+ *           through one decorator entry: a shared budget of 1 is consumed
+ *           exactly once regardless of which interface form is used, and the
+ *           injected corruption code is reported on the return value through
+ *           the RdbStore base pointer (no downcast).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbMockInjectTest, RdbFaultInject_SingleEntryOnce_052, TestSize.Level1)
+{
+    WriteConfig(R"({"databases": {"mock_inject_store.db": {"operations": {"insert": {"count": 1}}}}})");
+    int errCode = E_ERROR;
+    auto store = OpenMockStore(errCode);
+    ASSERT_NE(store, nullptr) << "open must succeed with only an insert entry";
+    EXPECT_EQ(errCode, E_OK);
+
+    ValuesBucket bucket;
+    bucket.PutString("name", "alice");
+    int64_t outRowId = 0;
+    auto [injErr, injRowId] = store->InsertWithDetail("mock_test", bucket);
+    auto injCode = injErr.code;
+    EXPECT_EQ(injCode, E_SQLITE_CORRUPT) << "injected insert on the WithDetail interface";
+    EXPECT_EQ(injErr.code, E_SQLITE_CORRUPT) << "the returned error object carries the verdict code";
+    EXPECT_EQ(injRowId, -1);
+    EXPECT_EQ(store->Insert(outRowId, "mock_test", bucket), E_OK) << "budget exhausted, real insert";
+    EXPECT_GT(outRowId, 0);
+    EXPECT_EQ(QueryRowCount(store), 1) << "the injected insert must not reach the database";
+}
+
+/**
+ * @tc.name: RdbFaultInject_BeginTransWithDetailDecorator_053
+ * @tc.desc: Verify BeginTransWithDetail passes through RdbStoreDecorator:
+ *           with a transaction entry configured both the RdbErr-carrying
+ *           entry and the legacy BeginTrans entry report the injected
+ *           corruption code through the RdbStore base pointer, and after
+ *           the budget is exhausted the non-vector store falls back to the
+ *           real E_NOT_SUPPORT verdict of the implementation.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbMockInjectTest, RdbFaultInject_BeginTransWithDetailDecorator_053, TestSize.Level1)
+{
+    WriteConfig(R"({"databases": {"mock_inject_store.db": {"operations": {"transaction": {"count": 2}}}}})");
+    int errCode = E_ERROR;
+    auto store = OpenMockStore(errCode);
+    ASSERT_NE(store, nullptr) << "open must succeed with only a transaction entry";
+    EXPECT_EQ(errCode, E_OK);
+
+    auto [injErr, injTrxId] = store->BeginTransWithDetail();
+    EXPECT_EQ(injErr.code, E_SQLITE_CORRUPT) << "injected verdict on the WithDetail interface";
+    EXPECT_EQ(injTrxId, 0);
+
+    auto [legacyRet, legacyTrxId] = store->BeginTrans();
+    EXPECT_EQ(legacyRet, E_SQLITE_CORRUPT) << "legacy entry routes through the same decorated override";
+    EXPECT_EQ(legacyTrxId, 0);
+
+    auto [ret, trxId] = store->BeginTransWithDetail();
+    EXPECT_EQ(ret.code, E_NOT_SUPPORT) << "budget exhausted, the real non-vector verdict";
+    EXPECT_EQ(trxId, 0);
+}

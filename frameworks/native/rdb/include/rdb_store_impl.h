@@ -30,18 +30,19 @@
 #include "concurrent_map.h"
 #include "connection_pool.h"
 #include "knowledge_schema_helper.h"
+#include "rdb_audit_logger.h"
 #include "rdb_errno.h"
 #include "rdb_obs_manager.h"
 #include "rdb_open_callback.h"
 #include "rdb_service.h"
-#include "rdb_audit_logger.h"
 #include "rdb_store.h"
 #include "rdb_store_config.h"
 #include "rdb_types.h"
+#include "sql_timeout_guard.h"
 #include "sqlite_sql_builder.h"
 #include "sqlite_statement.h"
-#include "sql_timeout_guard.h"
 #include "value_object.h"
+
 
 namespace OHOS {
 class ExecutorPool;
@@ -108,45 +109,22 @@ class RdbStoreImpl : public RdbStore {
 public:
     RdbStoreImpl(const RdbStoreConfig &config);
     ~RdbStoreImpl() override;
-    virtual int32_t Init(int version, RdbOpenCallback &openCallback, bool isNeedSetAcl = false,
-        bool isSilentAccessible = false);
-    std::pair<int, int64_t> Insert(
-        const std::string &table, const Row &row, const InsertConfig &config = {}) override;
-    std::pair<int, int64_t> BatchInsert(const std::string &table, const ValuesBuckets &rows) override;
-    // No default argument here (the base declaration has none either): with
-    // one, a two-argument qualified call would be ambiguous against the
-    // two-parameter overload above.
-    std::pair<int32_t, Results> BatchInsert(const std::string &table, const RefRows &rows,
-        const BatchInsertConfig &config) override;
-    std::pair<int32_t, Results> Update(const Row &row, const AbsRdbPredicates &predicates,
-        const UpdateConfig &config = {}) override;
-    std::pair<int32_t, Results> Delete(
-        const AbsRdbPredicates &predicates, const DeleteConfig &config = {}) override;
+    virtual int32_t Init(
+        int version, RdbOpenCallback &openCallback, bool isNeedSetAcl = false, bool isSilentAccessible = false);
     std::shared_ptr<AbsSharedResultSet> QuerySql(
         const std::string &sql, const Values &args, const QueryConfig &config = {}) override;
-    std::shared_ptr<ResultSet> QueryByStep(
-        const std::string &sql, const Values &args, const QueryOptions &options,
+    std::shared_ptr<ResultSet> QueryByStep(const std::string &sql, const Values &args, const QueryOptions &options,
         const QueryConfig &config = {}) override;
     std::shared_ptr<ResultSet> RemoteQuery(
         const std::string &device, const AbsRdbPredicates &predicates, const Fields &columns, int &errCode) override;
     std::pair<int32_t, std::shared_ptr<ResultSet>> QuerySharingResource(
         const AbsRdbPredicates &predicates, const Fields &columns) override;
-    int ExecuteSql(const std::string &sql, const Values &args) override;
-    std::pair<int32_t, ValueObject> Execute(
-        const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config) override;
     std::pair<int32_t, Results> ExecuteExt(const std::string &sql, const Values &args) override;
     int ExecuteAndGetLong(int64_t &outValue, const std::string &sql, const Values &args) override;
     int ExecuteAndGetString(std::string &outValue, const std::string &sql, const Values &args) override;
     int ExecuteForLastInsertedRowId(int64_t &outValue, const std::string &sql, const Values &args) override;
     int ExecuteForChangedRowCount(int64_t &outValue, const std::string &sql, const Values &args) override;
-    int GetVersion(int &version) override;
-    int SetVersion(int version) override;
-    int BeginTransaction() override;
-    std::pair<int, int64_t> BeginTrans() override;
-    int RollBack() override;
-    int RollBack(int64_t trxId) override;
-    int Commit() override;
-    int Commit(int64_t trxId) override;
+    std::pair<RdbErr, int64_t> BeginTransWithDetail() override;
     bool IsInTransaction() override;
     int Release(const ReleaseOption &option) override;
     int32_t SetTokenizer(Tokenizer tokenizer) override;
@@ -157,22 +135,12 @@ public:
     bool IsHoldingConnection() override;
     bool IsSlaveDiffFromMaster() const override;
     bool IsSlaveAvailable() const override;
-    int Backup(const std::string &databasePath, const std::vector<uint8_t> &encryptKey, bool verifyDb) override;
-    int Restore(const std::string &backupPath, const std::vector<uint8_t> &newKey) override;
     int ForceRestore(const std::string &backupPath, const std::vector<uint8_t> &newKey) override;
     int Count(int64_t &outValue, const AbsRdbPredicates &predicates) override;
-    int SetDistributedTables(const std::vector<std::string> &tables, int32_t type,
-        const DistributedRdb::DistributedConfig &distributedConfig) override;
-    int RetainDeviceData(const std::map<std::string, std::vector<std::string>> &retainDevices) override;
-    std::pair<int32_t, int32_t> UpdateDistributedInfo(
+    RdbErr RetainDeviceDataWithDetail(const std::map<std::string, std::vector<std::string>> &retainDevices) override;
+    std::pair<RdbErr, int32_t> UpdateDistributedInfoWithDetail(
         const DistributedRdb::DistributedInfo &distributedInfo, const AbsRdbPredicates &predicates) override;
-    int32_t Rekey(const RdbStoreConfig::CryptoParam &cryptoParam) override;
-    int32_t RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam) override;
     std::string ObtainDistributedTableName(const std::string &device, const std::string &table, int &errCode) override;
-    int Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async) override;
-    int SyncEx(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback) override;
-    int Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async) override;
-    int Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async) override;
     int StopCloudSync() override;
     int Subscribe(const SubscribeOption &option, std::shared_ptr<RdbStoreObserver> observer) override;
     int UnSubscribe(const SubscribeOption &option, std::shared_ptr<RdbStoreObserver> observer) override;
@@ -186,19 +154,13 @@ public:
     ModifyTime GetModifyTime(
         const std::string &table, const std::string &columnName, std::vector<PRIKey> &keys) override;
     int GetRebuilt(RebuiltType &rebuilt) override;
-    int CleanDirtyData(const std::string &table, uint64_t cursor) override;
-    int CleanDeviceDirtyData(const std::string &table, uint64_t cursor) override;
-    std::pair<int32_t, int32_t> Attach(
-        const RdbStoreConfig &config, const std::string &attachName, int32_t waitTime) override;
-    std::pair<int32_t, int32_t> Detach(const std::string &attachName, int32_t waitTime) override;
-    int ModifyLockStatus(const AbsRdbPredicates &predicates, bool isLock) override;
+    RdbErr ModifyLockStatusWithDetail(const AbsRdbPredicates &predicates, bool isLock) override;
     int32_t GetDbType() const override;
     std::pair<int32_t, uint32_t> LockCloudContainer() override;
     int32_t UnlockCloudContainer() override;
     int InterruptBackup() override;
     int32_t GetBackupStatus() const override;
     int32_t GetInitStatus() const;
-    std::pair<int32_t, std::shared_ptr<Transaction>> CreateTransaction(int32_t type) override;
     int CleanDirtyLog(const std::string &table, uint64_t cursor) override;
     int InitKnowledgeSchema(const DistributedRdb::RdbKnowledgeSchema &schema) override;
     int RegisterAlgo(const std::string &clstAlgoName, ClusterAlgoFunc func) override;
@@ -209,8 +171,56 @@ public:
     int SetDeviceHealthyState(DeviceHealthyState state) override;
     int AddPolicy(const std::string &policy) override;
     int RemovePolicy(const std::string &policyName) override;
-    std::string GetLastErrorMsg() const override;
 
+    RdbErr ExecuteSqlWithDetail(const std::string &sql, const Values &args) override;
+    std::pair<RdbErr, ValueObject> ExecuteWithDetail(
+        const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config = {}) override;
+
+    std::pair<RdbErr, int64_t> ExecuteForLastInsertedRowIdWithTimeout(
+        const std::string &sql, const Values &args, int64_t timeoutMs);
+
+    RdbErr GetVersionWithDetail(int &version) override;
+    RdbErr SetVersionWithDetail(int version) override;
+    RdbErr BeginTransactionWithDetail() override;
+    RdbErr RollBackWithDetail() override;
+    RdbErr RollBackWithDetail(int64_t trxId) override;
+    RdbErr CommitWithDetail() override;
+    RdbErr CommitWithDetail(int64_t trxId) override;
+    RdbErr BackupWithDetail(
+        const std::string &databasePath, const std::vector<uint8_t> &encryptKey, bool verifyDb) override;
+    RdbErr RestoreWithDetail(const std::string &backupPath, const std::vector<uint8_t> &newKey) override;
+
+    std::pair<RdbErr, int32_t> AttachWithDetail(
+        const RdbStoreConfig &config, const std::string &attachName, int32_t waitTime) override;
+    std::pair<RdbErr, int32_t> DetachWithDetail(const std::string &attachName, int32_t waitTime) override;
+    RdbErr SetDistributedTablesWithDetail(const std::vector<std::string> &tables, int32_t type,
+        const DistributedRdb::DistributedConfig &distributedConfig) override;
+    int Rekey(const RdbStoreConfig::CryptoParam &cryptoParam) override;
+    int RekeyEx(const RdbStoreConfig::CryptoParam &cryptoParam) override;
+    int Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBrief &async) override;
+    int SyncEx(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncBriefEx &callback) override;
+    int Sync(const SyncOption &option, const std::vector<std::string> &tables, const AsyncDetail &async) override;
+    int Sync(const SyncOption &option, const AbsRdbPredicates &predicate, const AsyncDetail &async) override;
+
+    std::pair<RdbErr, std::shared_ptr<Transaction>> CreateTransactionWithDetail(int32_t type) override;
+    std::pair<RdbErr, int64_t> InsertWithDetail(
+        const std::string &table, const Row &row, const InsertConfig &config) override;
+    std::pair<RdbErr, int64_t> BatchInsertWithDetail(const std::string &table, const ValuesBuckets &rows) override;
+    std::pair<RdbErr, Results> BatchInsertWithDetail(
+        const std::string &table, const RefRows &rows, const BatchInsertConfig &config) override;
+    std::pair<RdbErr, Results> UpdateWithDetail(
+        const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config) override;
+    std::pair<RdbErr, Results> DeleteWithDetail(
+        const AbsRdbPredicates &predicates, const DeleteConfig &config) override;
+
+private:
+    bool CheckRekeyMode(const RdbStoreConfig::CryptoParam &cryptoParam);
+    int ExecuteRekey(
+        const std::shared_ptr<ConnectionPool> &pool, const RdbStoreConfig::CryptoParam &cryptoParam);
+    int ExecuteRekeyEx(
+        const std::shared_ptr<ConnectionPool> &pool, const RdbStoreConfig::CryptoParam &cryptoParam);
+
+public:
     // not virtual functions /
     const RdbStoreConfig &GetConfig();
     std::string GetName();
@@ -260,8 +270,8 @@ private:
         std::mutex mutex_;
         std::set<std::string> tables_;
     };
-    static void AfterOpen(const RdbParam &param, int32_t retry = 0,
-        const std::shared_ptr<std::promise<void>> &promise = nullptr);
+    static void AfterOpen(
+        const RdbParam &param, int32_t retry = 0, const std::shared_ptr<std::promise<void>> &promise = nullptr);
     void AfterOpenAsync(const RdbParam &param);
     static void RegisterMatrix(const RdbStoreConfig &config, const RdbParam &param, int32_t retry = 0,
         std::weak_ptr<ConnectionPool> connPool = {});
@@ -276,22 +286,21 @@ private:
     void InitReportFunc(const RdbParam &param);
     void InitSyncerParam(const RdbStoreConfig &config, bool created);
     int32_t SetSecurityLabel(const RdbStoreConfig &config);
-    int ExecuteByTrxId(const std::string &sql, int64_t trxId, bool closeConnAfterExecute = false,
+    RdbErr ExecuteByTrxId(const std::string &sql, int64_t trxId, bool closeConnAfterExecute = false,
         const std::vector<ValueObject> &bindArgs = {});
-    int ExecuteCommitStatement(const std::string &sqlStr, size_t id, bool outer);
+    RdbErr ExecuteCommitStatement(const std::string &sqlStr, size_t id, bool outer);
     std::pair<int32_t, ValueObject> HandleDifferentSqlTypes(
         std::shared_ptr<Statement> &&statement, const std::string &sql, int32_t code, int sqlType);
-    int CheckAttach(const std::string &sql);
-    std::pair<int32_t, Stmt> BeginExecuteSql(const std::string &sql);
+    RdbErr CheckAttach(const std::string &sql);
+    std::pair<RdbErr, Stmt> BeginExecuteSql(const std::string &sql);
     int GetDataBasePath(const std::string &databasePath, std::string &backupFilePath);
     void DoCloudSync();
     int32_t InitOwner(int version, RdbOpenCallback &openCallback);
-    std::pair<int32_t, int64_t> ExecuteBatchInsert(const std::shared_ptr<ConnectionPool> &pool,
+    std::pair<RdbErr, int64_t> ExecuteBatchInsert(const std::shared_ptr<ConnectionPool> &pool,
         const std::shared_ptr<Connection> &conn, const SqliteSqlBuilder::BatchRefSqls &executeSqlArgs,
         const std::string &table);
-    std::pair<int32_t, int64_t> ExecuteBatchArgs(const std::shared_ptr<ConnectionPool> &pool,
-        const Stmt &statement, const std::vector<std::vector<SqliteSqlBuilder::RefValue>> &bindArgs,
-        const std::string &table);
+    std::pair<RdbErr, int64_t> ExecuteBatchArgs(const std::shared_ptr<ConnectionPool> &pool, const Stmt &statement,
+        const std::vector<std::vector<SqliteSqlBuilder::RefValue>> &bindArgs, const std::string &table);
     static int InnerSync(
         const RdbParam &param, const Options &option, const Memo &predicates, const AsyncDetail &async);
     int InnerBackup(const std::string &databasePath,
@@ -313,23 +322,26 @@ private:
     void InitDelayNotifier();
     std::shared_ptr<DelayNotify> GetDelayNotifier() const;
     void TryDump(int32_t code, const char *dumpHeader);
-    static std::pair<int32_t, std::shared_ptr<Connection>> CreateWritableConn(const RdbStoreConfig &config,
-        const std::weak_ptr<ConnectionPool> &pool = {});
+    static std::pair<int32_t, std::shared_ptr<Connection>> CreateWritableConn(
+        const RdbStoreConfig &config, const std::weak_ptr<ConnectionPool> &pool = {});
     std::vector<ValueObject> CreateBackupBindArgs(
         const std::string &databasePath, const std::vector<uint8_t> &destEncryptKey);
-    std::pair<int32_t, Stmt> GetStatement(
+    std::pair<RdbErr, Stmt> GetStatement(
         const std::string &sql, std::shared_ptr<Connection> conn, const std::string &returningSql = "") const;
-    std::pair<int32_t, Stmt> GetStatement(
-        const std::string &sql, bool read, SqlTimeoutGuard &guard, int64_t timeoutMs,
+    std::pair<RdbErr, Stmt> GetStatement(const std::string &sql, bool read, SqlTimeoutGuard &guard, int64_t timeoutMs,
         const std::string &returningSql = "") const;
-    std::pair<int32_t, Stmt> GetStatement(
+    std::pair<RdbErr, Stmt> GetStatement(
         const std::string &sql, bool read = false, const std::string &returningSql = "") const;
-    int AttachInner(const RdbStoreConfig &config, const std::string &attachName, const std::string &dbPath,
+    std::pair<RdbErr, Stmt> AdoptCreateResult(
+        std::pair<int32_t, Stmt> result, const std::shared_ptr<Connection> &conn) const;
+    RdbErr ExecuteAttachStatement(const std::string &sql, const std::shared_ptr<Connection> &conn,
+        const std::vector<ValueObject> &bindArgs, bool forceErrorOnPrepare);
+    RdbErr AttachInner(const RdbStoreConfig &config, const std::string &attachName, const std::string &dbPath,
         const std::vector<uint8_t> &key, int32_t waitTime);
-    int SetDefaultEncryptSql(
+    RdbErr SetDefaultEncryptSql(
         const std::shared_ptr<Statement> &statement, std::string sql, const RdbStoreConfig &config);
-    int SetDefaultEncryptAlgo(const ConnectionPool::SharedConn &conn, const RdbStoreConfig &config);
-    int GetHashKeyForLockRow(const AbsRdbPredicates &predicates, std::vector<std::vector<uint8_t>> &hashKeys);
+    RdbErr SetDefaultEncryptAlgo(const ConnectionPool::SharedConn &conn, const RdbStoreConfig &config);
+    RdbErr GetHashKeyForLockRow(const AbsRdbPredicates &predicates, std::vector<std::vector<uint8_t>> &hashKeys);
     std::string GetSlaveName(const std::string &dbName);
     void NotifyDataChange();
     bool TryGetMasterSlaveBackupPath(const std::string &srcPath, std::string &destPath, bool isRestore = false);
@@ -337,23 +349,19 @@ private:
     std::shared_ptr<ConnectionPool> GetPool() const;
     int HandleCloudSyncAfterSetDistributedTables(
         const std::vector<std::string> &tables, const DistributedRdb::DistributedConfig &distributedConfig);
-    std::pair<int32_t, std::shared_ptr<Connection>> GetConn(bool isRead);
+    RdbErr CleanDirtyDataWithDetail(const std::string &table, uint64_t cursor) override;
+    RdbErr CleanDeviceDirtyDataWithDetail(const std::string &table, uint64_t cursor) override;
+    std::pair<RdbErr, std::shared_ptr<Connection>> GetConn(bool isRead);
     void InterruptHolders(const std::shared_ptr<ConnectionPool> &pool);
-    void SetLastErrorMsg(const std::string &msg) const;
-    // After any write-path error, appends the fault-object context (database name
-    // and table name) to the stored lastErrMsg_; napi and Taihe both receive it
-    // via GetLastErrorMsg without any error-code specific branching.
-    void SetLastErrorContext(const std::string &table) const;
-    std::pair<int32_t, Results> ExecuteForRow(const std::string &sql, const Values &args,
+    void AppendErrorContext(RdbErr &err, const std::string &table) const;
+    std::pair<RdbErr, Results> ExecuteForRow(const std::string &sql, const Values &args,
         const ReturningConfig &config = {}, const std::string &returningSql = "", int64_t timeoutMs = 0);
-    int ExecuteForLastInsertedRowId(int64_t &outValue, const std::string &sql, const Values &args,
-        int64_t timeoutMs);
     std::pair<int32_t, Results> GenerateResult(int32_t code, std::shared_ptr<Statement> statement,
         std::vector<ValuesBucket> &&returningValues, bool isDML, int32_t rowIndex = ReturningConfig::FIRST_ROW_INDEX);
     int32_t HandleSchemaDDL(std::shared_ptr<Statement> &&statement, const std::string &sql);
     using BatchSqlArgs =
         std::vector<std::pair<std::string, std::vector<std::vector<std::reference_wrapper<ValueObject>>>>>;
-    std::pair<int32_t, Results> ExecuteBatchInsertReturning(const BatchSqlArgs &sqlArgs,
+    std::pair<RdbErr, Results> ExecuteBatchInsertReturning(const BatchSqlArgs &sqlArgs,
         const std::shared_ptr<Connection> &conn, const ReturningConfig &config, Resolution resolution);
     void BatchInsertArgsDfx(int argsSize);
     void SetKnowledgeSchema();
@@ -363,21 +371,21 @@ private:
     bool IsInAsyncRestore(const std::string &dbPath);
     int StartAsyncRestore(std::shared_ptr<ConnectionPool> pool, const bool isForceRestore = false) const;
     int StartAsyncBackupIfNeed(std::shared_ptr<SlaveStatus> slaveStatus);
-    int RestoreInner(
-        const std::string &destPath, const std::vector<uint8_t> &newKey, const bool isForceRestore,
+    RdbErr RestoreInner(const std::string &destPath, const std::vector<uint8_t> &newKey, const bool isForceRestore,
         std::shared_ptr<ConnectionPool> pool);
-    int RestoreCommon(const std::string &backupPath, const std::vector<uint8_t> &newKey, const bool isForceRestore);
+    RdbErr RestoreCommon(const std::string &backupPath, const std::vector<uint8_t> &newKey, const bool isForceRestore);
+    RdbErr PrepareBackupFile(const std::string &backupFilePath, std::string &tempPath);
+    void FinalizeBackupFile(const std::string &backupFilePath, const std::string &tempPath, int ret);
     bool IsInvalidDistributedConfig(const DistributedRdb::DistributedConfig &distributedConfig);
-    static int32_t RestoreWithPool(std::shared_ptr<ConnectionPool> pool, const std::string &path,
-        const bool isForceRestore = false);
+    static int32_t RestoreWithPool(
+        std::shared_ptr<ConnectionPool> pool, const std::string &path, const bool isForceRestore = false);
     static bool IsKnowledgeDataChange(const DistributedRdb::RdbChangedData &rdbChangedData);
     static bool IsNotifyService(const DistributedRdb::RdbChangedData &rdbChangedData,
- 	    const DistributedRdb::RdbNotifyConfig &rdbNotifyConfig,
- 	    const std::shared_ptr<CloudTables> &cloudInfo);
-    static bool IsCloudTableChanged(const DistributedRdb::RdbChangedData &rdbChangedData,
-        const std::shared_ptr<CloudTables> &cloudInfo);
+        const DistributedRdb::RdbNotifyConfig &rdbNotifyConfig, const std::shared_ptr<CloudTables> &cloudInfo);
+    static bool IsCloudTableChanged(
+        const DistributedRdb::RdbChangedData &rdbChangedData, const std::shared_ptr<CloudTables> &cloudInfo);
     static void ReplayCallbackImpl(const RdbStoreConfig &config, std::weak_ptr<ConnectionPool> pool = {});
-    std::pair<int32_t, std::vector<std::string>> ConvertToUuids(const std::vector<std::string> &devices);
+    std::pair<RdbErr, std::vector<std::string>> ConvertToUuids(const std::vector<std::string> &devices);
 
     static constexpr char SCHEME_RDB[] = "rdb://";
     static constexpr uint32_t EXPANSION = 2;
@@ -409,7 +417,7 @@ private:
     std::mutex mutex_;
     std::mutex initMutex_;
     const std::unique_ptr<RdbAuditLogger> auditLoggerHolder_;
-    RdbAuditLogger& auditLogger_;
+    RdbAuditLogger &auditLogger_;
     std::shared_ptr<ConnectionPool> connectionPool_ = nullptr;
     mutable std::mutex delayNotifierMutex_;
     std::shared_ptr<DelayNotify> delayNotifier_ = nullptr;
@@ -419,8 +427,6 @@ private:
     std::list<std::shared_ptr<RdbStoreLocalDbObserver>> localDetailObservers_;
     ConcurrentMap<std::string, std::string> attachedInfo_;
     ConcurrentMap<int64_t, std::shared_ptr<Connection>> trxConnMap_ = {};
-    mutable std::string lastErrMsg_;
-    mutable std::mutex errMutex_;
     std::list<std::weak_ptr<Transaction>> transactions_;
     std::mutex helperMutex_;
     std::shared_ptr<NativeRdb::KnowledgeSchemaHelper> knowledgeSchemaHelper_;

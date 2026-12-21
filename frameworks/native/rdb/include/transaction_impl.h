@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "connection.h"
+#include "rdb_errno.h"
 #include "sql_timeout_guard.h"
 #include "transaction.h"
 
@@ -28,38 +29,34 @@ class RdbStore;
 class RdbAuditLogger;
 class TransactionImpl : public Transaction {
 public:
-    TransactionImpl(std::shared_ptr<Connection> connection, const std::string &path,
-        bool auditEnabled);
+    TransactionImpl(std::shared_ptr<Connection> connection, const std::string &path, bool auditEnabled);
     ~TransactionImpl() override;
 
-    int32_t Commit() override;
-    int32_t Rollback() override;
     int32_t Close() override;
-    std::string GetLastErrorMsg() override;
 
-    std::pair<int32_t, int64_t> Insert(
-        const std::string &table, const Row &row, Resolution resolution) override;
-    std::pair<int32_t, int64_t> Insert(
-        const std::string &table, const Row &row, const InsertConfig &config = {}) override;
     std::pair<int32_t, int64_t> BatchInsert(const std::string &table, const Rows &rows) override;
-    std::pair<int32_t, int64_t> BatchInsert(const std::string &table, const RefRows &rows) override;
-    std::pair<int32_t, Results> BatchInsert(const std::string &table, const RefRows &rows,
-        const BatchInsertConfig &config) override;
-    std::pair<int32_t, Results> Update(const Row &row, const AbsRdbPredicates &predicates,
-        const UpdateConfig &config = {}) override;
-    std::pair<int32_t, Results> Delete(
-        const AbsRdbPredicates &predicates, const DeleteConfig &config = {}) override;
-    std::shared_ptr<ResultSet> QueryByStep(const std::string &sql, const Values &args,
-        const QueryOptions &options, const QueryConfig &config = {}) override;
+    std::shared_ptr<ResultSet> QueryByStep(const std::string &sql, const Values &args, const QueryOptions &options,
+        const QueryConfig &config = {}) override;
     std::shared_ptr<ResultSet> QueryByStep(const AbsRdbPredicates &predicates, const Fields &columns,
         const QueryOptions &options, const QueryConfig &config = {}) override;
-    std::pair<int32_t, ValueObject> Execute(
-        const std::string &sql, const Values &args, const ExecuteConfig &config = {}) override;
+
+    RdbErr CommitWithDetail() override;
+    RdbErr RollbackWithDetail() override;
+    std::pair<RdbErr, int64_t> BatchInsertWithDetail(const std::string &table, const RefRows &rows) override;
+    std::pair<RdbErr, int64_t> InsertWithDetail(
+        const std::string &table, const Row &row, const InsertConfig &config) override;
+    std::pair<RdbErr, Results> BatchInsertWithDetail(
+        const std::string &table, const RefRows &rows, const BatchInsertConfig &config) override;
+    std::pair<RdbErr, Results> UpdateWithDetail(
+        const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config) override;
+    std::pair<RdbErr, Results> DeleteWithDetail(
+        const AbsRdbPredicates &predicates, const DeleteConfig &config) override;
+    std::pair<RdbErr, ValueObject> ExecuteWithDetail(
+        const std::string &sql, const Values &args, const ExecuteConfig &config) override;
     std::pair<int32_t, Results> ExecuteExt(
-        const std::string &sql, const Values &args, const ExecuteConfig &config = {}) override;
+        const std::string &sql, const Values &args, const ExecuteConfig &config) override;
     static std::pair<int32_t, std::shared_ptr<Transaction>> Create(
-        int32_t type, std::shared_ptr<Connection> connection, const std::string &path,
-        bool auditEnabled = false);
+        int32_t type, std::shared_ptr<Connection> connection, const std::string &path, bool auditEnabled = false);
 
 protected:
     // Begin is invoked by TransactionImplDecorator::Create, which
@@ -82,7 +79,7 @@ private:
     std::shared_ptr<Connection> connection_;
     std::vector<std::weak_ptr<ResultSet>> resultSets_;
     const std::unique_ptr<RdbAuditLogger> auditLoggerHolder_;
-    RdbAuditLogger& auditLogger_;
+    RdbAuditLogger &auditLogger_;
 
     static const int32_t regCreator_;
     static constexpr char COMMIT_SQL[] = "COMMIT;";

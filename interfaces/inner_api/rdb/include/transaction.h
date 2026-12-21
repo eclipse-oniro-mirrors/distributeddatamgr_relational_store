@@ -88,11 +88,9 @@ public:
 
     virtual ~Transaction() = default;
 
-    virtual int32_t Commit() = 0;
-    virtual int32_t Rollback() = 0;
+    virtual int32_t Commit();
+    virtual int32_t Rollback();
     virtual int32_t Close() = 0;
-
-    virtual std::string GetLastErrorMsg() { return ""; }
 
     /**
      * @brief Inserts a row of data into the target table.
@@ -118,7 +116,7 @@ public:
      * @param table Indicates the target table.
      * @param rows Indicates the rows of data {@link RefRows} to be inserted into the table.
      */
-    virtual std::pair<int32_t, int64_t> BatchInsert(const std::string &table, const RefRows &rows) = 0;
+    virtual std::pair<int32_t, int64_t> BatchInsert(const std::string &table, const RefRows &rows);
 
     /**
      * @brief Inserts a batch of data into the target table.
@@ -386,6 +384,52 @@ public:
      */
     virtual std::pair<int32_t, Results> ExecuteExt(
         const std::string &sql, const Values &args, const ExecuteConfig &config);
+
+
+    /**
+     * @brief Commits the transaction; the returned RdbErr carries the exact error context on failure.
+     */
+    virtual RdbErr CommitWithDetail();
+
+    /**
+     * @brief Rolls back the transaction; the returned RdbErr carries the exact error context on failure.
+     */
+    virtual RdbErr RollbackWithDetail();
+
+    /**
+     * @brief Inserts a row with timeout; returns {error, rowId} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, int64_t> InsertWithDetail(
+        const std::string &table, const Row &row, const InsertConfig &config = {});
+
+    /**
+     * @brief Inserts a batch of rows; returns {error, count} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, int64_t> BatchInsertWithDetail(const std::string &table, const RefRows &rows);
+
+    /**
+     * @brief Inserts a batch of rows with a batch config; returns {error, results} with the sqlite context.
+     */
+    virtual std::pair<RdbErr, Results> BatchInsertWithDetail(
+        const std::string &table, const RefRows &rows, const BatchInsertConfig &config);
+
+    /**
+     * @brief Updates rows with timeout; returns {error, results} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, Results> UpdateWithDetail(
+        const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config = {});
+
+    /**
+     * @brief Deletes rows with timeout; returns {error, results} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, Results> DeleteWithDetail(
+        const AbsRdbPredicates &predicates, const DeleteConfig &config = {});
+
+    /**
+     * @brief Executes a statement with timeout; returns {error, value} with the exact sqlite context on failure.
+     */
+    virtual std::pair<RdbErr, ValueObject> ExecuteWithDetail(
+        const std::string &sql, const Values &args = {}, const ExecuteConfig &config = {});
 
 private:
     static inline Creator creator_;

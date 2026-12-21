@@ -30,11 +30,6 @@ namespace NativeRdb {
 // transaction object constructed by RdbStoreDecorator, which passes its
 // fault injector in at construction (see
 // TransactionImplDecorator::Create). Each override applies the injection
-// verdict (returning E_SQLITE_CORRUPT without touching the database) and
-// otherwise delegates to the parent, which keeps the per-call
-// instrumentation and the internal TransDB facade. The query sinks wrap
-// the result sets they return so resultSetRead faults surface on the read
-// interface callers use.
 class TransactionImplDecorator final : public TransactionImpl {
 public:
     TransactionImplDecorator(std::shared_ptr<Connection> connection, const std::string &path, bool auditEnabled,
@@ -46,28 +41,29 @@ public:
         std::shared_ptr<Connection> connection, const std::string &path, bool auditEnabled,
         std::shared_ptr<RdbFaultInjector> injector);
 
-    int32_t Commit() override;
-    int32_t Rollback() override;
+    RdbErr CommitWithDetail() override;
+    RdbErr RollbackWithDetail() override;
     int32_t Close() override;
 
-    std::pair<int32_t, int64_t> Insert(
-        const std::string &table, const Row &row, const InsertConfig &config = {}) override;
+    std::pair<RdbErr, int64_t> InsertWithDetail(
+        const std::string &table, const Row &row, const InsertConfig &config) override;
     std::pair<int32_t, int64_t> BatchInsert(const std::string &table, const Rows &rows) override;
-    std::pair<int32_t, int64_t> BatchInsert(const std::string &table, const RefRows &rows) override;
-    std::pair<int32_t, Results> BatchInsert(
+    std::pair<RdbErr, int64_t> BatchInsertWithDetail(const std::string &table, const RefRows &rows) override;
+    std::pair<RdbErr, Results> BatchInsertWithDetail(
         const std::string &table, const RefRows &rows, const BatchInsertConfig &config) override;
-    std::pair<int32_t, Results> Update(
-        const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config = {}) override;
-    std::pair<int32_t, Results> Delete(
-        const AbsRdbPredicates &predicates, const DeleteConfig &config = {}) override;
+    std::pair<RdbErr, Results> UpdateWithDetail(
+        const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config) override;
+    std::pair<RdbErr, Results> DeleteWithDetail(
+        const AbsRdbPredicates &predicates, const DeleteConfig &config) override;
     std::shared_ptr<ResultSet> QueryByStep(const std::string &sql, const Values &args,
         const QueryOptions &options, const QueryConfig &config = {}) override;
     std::shared_ptr<ResultSet> QueryByStep(const AbsRdbPredicates &predicates, const Fields &columns,
         const QueryOptions &options, const QueryConfig &config = {}) override;
-    std::pair<int32_t, ValueObject> Execute(
-        const std::string &sql, const Values &args, const ExecuteConfig &config = {}) override;
+    std::pair<RdbErr, ValueObject> ExecuteWithDetail(
+        const std::string &sql, const Values &args, const ExecuteConfig &config) override;
+
     std::pair<int32_t, Results> ExecuteExt(
-        const std::string &sql, const Values &args, const ExecuteConfig &config = {}) override;
+        const std::string &sql, const Values &args, const ExecuteConfig &config) override;
 
 private:
     // Wraps a step result set when the database has an injection entry.

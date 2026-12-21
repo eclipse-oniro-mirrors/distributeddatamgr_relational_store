@@ -28,7 +28,7 @@ void RdStatementPrepareFuzz(const uint8_t *data, size_t size)
     FuzzedDataProvider provider(data, size);
     auto stmt = std::make_shared<RdStatement>();
     std::string sqlString = provider.ConsumeRandomLengthString();
-    stmt->Prepare(sqlString);
+    (void)stmt->Prepare(sqlString);
 }
 } // namespace OHOS
 

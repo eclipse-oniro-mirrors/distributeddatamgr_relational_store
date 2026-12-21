@@ -24,6 +24,7 @@ namespace OHOS::NativeRdb {
 struct SharedBlockInfo;
 class MockStatement : public Statement {
 public:
+    MOCK_METHOD(std::string, GetLastErrorMsg, (), (const, override));
     MOCK_METHOD(int32_t, Prepare, (const std::string &sql), (override));
     MOCK_METHOD(int32_t, Bind, (const std::vector<ValueObject> &args), (override));
     MOCK_METHOD((std::pair<int32_t, int32_t>), Count, (), (override));

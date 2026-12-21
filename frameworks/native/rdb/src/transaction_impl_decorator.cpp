@@ -56,19 +56,18 @@ std::pair<int32_t, std::shared_ptr<Transaction>> TransactionImplDecorator::Creat
     return { E_OK, trans };
 }
 
-int32_t TransactionImplDecorator::Commit()
+RdbErr TransactionImplDecorator::CommitWithDetail()
 {
-    // Fault-injection mock: return the corruption error without touching the database.
-    RDB_FAULT_INJECT_METHOD(injector_, "Commit", E_SQLITE_CORRUPT)
+    RDB_FAULT_INJECT_METHOD(injector_, "Commit", RdbErr{ E_SQLITE_CORRUPT })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return TransactionImpl::Commit();
+    return TransactionImpl::CommitWithDetail();
 }
 
-int32_t TransactionImplDecorator::Rollback()
+RdbErr TransactionImplDecorator::RollbackWithDetail()
 {
-    RDB_FAULT_INJECT_METHOD(injector_, "Rollback", E_SQLITE_CORRUPT)
+    RDB_FAULT_INJECT_METHOD(injector_, "Rollback", RdbErr{ E_SQLITE_CORRUPT })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return TransactionImpl::Rollback();
+    return TransactionImpl::RollbackWithDetail();
 }
 
 int32_t TransactionImplDecorator::Close()
@@ -78,12 +77,12 @@ int32_t TransactionImplDecorator::Close()
     return TransactionImpl::Close();
 }
 
-std::pair<int32_t, int64_t> TransactionImplDecorator::Insert(
+std::pair<RdbErr, int64_t> TransactionImplDecorator::InsertWithDetail(
     const std::string &table, const Row &row, const InsertConfig &config)
 {
-    RDB_FAULT_INJECT_HIT(injector_, INSERT, "Insert", { E_SQLITE_CORRUPT, -1 })
+    RDB_FAULT_INJECT_HIT(injector_, INSERT, "Insert", { RdbErr{ E_SQLITE_CORRUPT }, -1 })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return TransactionImpl::Insert(table, row, config);
+    return TransactionImpl::InsertWithDetail(table, row, config);
 }
 
 std::pair<int32_t, int64_t> TransactionImplDecorator::BatchInsert(
@@ -94,36 +93,36 @@ std::pair<int32_t, int64_t> TransactionImplDecorator::BatchInsert(
     return TransactionImpl::BatchInsert(table, rows);
 }
 
-std::pair<int32_t, int64_t> TransactionImplDecorator::BatchInsert(
+std::pair<RdbErr, int64_t> TransactionImplDecorator::BatchInsertWithDetail(
     const std::string &table, const RefRows &rows)
 {
-    RDB_FAULT_INJECT_HIT(injector_, INSERT, "BatchInsert", { E_SQLITE_CORRUPT, -1 })
+    RDB_FAULT_INJECT_HIT(injector_, INSERT, "BatchInsert", { RdbErr{ E_SQLITE_CORRUPT }, -1 })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return TransactionImpl::BatchInsert(table, rows);
+    return TransactionImpl::BatchInsertWithDetail(table, rows);
 }
 
-std::pair<int32_t, Results> TransactionImplDecorator::BatchInsert(
+std::pair<RdbErr, Results> TransactionImplDecorator::BatchInsertWithDetail(
     const std::string &table, const RefRows &rows, const BatchInsertConfig &config)
 {
-    RDB_FAULT_INJECT_HIT(injector_, INSERT, "BatchInsert", { E_SQLITE_CORRUPT, {} })
+    RDB_FAULT_INJECT_HIT(injector_, INSERT, "BatchInsert", { RdbErr{ E_SQLITE_CORRUPT }, {} })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return TransactionImpl::BatchInsert(table, rows, config);
+    return TransactionImpl::BatchInsertWithDetail(table, rows, config);
 }
 
-std::pair<int32_t, Results> TransactionImplDecorator::Update(
+std::pair<RdbErr, Results> TransactionImplDecorator::UpdateWithDetail(
     const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config)
 {
-    RDB_FAULT_INJECT_HIT(injector_, UPDATE, "Update", { E_SQLITE_CORRUPT, {} })
+    RDB_FAULT_INJECT_HIT(injector_, UPDATE, "Update", { RdbErr{ E_SQLITE_CORRUPT }, {} })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return TransactionImpl::Update(row, predicates, config);
+    return TransactionImpl::UpdateWithDetail(row, predicates, config);
 }
 
-std::pair<int32_t, Results> TransactionImplDecorator::Delete(
+std::pair<RdbErr, Results> TransactionImplDecorator::DeleteWithDetail(
     const AbsRdbPredicates &predicates, const DeleteConfig &config)
 {
-    RDB_FAULT_INJECT_HIT(injector_, DELETE, "Delete", { E_SQLITE_CORRUPT, {} })
+    RDB_FAULT_INJECT_HIT(injector_, DELETE, "Delete", { RdbErr{ E_SQLITE_CORRUPT }, {} })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return TransactionImpl::Delete(predicates, config);
+    return TransactionImpl::DeleteWithDetail(predicates, config);
 }
 
 std::shared_ptr<ResultSet> TransactionImplDecorator::QueryByStep(const std::string &sql, const Values &args,
@@ -142,20 +141,20 @@ std::shared_ptr<ResultSet> TransactionImplDecorator::QueryByStep(const AbsRdbPre
     return WrapIfConfigured(TransactionImpl::QueryByStep(predicates, columns, options, config));
 }
 
-std::pair<int32_t, ValueObject> TransactionImplDecorator::Execute(
-    const std::string &sql, const Values &args, const ExecuteConfig &config)
-{
-    RDB_FAULT_INJECT_HIT(injector_, EXECUTE_SQL, "Execute", { E_SQLITE_CORRUPT, {} })
-    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
-    return TransactionImpl::Execute(sql, args, config);
-}
-
 std::pair<int32_t, Results> TransactionImplDecorator::ExecuteExt(
     const std::string &sql, const Values &args, const ExecuteConfig &config)
 {
     RDB_FAULT_INJECT_HIT(injector_, EXECUTE_SQL, "ExecuteExt", { E_SQLITE_CORRUPT, {} })
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
     return TransactionImpl::ExecuteExt(sql, args, config);
+}
+
+std::pair<RdbErr, ValueObject> TransactionImplDecorator::ExecuteWithDetail(
+    const std::string &sql, const Values &args, const ExecuteConfig &config)
+{
+    RDB_FAULT_INJECT_HIT(injector_, EXECUTE_SQL, "Execute", { RdbErr{ E_SQLITE_CORRUPT }, {} })
+    DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
+    return TransactionImpl::ExecuteWithDetail(sql, args, config);
 }
 
 std::shared_ptr<ResultSet> TransactionImplDecorator::WrapIfConfigured(

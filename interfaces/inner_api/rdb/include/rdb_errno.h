@@ -16,6 +16,7 @@
 #ifndef NATIVE_RDB_RDB_ERRNO_H
 #define NATIVE_RDB_RDB_ERRNO_H
 #include <errors.h>
+#include <string>
 namespace OHOS {
 namespace NativeRdb {
 
@@ -504,6 +505,19 @@ static constexpr int E_NOT_SUPPORT_NEW = (E_BASE + 0x5c);
 * @brief The error code for permission denied.
 */
 static constexpr int E_SYNC_PERMISSION_DENIED = (E_BASE + 0x5d);
+
+/**
+ * @brief Error context carried through interface return values.
+ *
+ * The error code and message are returned together as data on the caller's
+ * stack frame, so there is no shared mutable state and no cross-thread
+ * message misattribution window. An empty message means no additional
+ * diagnostic information is available for the returned code.
+ */
+struct RdbErr {
+    int code = E_OK;
+    std::string msg;
+};
 } // namespace NativeRdb
 } // namespace OHOS
 

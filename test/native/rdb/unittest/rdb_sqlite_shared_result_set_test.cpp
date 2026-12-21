@@ -1720,3 +1720,25 @@ HWTEST_F(RdbSqliteSharedResultSetTest, SqliteSharedResultSet_ErrMsg_001, TestSiz
     EXPECT_NE(errMsg.find("row count is"), std::string::npos);
     rstSet->Close();
 }
+/**
+ * @tc.name: RdbSSRS_QueryMissingTable_001
+ * @tc.desc: Query a missing table through QuerySql: the shared result set is
+ *           constructed without self-locking, the original prepare error code
+ *           is carried by GetWholeColumnNames and the sqlite detail stays readable.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbSqliteSharedResultSetTest, RdbSSRS_QueryMissingTable_001, TestSize.Level1)
+{
+    auto resultSet = RdbSqliteSharedResultSetTest::store->QuerySql("SELECT * FROM ssrs_missing_table");
+    ASSERT_NE(resultSet, nullptr);
+
+    auto [errCode, colNames] = resultSet->GetWholeColumnNames();
+    EXPECT_EQ(errCode, E_SQLITE_ERROR) << "the original prepare error code is carried out";
+    EXPECT_TRUE(colNames.empty()) << "no columns on a failed prepare";
+
+    std::string errMsg = resultSet->GetLastErrorMsg();
+    EXPECT_NE(errMsg.find("no such table"), std::string::npos) << "the missing-table detail stays readable";
+
+    EXPECT_NE(resultSet->GoToNextRow(), E_OK) << "iteration reports the failure instead of hanging";
+    EXPECT_EQ(resultSet->Close(), E_OK);
+}

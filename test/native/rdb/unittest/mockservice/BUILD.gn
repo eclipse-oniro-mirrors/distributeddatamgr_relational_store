@@ -196,8 +196,16 @@ template("mockservice_unittest") {
 ###############################################################################
 mockservice_unittest("NativeRdbConditionTest") {
   sources = [
+    "rdb_store_decorator_test.cpp",
     "rdb_store_impl_notifier_test.cpp",
     "rdb_store_impl_test.cpp",
+    "rdb_store_test.cpp",
+    "sqlite_shared_result_set_test.cpp",
+    "step_result_set_test.cpp",
+    "trans_db_test.cpp",
+    "transaction_impl_decorator_test.cpp",
+    "transaction_impl_test.cpp",
+    "transaction_test.cpp",
   ]
 }
 

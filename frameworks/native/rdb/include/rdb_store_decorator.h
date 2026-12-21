@@ -49,38 +49,39 @@ class RdbStoreDecorator final : public RdbStoreImpl {
 public:
     explicit RdbStoreDecorator(const RdbStoreConfig &config);
 
-    std::pair<int, int64_t> Insert(const std::string &table, const Row &row, const InsertConfig &config) override;
-    std::pair<int, int64_t> BatchInsert(const std::string &table, const ValuesBuckets &rows) override;
-    std::pair<int32_t, Results> BatchInsert(
+    std::pair<RdbErr, int64_t> InsertWithDetail(
+        const std::string &table, const Row &row, const InsertConfig &config) override;
+    std::pair<RdbErr, int64_t> BatchInsertWithDetail(const std::string &table, const ValuesBuckets &rows) override;
+    std::pair<RdbErr, Results> BatchInsertWithDetail(
         const std::string &table, const RefRows &rows, const BatchInsertConfig &config) override;
-    std::pair<int32_t, Results> Update(
+    std::pair<RdbErr, Results> UpdateWithDetail(
         const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config) override;
-    std::pair<int32_t, Results> Delete(const AbsRdbPredicates &predicates, const DeleteConfig &config) override;
+    std::pair<RdbErr, Results> DeleteWithDetail(
+        const AbsRdbPredicates &predicates, const DeleteConfig &config) override;
     std::shared_ptr<AbsSharedResultSet> QuerySql(
         const std::string &sql, const Values &args, const QueryConfig &config) override;
     std::shared_ptr<ResultSet> QueryByStep(
         const std::string &sql, const Values &args, const QueryOptions &options, const QueryConfig &config) override;
-    int ExecuteSql(const std::string &sql, const Values &args) override;
-    std::pair<int32_t, ValueObject> Execute(
+    std::pair<RdbErr, ValueObject> ExecuteWithDetail(
         const std::string &sql, const Values &args, int64_t trxId, const ExecuteConfig &config) override;
+    RdbErr ExecuteSqlWithDetail(const std::string &sql, const Values &args) override;
     std::pair<int32_t, Results> ExecuteExt(const std::string &sql, const Values &args) override;
     int ExecuteAndGetLong(int64_t &outValue, const std::string &sql, const Values &args) override;
     int ExecuteAndGetString(std::string &outValue, const std::string &sql, const Values &args) override;
     int ExecuteForLastInsertedRowId(int64_t &outValue, const std::string &sql, const Values &args) override;
     int ExecuteForChangedRowCount(int64_t &outValue, const std::string &sql, const Values &args) override;
     int Count(int64_t &outValue, const AbsRdbPredicates &predicates) override;
-    std::pair<int32_t, std::shared_ptr<Transaction>> CreateTransaction(int32_t type) override;
-    int BeginTransaction() override;
-    std::pair<int, int64_t> BeginTrans() override;
-    int RollBack() override;
-    int RollBack(int64_t trxId) override;
-    int Commit() override;
-    int Commit(int64_t trxId) override;
+    std::pair<RdbErr, std::shared_ptr<Transaction>> CreateTransactionWithDetail(int32_t type) override;
+    RdbErr BeginTransactionWithDetail() override;
+    std::pair<RdbErr, int64_t> BeginTransWithDetail() override;
+    RdbErr RollBackWithDetail() override;
+    RdbErr RollBackWithDetail(int64_t trxId) override;
+    RdbErr CommitWithDetail() override;
+    RdbErr CommitWithDetail(int64_t trxId) override;
 
-    // File-level sinks: they belong to no operation family, so an explicit
-    // per-method entry (the "methods" list) is the only way to inject them.
-    int Backup(const std::string &databasePath, const std::vector<uint8_t> &encryptKey, bool verifyDb) override;
-    int Restore(const std::string &backupPath, const std::vector<uint8_t> &newKey) override;
+    RdbErr BackupWithDetail(
+        const std::string &databasePath, const std::vector<uint8_t> &encryptKey, bool verifyDb) override;
+    RdbErr RestoreWithDetail(const std::string &backupPath, const std::vector<uint8_t> &newKey) override;
     int ForceRestore(const std::string &backupPath, const std::vector<uint8_t> &newKey) override;
 
     int32_t Init(int version, RdbOpenCallback &openCallback, bool isNeedSetAcl = false,

@@ -38,8 +38,8 @@ void TransactionImpl::CommitSync()
     auto transaction = GetResource();
     ASSERT_THROW_INNER_ERROR(
         transaction != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "nativeTransaction_ is nullptr", RDB_DO_NOTHING);
-    auto errCode = transaction->Commit();
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, transaction->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = transaction->CommitWithDetail();
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void TransactionImpl::RollbackSync()
@@ -47,8 +47,8 @@ void TransactionImpl::RollbackSync()
     auto transaction = GetResource();
     ASSERT_THROW_INNER_ERROR(
         transaction != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "nativeTransaction_ is nullptr", RDB_DO_NOTHING);
-    auto errCode = transaction->Rollback();
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, transaction->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = transaction->RollbackWithDetail();
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 int64_t TransactionImpl::InsertSync(
@@ -63,8 +63,10 @@ int64_t TransactionImpl::InsertSync(
     }
     OHOS::NativeRdb::ValuesBucket bucket = ani_rdbutils::MapValuesToNative(values);
     auto nativeConflictValue = (OHOS::NativeRdb::ConflictResolution)conflictResolution.get_key();
-    auto [errCode, output] = transaction->Insert(std::string(table), bucket, nativeConflictValue);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, transaction->GetLastErrorMsg(), output);
+    OHOS::NativeRdb::InsertConfig insertConfig;
+    insertConfig.resolution = nativeConflictValue;
+    auto [rdbErr, output] = transaction->InsertWithDetail(std::string(table), bucket, insertConfig);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, output);
     return output;
 }
 
@@ -76,8 +78,8 @@ int64_t TransactionImpl::BatchInsertSync(string_view table, array_view<map<strin
     OHOS::NativeRdb::ValuesBuckets buckets = ani_rdbutils::BucketValuesToNative(values);
     ASSERT_THROW_PARAM_ERROR(
         !ani_rdbutils::HasDuplicateAssets(buckets), "Duplicate assets are not allowed", "", ERR_NULL);
-    auto [errCode, output] = transaction->BatchInsert(std::string(table), buckets);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, transaction->GetLastErrorMsg(), output);
+    auto [rdbErr, output] = transaction->BatchInsertWithDetail(std::string(table), buckets);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, output);
     return output;
 }
 
@@ -95,9 +97,11 @@ int64_t TransactionImpl::UpdateSync(
     ASSERT_THROW_INNER_ERROR(rdbPredicateNative != nullptr, OHOS::NativeRdb::E_ERROR, "", ERR_NULL);
     OHOS::NativeRdb::ValuesBucket bucket = ani_rdbutils::MapValuesToNative(values);
     auto nativeConflictValue = (OHOS::NativeRdb::ConflictResolution)conflictResolution.get_key();
-    auto [errCode, rows] = transaction->Update(bucket, *rdbPredicateNative, nativeConflictValue);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, transaction->GetLastErrorMsg(), rows);
-    return rows;
+    OHOS::NativeRdb::UpdateConfig updateConfig;
+    updateConfig.resolution = nativeConflictValue;
+    auto [rdbErr, result] = transaction->UpdateWithDetail(bucket, *rdbPredicateNative, updateConfig);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, result.changed);
+    return result.changed;
 }
 
 int64_t TransactionImpl::DeleteSync(weak::RdbPredicates predicates)
@@ -107,9 +111,9 @@ int64_t TransactionImpl::DeleteSync(weak::RdbPredicates predicates)
         transaction != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "nativeTransaction_ is nullptr", ERR_NULL);
     auto rdbPredicateNative = ani_rdbutils::GetNativePredicatesFromTaihe(predicates);
     ASSERT_THROW_INNER_ERROR(rdbPredicateNative != nullptr, OHOS::NativeRdb::E_ERROR, "", ERR_NULL);
-    auto [errCode, rows] = transaction->Delete(*rdbPredicateNative);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, transaction->GetLastErrorMsg(), rows);
-    return rows;
+    auto [rdbErr, result] = transaction->DeleteWithDetail(*rdbPredicateNative);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, result.changed);
+    return result.changed;
 }
 
 ResultSet TransactionImpl::QuerySync(weak::RdbPredicates predicates, optional_view<array<string>> columns)
@@ -160,7 +164,8 @@ LiteResultSet TransactionImpl::QueryWithoutRowCountSync(
     ASSERT_THROW_INNER_ERROR(rdbPredicateNative != nullptr, OHOS::NativeRdb::E_ERROR, "",
         (make_holder<LiteResultSetImpl, LiteResultSet>()));
     DistributedRdb::QueryOptions options{ .preCount = false, .isGotoNextRowReturnLastError = true };
-    auto nativeResultSet = transaction->QueryByStep(*rdbPredicateNative, columnNames, options);
+    auto nativeResultSet =
+        transaction->QueryByStep(*rdbPredicateNative, columnNames, options);
     ASSERT_THROW_INNER_ERROR(nativeResultSet != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED,
         "nativeResultSet is nullptr", (make_holder<LiteResultSetImpl, LiteResultSet>()));
     return make_holder<LiteResultSetImpl, LiteResultSet>(nativeResultSet);
@@ -198,8 +203,9 @@ ValueType TransactionImpl::ExecuteSync(string_view sql, optional_view<array<Valu
         std::transform(args.value().begin(), args.value().end(), para.begin(),
             [](const ValueType &valueType) { return ani_rdbutils::ValueTypeToNative(valueType); });
     }
-    auto [errCode, nativeValue] = transaction->Execute(std::string(sql), para);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, transaction->GetLastErrorMsg(), aniValue);
+    auto [rdbErr, nativeValue] =
+        transaction->ExecuteWithDetail(std::string(sql), para);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, aniValue);
     return ani_rdbutils::ValueObjectToAni(nativeValue);
 }
 
@@ -236,10 +242,11 @@ int64_t TransactionImpl::BatchInsertWithConflictResolutionSync(taihe::string_vie
         !ani_rdbutils::HasDuplicateAssets(buckets), "Duplicate assets are not allowed", "", ERR_NULL);
     ConflictResolution conflictResolution = ConflictResolution::key_t::ON_CONFLICT_NONE;
     conflictResolution = conflict.get_key();
-    auto [errCode, insertRows] =
-        transaction->BatchInsert(std::string(table), buckets, ani_rdbutils::ConflictResolutionToNative(conflict));
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, transaction->GetLastErrorMsg(), insertRows);
-    return insertRows;
+    OHOS::NativeRdb::BatchInsertConfig batchConfig;
+    batchConfig.resolution = ani_rdbutils::ConflictResolutionToNative(conflict);
+    auto [rdbErr, result] = transaction->BatchInsertWithDetail(std::string(table), buckets, batchConfig);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, result.changed);
+    return result.changed;
 }
 } // namespace RdbTaihe
 } // namespace OHOS

@@ -23,6 +23,10 @@
 #include "acl.h"
 #include "rdb_errno.h"
 #include "rdb_helper.h"
+#include "rdb_predicates.h"
+#include "common.h"
+#include "rdb_store.h"
+#include "rdb_store_config.h"
 #include "rdb_open_callback.h"
 #include "rdb_platform.h"
 #include "sqlite_utils.h"
@@ -235,3 +239,47 @@ HWTEST_F(RdbStoreDistributedTest, RdbStore_Distributed_Test_007, TestSize.Level2
 
     RdbHelper::DeleteRdbStore(path);
 }
+
+/**
+ * @tc.name: CovBranch_SyncExWithoutDistributedTable_001
+ * @tc.desc: SyncEx on a table that was never registered as distributed fails the
+ *           service-side permission check.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreDistributedTest, CovBranch_SyncExWithoutDistributedTable_001, TestSize.Level1)
+{
+    const std::string dbPath = RdbStoreDistributedTest::DRDB_PATH + "branchcov_sync.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    RdbStore::SyncOption option{ OHOS::DistributedRdb::SyncMode::TIME_FIRST, false, false };
+    errCode = store->SyncEx(option, RdbPredicates("test"), nullptr);
+    EXPECT_NE(errCode, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_SyncExDistributedTable_001
+ * @tc.desc: SyncEx on a registered distributed table reaches the service-side
+ *           permission check.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreDistributedTest, CovBranch_SyncExDistributedTable_001, TestSize.Level1)
+{
+    const std::string dbPath = RdbStoreDistributedTest::DRDB_PATH + "branchcov_sync2.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    store->SetDistributedTablesWithDetail({ "test" });
+    RdbStore::SyncOption option{ OHOS::DistributedRdb::SyncMode::TIME_FIRST, false, false };
+    errCode = store->SyncEx(option, RdbPredicates("test"), nullptr);
+    EXPECT_NE(errCode, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+

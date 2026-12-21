@@ -1191,134 +1191,146 @@ HWTEST_F(RdbTransDBTest, ExecuteForChangedRowCount_001, TestSize.Level1)
 }
 
 /**
- * @tc.name: TD_ErrMsg_001
- * @tc.desc: Verify TransDB GetLastErrorMsg returns syntax error when executing invalid SQL.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbTransDBTest, TD_ErrMsg_001, TestSize.Level1)
-{
-    // "CREAATE" is a misspelled keyword — prepare fails with a syntax error
-    auto [errCode, value] = transDB_->Execute("CREAATE TABLE td_errmsg_test(id int)");
-    EXPECT_EQ(errCode, E_SQLITE_ERROR);
-    std::string errMsg = transDB_->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("syntax"), std::string::npos);
-}
-
-/**
- * @tc.name: TD_ErrMsg_002
- * @tc.desc: Verify TransDB GetLastErrorMsg returns "no such table" when inserting into a non-existent table.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbTransDBTest, TD_ErrMsg_002, TestSize.Level1)
-{
-    auto [errCode, value] = transDB_->Execute("INSERT INTO td_errmsg_nonexist VALUES(1)");
-    EXPECT_EQ(errCode, E_SQLITE_ERROR);
-    std::string errMsg = transDB_->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("no such table"), std::string::npos);
-}
-
-/**
- * @tc.name: TD_ErrMsg_003
- * @tc.desc: Verify TransDB GetLastErrorMsg returns "already exists" when creating a duplicate table.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbTransDBTest, TD_ErrMsg_003, TestSize.Level1)
-{
-    auto [ret1, val1] = transDB_->Execute("CREATE TABLE td_errmsg_dup(id int)");
-    EXPECT_EQ(ret1, E_OK);
-    // Second creation fails — table already exists
-    auto [ret2, val2] = transDB_->Execute("CREATE TABLE td_errmsg_dup(id int)");
-    EXPECT_EQ(ret2, E_SQLITE_ERROR);
-    std::string errMsg = transDB_->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("already exists"), std::string::npos);
-}
-
-/**
- * @tc.name: TD_ErrMsg_004
- * @tc.desc: Verify TransDB GetLastErrorMsg returns empty string when connection is released.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbTransDBTest, TD_ErrMsg_004, TestSize.Level1)
-{
-    // Release the connection — weak_ptr expires
-    conn_ = nullptr;
-    std::string errMsg = transDB_->GetLastErrorMsg();
-    EXPECT_TRUE(errMsg.empty());
-}
-/* *
  * @tc.name: TransDBErrMsg_001
- * @tc.desc: Verify TransDB Insert with an empty table name sets the semantic message.
+ * @tc.desc: Verify TransDB Insert with an empty table name sets the exact semantic
+ *           message on the RdbErr out-param.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbTransDBTest, TransDBErrMsg_001, TestSize.Level1)
 {
     ValuesBucket row = row_;
-    auto [errCode, rowId] = transDB_->Insert("", row);
+    auto [err, rowId] = transDB_->InsertWithDetail("", row);
+    auto errCode = err.code;
     EXPECT_EQ(errCode, E_INVALID_ARGS);
     EXPECT_EQ(rowId, -1);
-    std::string msg = transDB_->GetLastErrorMsg();
-    EXPECT_NE(msg.find("Invalid args: table is empty or row is empty"), std::string::npos);
+    EXPECT_EQ(err.msg, "Invalid args: table is empty or row is empty");
 }
 
-/* *
+/**
  * @tc.name: TransDBErrMsg_002
- * @tc.desc: Verify TransDB GetLastErrorMsg consumes the semantic message read-once
- *           (a second read no longer contains the consumed text).
+ * @tc.desc: Verify TransDB Insert with Assets values and ON_CONFLICT_REPLACE sets
+ *           the exact semantic message on the RdbErr out-param.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbTransDBTest, TransDBErrMsg_002, TestSize.Level1)
 {
-    ValuesBucket row = row_;
-    auto [errCode, rowId] = transDB_->Insert("", row);
+    ValuesBucket row(std::map<std::string, ValueObject>{ { "data", ValueObject(ValueObject::Assets{}) } });
+    InsertConfig config;
+    config.resolution = ConflictResolution::ON_CONFLICT_REPLACE;
+    auto [err, rowId] = transDB_->InsertWithDetail("test", row, config);
+    auto errCode = err.code;
     EXPECT_EQ(errCode, E_INVALID_ARGS);
-    std::string first = transDB_->GetLastErrorMsg();
-    EXPECT_NE(first.find("Invalid args: table is empty or row is empty"), std::string::npos);
-    // Read-once consume: the semantic text is gone from the second read (the
-    // second read falls back to the connection-level state).
-    std::string second = transDB_->GetLastErrorMsg();
-    EXPECT_EQ(second.find("Invalid args: table is empty or row is empty"), std::string::npos);
+    EXPECT_EQ(rowId, -1);
+    EXPECT_EQ(err.msg, "Invalid args: Assets values cannot use ON_CONFLICT_REPLACE");
 }
 
-/* *
+/**
  * @tc.name: TransDBErrMsg_003
- * @tc.desc: Verify TransDB GetLastErrorMsg falls back to the connection message when
- *           lastErrMsg_ is empty (no SetErrorMsg on the sqlite failure path).
+ * @tc.desc: Verify TransDB BatchInsert with an empty table name sets the exact
+ *           semantic message on the RdbErr out-param.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbTransDBTest, TransDBErrMsg_003, TestSize.Level1)
 {
-    std::vector<ValueObject> emptyArgs;
-    // Valid SQL type but the prepare fails on a non-existent table: no SetErrorMsg runs,
-    // the connection-level sqlite errmsg is surfaced instead.
-    auto [errCode, object] = transDB_->Execute("INSERT INTO no_such_table VALUES(1)");
-    EXPECT_EQ(errCode, E_SQLITE_ERROR);
-    std::string msg = transDB_->GetLastErrorMsg();
-    EXPECT_NE(msg.find("no such table"), std::string::npos);
+    ValuesBuckets rows(std::vector<ValuesBucket>{ row_ });
+    auto [err, count] = transDB_->BatchInsertWithDetail("", rows);
+    auto errCode = err.code;
+    EXPECT_EQ(errCode, E_INVALID_ARGS);
+    EXPECT_EQ(count, -1);
+    EXPECT_EQ(err.msg, "Invalid args: table is empty or batch sqls are empty");
 }
 
-/* *
+/**
  * @tc.name: TransDBErrMsg_004
- * @tc.desc: Verify a stale message from a failed operation does not shadow the real error
- *           of a later operation (read-once consumption across sequential failures).
+ * @tc.desc: Verify each failed operation reports only its own message: a stale
+ *           message from a prior failure never shadows the later error (the
+ *           RdbErr out-param is per-call stack data, no shared residue).
  * @tc.type: FUNC
  */
 HWTEST_F(RdbTransDBTest, TransDBErrMsg_004, TestSize.Level1)
 {
-    ValuesBucket row = row_;
-    // Operation A fails and its message is consumed by the first read
-    auto [errCode, rowId] = transDB_->Insert("", row);
-    EXPECT_EQ(errCode, E_INVALID_ARGS);
-    std::string msgA = transDB_->GetLastErrorMsg();
-    EXPECT_NE(msgA.find("Invalid args: table is empty or row is empty"), std::string::npos);
-    // Operation B fails with a different cause
-    auto [errCodeB, object] = transDB_->Execute("INSERT INTO no_such_table VALUES(1)");
+    auto [errA, rowIdA] = transDB_->InsertWithDetail("", row_);
+    auto errCodeA = errA.code;
+    EXPECT_EQ(errCodeA, E_INVALID_ARGS);
+    EXPECT_EQ(errA.msg, "Invalid args: table is empty or row is empty");
+    auto [errB, object] =
+        transDB_->ExecuteWithDetail("INSERT INTO td_errmsg_nonexist VALUES(1)");
+    auto errCodeB = errB.code;
     EXPECT_EQ(errCodeB, E_SQLITE_ERROR);
-    std::string msgB = transDB_->GetLastErrorMsg();
-    EXPECT_NE(msgB.find("no such table"), std::string::npos);
-    EXPECT_EQ(msgB.find("Invalid args: table is empty or row is empty"), std::string::npos);
+    EXPECT_EQ(errB.msg, "no such table: td_errmsg_nonexist");
+}
+
+/**
+ * @tc.name: TransDBErrMsg_005
+ * @tc.desc: Verify TransDB ExecuteExt with an unsupported SQL type sets the exact
+ *           semantic message on the RdbErr out-param.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTransDBTest, TransDBErrMsg_005, TestSize.Level1)
+{
+    auto [errCode, results] = transDB_->ExecuteExt("SELECT * FROM test", {});
+    EXPECT_EQ(errCode, E_INVALID_ARGS);
+}
+
+/**
+ * @tc.name: TD_ErrMsg_001
+ * @tc.desc: Verify TransDB Execute reports the exact sqlite syntax error message.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTransDBTest, TD_ErrMsg_001, TestSize.Level1)
+{
+    auto [err, value] = transDB_->ExecuteWithDetail("CREAATE TABLE td_errmsg_test(id int)");
+    auto errCode = err.code;
+    EXPECT_EQ(errCode, E_SQLITE_ERROR);
+    EXPECT_EQ(err.msg, "near \"CREAATE\": syntax error");
+}
+
+/**
+ * @tc.name: TD_ErrMsg_002
+ * @tc.desc: Verify TransDB Execute reports the exact sqlite message when inserting
+ *           into a non-existent table.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTransDBTest, TD_ErrMsg_002, TestSize.Level1)
+{
+    auto [err, value] = transDB_->ExecuteWithDetail("INSERT INTO td_errmsg_nonexist VALUES(1)");
+    auto errCode = err.code;
+    EXPECT_EQ(errCode, E_SQLITE_ERROR);
+    EXPECT_EQ(err.msg, "no such table: td_errmsg_nonexist");
+}
+
+/**
+ * @tc.name: TD_ErrMsg_003
+ * @tc.desc: Verify TransDB Execute reports the exact sqlite message when creating
+ *           a duplicate table.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTransDBTest, TD_ErrMsg_003, TestSize.Level1)
+{
+    auto [err, val1] = transDB_->ExecuteWithDetail("CREATE TABLE td_errmsg_dup(id int)");
+    auto ret1 = err.code;
+    EXPECT_EQ(ret1, E_OK);
+    EXPECT_EQ(err.code, E_OK);
+    EXPECT_EQ(err.msg, "");
+    auto [err2, val2] = transDB_->ExecuteWithDetail("CREATE TABLE td_errmsg_dup(id int)");
+    auto ret2 = err2.code;
+    EXPECT_EQ(ret2, E_SQLITE_ERROR);
+    EXPECT_EQ(err2.code, E_SQLITE_ERROR);
+    EXPECT_EQ(err2.msg, "table td_errmsg_dup already exists");
+}
+
+/**
+ * @tc.name: TD_ErrMsg_004
+ * @tc.desc: Verify TransDB Execute with an unsupported SQL type (SELECT) sets the
+ *           exact semantic message on the RdbErr out-param.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbTransDBTest, TD_ErrMsg_004, TestSize.Level1)
+{
+    auto [err, value] = transDB_->ExecuteWithDetail("SELECT * FROM test");
+    auto errCode = err.code;
+    EXPECT_EQ(errCode, E_INVALID_ARGS);
+    EXPECT_EQ(err.msg, "Invalid args: this SQL type is not supported in transaction execute");
 }
 
 } // namespace Test

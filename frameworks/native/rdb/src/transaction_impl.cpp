@@ -29,13 +29,12 @@
 using namespace OHOS::Rdb;
 namespace OHOS::NativeRdb {
 using PerfStat = DistributedRdb::PerfStat;
+
 __attribute__((used))
 const int32_t TransactionImpl::regCreator_ = Transaction::RegisterCreator(TransactionImpl::Create);
 
-TransactionImpl::TransactionImpl(std::shared_ptr<Connection> connection, const std::string &path,
-    bool auditEnabled)
-    : path_(path), connection_(std::move(connection)),
-      auditLoggerHolder_(RdbAuditLogger::Create(auditEnabled)),
+TransactionImpl::TransactionImpl(std::shared_ptr<Connection> connection, const std::string &path, bool auditEnabled)
+    : path_(path), connection_(std::move(connection)), auditLoggerHolder_(RdbAuditLogger::Create(auditEnabled)),
       auditLogger_(*auditLoggerHolder_)
 {
     seqId_ = PerfStat::GenerateId();
@@ -55,8 +54,7 @@ TransactionImpl::~TransactionImpl()
 }
 
 std::pair<int32_t, std::shared_ptr<Transaction>> TransactionImpl::Create(
-    int32_t type, std::shared_ptr<Connection> connection, const std::string &path,
-    bool auditEnabled)
+    int32_t type, std::shared_ptr<Connection> connection, const std::string &path, bool auditEnabled)
 {
     auto trans = std::make_shared<TransactionImpl>(std::move(connection), path, auditEnabled);
     if (trans == nullptr) {
@@ -111,7 +109,7 @@ int32_t TransactionImpl::Begin(int32_t type)
         CloseInner();
         return errorCode;
     }
-    errorCode = statement->Execute();
+    errorCode = statement->Execute(std::vector<ValueObject>{});
     if (errorCode != E_OK) {
         LOG_ERROR("statement execute failed, errorCode=%{public}d", errorCode);
         CloseInner();
@@ -121,7 +119,7 @@ int32_t TransactionImpl::Begin(int32_t type)
     return E_OK;
 }
 
-int32_t TransactionImpl::Commit()
+RdbErr TransactionImpl::CommitWithDetail()
 {
     LOG_DEBUG("Commit start %{public}s}", SqliteUtils::Anonymous(path_).c_str());
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
@@ -129,28 +127,32 @@ int32_t TransactionImpl::Commit()
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS_END, seqId_);
     if (connection_ == nullptr) {
         LOG_ERROR("connection already closed");
-        return E_ALREADY_CLOSED;
+        return RdbErr{ E_ALREADY_CLOSED };
     }
-
+    RdbErr err;
     auto [errorCode, statement] = connection_->CreateStatement(COMMIT_SQL, connection_);
     if (errorCode != E_OK) {
         LOG_ERROR("create statement failed, errorCode=%{public}d", errorCode);
+        err.code = errorCode;
+        err.msg = connection_->GetLastErrorMsg();
         CloseInner(false);
-        return errorCode;
+        return err;
     }
 
-    errorCode = statement->Execute();
+    errorCode = statement->Execute(std::vector<ValueObject>{});
     if (errorCode != E_OK) {
         LOG_ERROR("statement execute failed, errorCode=%{public}d", errorCode);
+        err.code = errorCode;
+        err.msg = statement->GetLastErrorMsg();
         CloseInner(false);
-        return errorCode;
+        return err;
     }
     CloseInner();
     auditLogger_.OnTransactionEvent(path_, "COMMIT", E_OK);
-    return E_OK;
+    return RdbErr{ E_OK };
 }
 
-int32_t TransactionImpl::Rollback()
+RdbErr TransactionImpl::RollbackWithDetail()
 {
     LOG_DEBUG("Rollback start %{public}s}", SqliteUtils::Anonymous(path_).c_str());
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
@@ -158,27 +160,31 @@ int32_t TransactionImpl::Rollback()
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS_END, seqId_);
     if (connection_ == nullptr) {
         LOG_ERROR("connection already closed");
-        return E_ALREADY_CLOSED;
+        return RdbErr{ E_ALREADY_CLOSED };
     }
-
+    RdbErr err;
     auto [errorCode, statement] = connection_->CreateStatement(ROLLBACK_SQL, connection_);
     if (errorCode != E_OK) {
         LOG_ERROR("create statement failed, errorCode=%{public}d", errorCode);
+        err.code = errorCode;
+        err.msg = connection_->GetLastErrorMsg();
         CloseInner(false);
         auditLogger_.OnTransactionEvent(path_, "ROLLBACK", errorCode);
-        return errorCode;
+        return err;
     }
 
-    errorCode = statement->Execute();
+    errorCode = statement->Execute(std::vector<ValueObject>{});
     if (errorCode != E_OK) {
         LOG_ERROR("statement execute failed, errorCode=%{public}d", errorCode);
+        err.code = errorCode;
+        err.msg = statement->GetLastErrorMsg();
         CloseInner(false);
         auditLogger_.OnTransactionEvent(path_, "ROLLBACK", errorCode);
-        return errorCode;
+        return err;
     }
     CloseInner();
     auditLogger_.OnTransactionEvent(path_, "ROLLBACK", E_OK);
-    return E_OK;
+    return err;
 }
 
 int32_t TransactionImpl::CloseInner(bool connRecycle)
@@ -215,15 +221,6 @@ std::shared_ptr<Connection> TransactionImpl::GetConnection()
     return connection_;
 }
 
-std::string TransactionImpl::GetLastErrorMsg()
-{
-    auto store = GetStore();
-    if (store == nullptr) {
-        return "";
-    }
-    return store->GetLastErrorMsg();
-}
-
 std::pair<int32_t, int64_t> TransactionImpl::BatchInsert(const std::string &table, const Rows &rows)
 {
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS, seqId_, rows.size());
@@ -240,110 +237,102 @@ std::pair<int32_t, int64_t> TransactionImpl::BatchInsert(const std::string &tabl
     return { errorCode, insertRows };
 }
 
-std::pair<int, int64_t> TransactionImpl::BatchInsert(const std::string &table, const RefRows &rows)
-{
-    PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS, seqId_, rows.RowSize());
-    auto store = GetStore();
-    if (store == nullptr) {
-        LOG_ERROR("transaction already close");
-        return { E_ALREADY_CLOSED, -1 };
-    }
-    auto result = store->BatchInsert(table, rows);
-    if (result.first == E_OK) {
-        AuditSql("BatchInsert", table, result.second);
-    }
-    return result;
-}
-
 void TransactionImpl::AddResultSet(std::weak_ptr<ResultSet> resultSet)
 {
     std::lock_guard lock(mutex_);
     resultSets_.push_back(std::move(resultSet));
 }
 
-std::pair<int32_t, int64_t> TransactionImpl::Insert(
-    const std::string &table, const Row &row, Resolution resolution)
-{
-    InsertConfig config;
-    config.resolution = resolution;
-    return Insert(table, row, config);
-}
-
-std::pair<int32_t, int64_t> TransactionImpl::Insert(
+std::pair<RdbErr, int64_t> TransactionImpl::InsertWithDetail(
     const std::string &table, const Row &row, const InsertConfig &config)
 {
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS, seqId_);
     auto store = GetStore();
     if (store == nullptr) {
         LOG_ERROR("transaction already close");
-        return { E_ALREADY_CLOSED, -1 };
+        return { RdbErr{ E_ALREADY_CLOSED }, -1 };
     }
     auto guard = MakeGuard(config.timeoutMs);
-    auto [errCode, rowId] = store->Insert(table, row, config);
-    if (errCode == E_SQLITE_INTERRUPT) {
+    auto result = store->InsertWithDetail(table, row, config);
+    if (result.first.code == E_SQLITE_INTERRUPT) {
         CloseInner(true);
     }
-    if (errCode == E_OK && rowId > 0) {
+    if (result.first.code == E_OK && result.second > 0) {
         AuditSql("INSERT", table, 1);
     }
-    return { errCode, rowId };
+    return result;
 }
 
-std::pair<int32_t, Results> TransactionImpl::BatchInsert(const std::string &table, const RefRows &rows,
-    const BatchInsertConfig &config)
+std::pair<RdbErr, int64_t> TransactionImpl::BatchInsertWithDetail(const std::string &table, const RefRows &rows)
 {
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS, seqId_, rows.RowSize());
     auto store = GetStore();
     if (store == nullptr) {
         LOG_ERROR("transaction already close");
-        return { E_ALREADY_CLOSED, -1 };
+        return { RdbErr{ E_ALREADY_CLOSED }, -1 };
+    }
+    auto result = store->BatchInsertWithDetail(table, rows);
+    if (result.first.code == E_OK) {
+        AuditSql("BatchInsert", table, result.second);
+    }
+    return result;
+}
+
+std::pair<RdbErr, Results> TransactionImpl::BatchInsertWithDetail(
+    const std::string &table, const RefRows &rows, const BatchInsertConfig &config)
+{
+    PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS, seqId_, rows.RowSize());
+    auto store = GetStore();
+    if (store == nullptr) {
+        LOG_ERROR("transaction already close");
+        return { RdbErr{ E_ALREADY_CLOSED }, -1 };
     }
     auto guard = MakeGuard(config.timeoutMs);
-    auto result = store->BatchInsert(table, rows, config);
-    if (result.first == E_SQLITE_INTERRUPT) {
+    auto result = store->BatchInsertWithDetail(table, rows, config);
+    if (result.first.code == E_SQLITE_INTERRUPT) {
         CloseInner(true);
     }
-    if (result.first == E_OK && result.second.changed > 0) {
+    if (result.first.code == E_OK && result.second.changed > 0) {
         AuditSql("BatchInsert", table, result.second.changed);
     }
     return result;
 }
 
-std::pair<int32_t, Results> TransactionImpl::Update(const Row &row, const AbsRdbPredicates &predicates,
-    const UpdateConfig &config)
+std::pair<RdbErr, Results> TransactionImpl::UpdateWithDetail(
+    const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config)
 {
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS, seqId_);
     auto store = GetStore();
     if (store == nullptr) {
         LOG_ERROR("transaction already close");
-        return { E_ALREADY_CLOSED, -1 };
+        return { RdbErr{ E_ALREADY_CLOSED }, -1 };
     }
     auto guard = MakeGuard(config.timeoutMs);
-    auto result = store->Update(row, predicates, config);
-    if (result.first == E_SQLITE_INTERRUPT) {
+    auto result = store->UpdateWithDetail(row, predicates, config);
+    if (result.first.code == E_SQLITE_INTERRUPT) {
         CloseInner(true);
     }
-    if (result.first == E_OK) {
+    if (result.first.code == E_OK) {
         AuditSql("UPDATE", predicates.GetTableName(), result.second.changed);
     }
     return result;
 }
 
-std::pair<int32_t, Results> TransactionImpl::Delete(
+std::pair<RdbErr, Results> TransactionImpl::DeleteWithDetail(
     const AbsRdbPredicates &predicates, const DeleteConfig &config)
 {
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS, seqId_);
     auto store = GetStore();
     if (store == nullptr) {
         LOG_ERROR("transaction already close");
-        return { E_ALREADY_CLOSED, -1 };
+        return { RdbErr{ E_ALREADY_CLOSED }, -1 };
     }
     auto guard = MakeGuard(config.timeoutMs);
-    auto result = store->Delete(predicates, config);
-    if (result.first == E_SQLITE_INTERRUPT) {
+    auto result = store->DeleteWithDetail(predicates, config);
+    if (result.first.code == E_SQLITE_INTERRUPT) {
         CloseInner(true);
     }
-    if (result.first == E_OK) {
+    if (result.first.code == E_OK) {
         AuditSql("DELETE", predicates.GetTableName(), result.second.changed);
     }
     return result;
@@ -372,8 +361,7 @@ std::shared_ptr<ResultSet> TransactionImpl::QueryByStep(
 }
 
 std::shared_ptr<ResultSet> TransactionImpl::QueryByStep(
-    const AbsRdbPredicates &predicates, const Fields &columns, const QueryOptions &options,
-    const QueryConfig &config)
+    const AbsRdbPredicates &predicates, const Fields &columns, const QueryOptions &options, const QueryConfig &config)
 {
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS, seqId_);
     auto store = GetStore();
@@ -389,18 +377,18 @@ std::shared_ptr<ResultSet> TransactionImpl::QueryByStep(
     return resultSet;
 }
 
-std::pair<int32_t, ValueObject> TransactionImpl::Execute(
+std::pair<RdbErr, ValueObject> TransactionImpl::ExecuteWithDetail(
     const std::string &sql, const Values &args, const ExecuteConfig &config)
 {
     PerfStat perfStat(path_, "", PerfStat::Step::STEP_TRANS, seqId_);
     auto store = GetStore();
     if (store == nullptr) {
         LOG_ERROR("transaction already close");
-        return { E_ALREADY_CLOSED, ValueObject() };
+        return { RdbErr{ E_ALREADY_CLOSED }, ValueObject() };
     }
     auto guard = MakeGuard(config.timeoutMs);
-    auto result = store->Execute(sql, args, 0, config);
-    if (result.first == E_SQLITE_INTERRUPT) {
+    auto result = store->ExecuteWithDetail(sql, args, 0, config);
+    if (result.first.code == E_SQLITE_INTERRUPT) {
         CloseInner(true);
     }
     return result;

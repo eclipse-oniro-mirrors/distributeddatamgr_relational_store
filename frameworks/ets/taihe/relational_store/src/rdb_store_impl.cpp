@@ -39,6 +39,7 @@
 #include "rdb_sql_statistic.h"
 #include "rdb_sql_utils.h"
 #include "rdb_store_config.h"
+#include "rdb_types.h"
 #include "rdb_utils.h"
 #include "result_set_impl.h"
 #include "taihe_log_observer.h"
@@ -93,7 +94,7 @@ RdbStoreImpl::RdbStoreImpl(ani_object context, StoreConfig const &config, Config
     auto nativeRdbStore = OHOS::NativeRdb::RdbHelper::GetRdbStore(storeConfig, -1, callback, errCode);
     SetResource(nativeRdbStore);
     if (errCode != OHOS::AppDataMgrJsKit::JSUtils::OK) {
-        ThrowInnerError(errCode, nativeRdbStore != nullptr ? nativeRdbStore->GetLastErrorMsg() : "");
+        ThrowInnerError(errCode);
         ResetResource();
         LOG_ERROR("GetRdbStore failed");
         return;
@@ -106,8 +107,8 @@ int32_t RdbStoreImpl::GetVersion()
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", ERR_NULL);
     int32_t version = 0;
-    int errCode = store->GetVersion(version);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), version);
+    auto rdbErr = store->GetVersionWithDetail(version);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, version);
     return version;
 }
 
@@ -115,8 +116,8 @@ void RdbStoreImpl::SetVersion(int32_t veriosn)
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->SetVersion(veriosn);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->SetVersionWithDetail(veriosn);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 RebuildType RdbStoreImpl::GetRebuilt()
@@ -125,7 +126,7 @@ RebuildType RdbStoreImpl::GetRebuilt()
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", (RebuildType::key_t)rebuilt);
     int errCode = store->GetRebuilt(rebuilt);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), (RebuildType::key_t)rebuilt);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", (RebuildType::key_t)rebuilt);
     return (RebuildType::key_t)rebuilt;
 }
 
@@ -139,15 +140,15 @@ int64_t RdbStoreImpl::InsertWithConflict(
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", ERR_NULL);
-    int64_t int64Output = 0;
     OHOS::NativeRdb::ValuesBucket bucket = ani_rdbutils::MapValuesToNative(values);
     ASSERT_THROW_PARAM_ERROR(
         !ani_rdbutils::HasDuplicateAssets(bucket), "Duplicate assets are not allowed", "", ERR_NULL);
 
-    int errCode = store->InsertWithConflictResolution(
-        int64Output, std::string(table), bucket, (OHOS::NativeRdb::ConflictResolution)conflict.get_key());
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), int64Output);
-    return int64Output;
+    OHOS::NativeRdb::InsertConfig insertConfig;
+    insertConfig.resolution = (OHOS::NativeRdb::ConflictResolution)conflict.get_key();
+    auto [rdbErr, rowId] = store->InsertWithDetail(std::string(table), bucket, insertConfig);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, rowId);
+    return rowId;
 }
 
 int64_t RdbStoreImpl::InsertWithValue(string_view table, map_view<string, ValueType> values)
@@ -172,8 +173,8 @@ int64_t RdbStoreImpl::BatchInsertSync(string_view table, array_view<map<string, 
     OHOS::NativeRdb::ValuesBuckets buckets = ani_rdbutils::BucketValuesToNative(values);
     ASSERT_THROW_PARAM_ERROR(
         !ani_rdbutils::HasDuplicateAssets(buckets), "Duplicate assets are not allowed", "", ERR_NULL);
-    auto [errCode, output] = store->BatchInsert(std::string(table), buckets);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
+    auto [rdbErr, output] = store->BatchInsertWithDetail(std::string(table), buckets);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, output);
     return output;
 }
 
@@ -196,11 +197,14 @@ int64_t RdbStoreImpl::UpdateSync(
     ASSERT_THROW_INNER_ERROR(rdbPredicateNative != nullptr, OHOS::NativeRdb::E_ERROR, "", ERR_NULL);
     OHOS::NativeRdb::ValuesBucket bucket = ani_rdbutils::MapValuesToNative(values);
     auto nativeConflictValue = (OHOS::NativeRdb::ConflictResolution)conflictResolution.get_key();
-    int output = 0;
-    int errCode = store->UpdateWithConflictResolution(output, rdbPredicateNative->GetTableName(), bucket,
-        rdbPredicateNative->GetWhereClause(), rdbPredicateNative->GetBindArgs(), nativeConflictValue);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
-    return output;
+    OHOS::NativeRdb::RdbPredicates nativePredicates(rdbPredicateNative->GetTableName());
+    nativePredicates.SetWhereClause(rdbPredicateNative->GetWhereClause());
+    nativePredicates.SetBindArgs(rdbPredicateNative->GetBindArgs());
+    OHOS::NativeRdb::UpdateConfig updateConfig;
+    updateConfig.resolution = nativeConflictValue;
+    auto [rdbErr, updateResult] = store->UpdateWithDetail(bucket, nativePredicates, updateConfig);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, updateResult.changed);
+    return updateResult.changed;
 }
 
 int64_t RdbStoreImpl::UpdateDataShareSync(
@@ -217,12 +221,14 @@ int64_t RdbStoreImpl::UpdateDataShareSync(
     auto rdbPredicates = OHOS::RdbDataShareAdapter::RdbUtils::ToPredicates(*holder, std::string(table));
     OHOS::NativeRdb::ValuesBucket bucket = ani_rdbutils::MapValuesToNative(values.get_VALUESBUCKET_ref());
 
-    int output = 0;
-    int errCode = store->UpdateWithConflictResolution(output, rdbPredicates.GetTableName(), bucket,
-        rdbPredicates.GetWhereClause(), rdbPredicates.GetBindArgs(),
-        OHOS::NativeRdb::ConflictResolution::ON_CONFLICT_NONE);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
-    return output;
+    OHOS::NativeRdb::RdbPredicates nativePredicates(rdbPredicates.GetTableName());
+    nativePredicates.SetWhereClause(rdbPredicates.GetWhereClause());
+    nativePredicates.SetBindArgs(rdbPredicates.GetBindArgs());
+    OHOS::NativeRdb::UpdateConfig updateConfig;
+    updateConfig.resolution = OHOS::NativeRdb::ConflictResolution::ON_CONFLICT_NONE;
+    auto [rdbErr, updateResult] = store->UpdateWithDetail(bucket, nativePredicates, updateConfig);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, updateResult.changed);
+    return updateResult.changed;
 }
 
 int64_t RdbStoreImpl::DeleteSync(weak::RdbPredicates predicates)
@@ -231,10 +237,9 @@ int64_t RdbStoreImpl::DeleteSync(weak::RdbPredicates predicates)
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", ERR_NULL);
     auto rdbPredicateNative = ani_rdbutils::GetNativePredicatesFromTaihe(predicates);
     ASSERT_THROW_INNER_ERROR(rdbPredicateNative != nullptr, OHOS::NativeRdb::E_ERROR, "", ERR_NULL);
-    int output = 0;
-    int errCode = store->Delete(output, *rdbPredicateNative);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
-    return output;
+    auto [rdbErr, deleteResult] = store->DeleteWithDetail(*rdbPredicateNative);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, deleteResult.changed);
+    return deleteResult.changed;
 }
 
 int64_t RdbStoreImpl::DeleteDataShareSync(::taihe::string_view table, uintptr_t predicates)
@@ -248,10 +253,9 @@ int64_t RdbStoreImpl::DeleteDataShareSync(::taihe::string_view table, uintptr_t 
         ani_utils::AniObjectUtils::Unwrap<OHOS::DataShare::DataShareAbsPredicates>(env, object);
     ASSERT_THROW_PARAM_ERROR(holder != nullptr, "predicates", "an DataShare Predicates.", ERR_NULL);
     auto rdbPredicates = OHOS::RdbDataShareAdapter::RdbUtils::ToPredicates(*holder, std::string(table));
-    int output = 0;
-    int errCode = store->Delete(output, rdbPredicates);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
-    return output;
+    auto [rdbErr, deleteResult] = store->DeleteWithDetail(rdbPredicates);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, deleteResult.changed);
+    return deleteResult.changed;
 }
 
 ResultSet RdbStoreImpl::QueryWithPredicate(weak::RdbPredicates predicates)
@@ -460,8 +464,8 @@ void RdbStoreImpl::CleanDirtyDataWithCursor(string_view table, uint64_t cursor)
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     std::string nativeTable(table);
-    int32_t errCode = store->CleanDirtyData(nativeTable, cursor);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->CleanDirtyDataWithDetail(nativeTable, cursor);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::CleanDirtyDataWithTable(string_view table)
@@ -469,8 +473,8 @@ void RdbStoreImpl::CleanDirtyDataWithTable(string_view table)
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     std::string nativeTable(table);
-    int32_t errCode = store->CleanDirtyData(nativeTable, 0);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->CleanDirtyDataWithDetail(nativeTable, 0);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::CleanDirtyDataWithOptionCursor(string_view table, optional_view<uint64_t> cursor)
@@ -498,9 +502,10 @@ void RdbStoreImpl::CleanDeviceDirtyDataWithOptionCursor(string_view table, optio
     std::regex validName("^[a-zA-Z0-9_]*$");
     ASSERT_THROW_INNER_ERROR_EXT(
         std::regex_match(nativeTable, validName), OHOS::NativeRdb::E_INVALID_ARGS, "", RDB_DO_NOTHING);
-    int32_t errCode = store->CleanDeviceDirtyData(nativeTable, nativeCursor);
+    auto rdbErr = store->CleanDeviceDirtyDataWithDetail(nativeTable, nativeCursor);
+    int32_t errCode = rdbErr.code;
     errCode = errCode != OHOS::NativeRdb::E_NOT_SUPPORT ? errCode : OHOS::NativeRdb::E_NOT_SUPPORT_NEW;
-    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(errCode, "", RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(errCode, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 ResultSet RdbStoreImpl::QuerySharingResourceWithOptionColumn(
@@ -570,8 +575,8 @@ void RdbStoreImpl::ExecuteSqlWithSql(string_view sql)
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->ExecuteSql(std::string(sql));
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->ExecuteSqlWithDetail(std::string(sql));
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::ExecuteSqlWithArgs(string_view sql, array_view<ValueType> bindArgs)
@@ -584,8 +589,8 @@ void RdbStoreImpl::ExecuteSqlWithOptionArgs(string_view sql, optional_view<array
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     if (!bindArgs.has_value()) {
-        int errCode = store->ExecuteSql(std::string(sql));
-        CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+        auto rdbErr = store->ExecuteSqlWithDetail(std::string(sql));
+        CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
         return;
     }
     array<ValueType> const &value = bindArgs.value();
@@ -594,8 +599,8 @@ void RdbStoreImpl::ExecuteSqlWithOptionArgs(string_view sql, optional_view<array
         [](const ValueType &valueType) { return ani_rdbutils::ValueTypeToNative(valueType); });
     ASSERT_THROW_PARAM_ERROR(
         !ani_rdbutils::HasDuplicateAssets(para), "Duplicate assets are not allowed", "", RDB_DO_NOTHING);
-    int errCode = store->ExecuteSql(std::string(sql), para);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->ExecuteSqlWithDetail(std::string(sql), para);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 ValueType RdbStoreImpl::ExecuteWithOptionArgs(string_view sql, optional_view<array<ValueType>> args)
@@ -618,8 +623,8 @@ ValueType RdbStoreImpl::ExecuteWithTxId(string_view sql, int64_t txId, optional_
     }
     ASSERT_THROW_PARAM_ERROR(
         !ani_rdbutils::HasDuplicateAssets(nativeValues), "Duplicate assets are not allowed", "", aniValue);
-    auto [errCode, sqlExeOutput] = store->Execute(std::string(sql), nativeValues, txId);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), aniValue);
+    auto [rdbErr, sqlExeOutput] = store->ExecuteWithDetail(std::string(sql), nativeValues, txId);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, aniValue);
     return ani_rdbutils::ValueObjectToAni(sqlExeOutput);
 }
 
@@ -632,16 +637,16 @@ void RdbStoreImpl::BeginTransaction()
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->BeginTransaction();
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->BeginTransactionWithDetail();
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 int64_t RdbStoreImpl::BeginTransSync()
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", ERR_NULL);
-    auto [errCode, rxid] = store->BeginTrans();
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), rxid);
+    auto [rdbErr, rxid] = store->BeginTransWithDetail();
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, rxid);
     return rxid;
 }
 
@@ -649,48 +654,51 @@ void RdbStoreImpl::Commit()
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->Commit();
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->CommitWithDetail();
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::CommitWithTxId(int64_t txId)
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->Commit(txId);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->CommitWithDetail(txId);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::RollBack()
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->RollBack();
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->RollBackWithDetail();
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::RollbackSync(int64_t txId)
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->RollBack(txId);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->RollBackWithDetail(txId);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::BackupSync(string_view destName)
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->Backup(std::string(destName));
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->BackupWithDetail(std::string(destName), {}, true);
+    if (rdbErr.code == OHOS::NativeRdb::E_DB_NOT_EXIST) {
+        return;
+    }
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::RestoreWithSrcName(string_view srcName)
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->Restore(std::string(srcName));
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->RestoreWithDetail(std::string(srcName));
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::RestoreWithVoid()
@@ -698,16 +706,16 @@ void RdbStoreImpl::RestoreWithVoid()
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     ASSERT_THROW_NON_SYSTEM_ERROR(isSystemApp_, RDB_DO_NOTHING);
-    int errCode = store->Restore("");
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->RestoreWithDetail("");
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::SetDistributedTablesWithTables(array_view<string> tables)
 {
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    int errCode = store->SetDistributedTables(std::vector<std::string>(tables.begin(), tables.end()));
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->SetDistributedTablesWithDetail(std::vector<std::string>(tables.begin(), tables.end()));
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::SetDistributedTablesWithType(array_view<string> tables, DistributedType type)
@@ -716,8 +724,9 @@ void RdbStoreImpl::SetDistributedTablesWithType(array_view<string> tables, Distr
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     auto [isValidType, nativeTableType] = ani_rdbutils::DistributedTableTypeToNative(type);
     ASSERT_THROW_PARAM_ERROR(isValidType, "type must be a DistributedTableType.", "", RDB_DO_NOTHING);
-    int errCode = store->SetDistributedTables(std::vector<std::string>(tables.begin(), tables.end()), nativeTableType);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr =
+        store->SetDistributedTablesWithDetail(std::vector<std::string>(tables.begin(), tables.end()), nativeTableType);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::SetDistributedTablesWithConfig(
@@ -736,9 +745,9 @@ void RdbStoreImpl::SetDistributedTablesWithConfig(
         return;
     }
 
-    int errCode = store->SetDistributedTables(
+    auto rdbErr = store->SetDistributedTablesWithDetail(
         std::vector<std::string>(tables.begin(), tables.end()), nativeTableType, nativeConfig);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::SetDistributedTablesWithOptionConfig(
@@ -770,8 +779,8 @@ void RdbStoreImpl::SetDistributedTablesWithOptionConfig(
             OHOS::NativeRdb::E_NOT_SUPPORT, "The CloudDistributedTable is not support DEVICE_COLLABORATION."));
         return;
     }
-    int errCode = store->SetDistributedTables(tableList, nativeTableType, nativeConfig);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->SetDistributedTablesWithDetail(tableList, nativeTableType, nativeConfig);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::RequestFullDataDonationAsync(array_view<string> tables)
@@ -779,11 +788,11 @@ void RdbStoreImpl::RequestFullDataDonationAsync(array_view<string> tables)
     ASSERT_THROW_NON_SYSTEM_ERROR(isSystemApp_, RDB_DO_NOTHING);
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR_EXT(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
-    ASSERT_THROW_INNER_ERROR_EXT(!tables.empty() && tables.size() <= TABLE_DONATION_MAX,
-        OHOS::NativeRdb::E_INVALID_ARGS, "", RDB_DO_NOTHING);
+    ASSERT_THROW_INNER_ERROR_EXT(
+        !tables.empty() && tables.size() <= TABLE_DONATION_MAX, OHOS::NativeRdb::E_INVALID_ARGS, "", RDB_DO_NOTHING);
     std::vector<std::string> tableList(tables.begin(), tables.end());
     int errCode = store->RequestFullDataDonation(tableList);
-    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::RetainDeviceDataAsync(map_view<string, array<string>> retainDevices)
@@ -802,8 +811,8 @@ void RdbStoreImpl::RetainDeviceDataAsync(map_view<string, array<string>> retainD
         }
         nativeRetainDevices.emplace(table, std::vector<std::string>(devices.begin(), devices.end()));
     }
-    int errCode = store->RetainDeviceData(nativeRetainDevices);
-    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(errCode, "", RDB_DO_NOTHING);
+    auto rdbErr = store->RetainDeviceDataWithDetail(nativeRetainDevices);
+    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 int64_t RdbStoreImpl::UpdateDistributedInfoAsync(DistributedInfo info, weak::RdbPredicates predicates)
@@ -815,8 +824,8 @@ int64_t RdbStoreImpl::UpdateDistributedInfoAsync(DistributedInfo info, weak::Rdb
     ASSERT_THROW_PARAM_ERROR(rdbPredicateNative != nullptr, "predicates", "an RdbPredicates.", ERR_NULL);
     auto [isValidInfo, nativeInfo] = ani_rdbutils::DistributedInfoToNative(info);
     ASSERT_THROW_PARAM_ERROR(isValidInfo, "config must be a DistributedConfig.", "", 0);
-    auto [errCode, output] = store->UpdateDistributedInfo(nativeInfo, *rdbPredicateNative);
-    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(errCode, store->GetLastErrorMsg(), output);
+    auto [rdbErr, output] = store->UpdateDistributedInfoWithDetail(nativeInfo, *rdbPredicateNative);
+    CHECK_ERRCODE_THROW_INNER_ERROR_EXT(rdbErr.code, rdbErr.msg, output);
     return output;
 }
 
@@ -826,9 +835,9 @@ string RdbStoreImpl::ObtainDistributedTableNameSync(string_view device, string_v
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", "");
     std::string deviceStr(device);
     std::string tableStr(table);
-    int errCode;
+    int errCode = OHOS::NativeRdb::E_ERROR;
     std::string distributedTableName = store->ObtainDistributedTableName(deviceStr, tableStr, errCode);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), string(""));
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", string(""));
     return distributedTableName;
 }
 
@@ -938,7 +947,7 @@ void RdbStoreImpl::CloudSyncWithProgress(SyncMode mode, callback_view<void(Progr
         };
     std::vector<std::string> nativeTables;
     int errCode = store->Sync(option, nativeTables, nativeProgressCallback);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::CloudSyncWithTable(
@@ -957,7 +966,7 @@ void RdbStoreImpl::CloudSyncWithTable(
             }
         };
     int errCode = store->Sync(option, nativeTables, nativeProgressCallback);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::CloudSyncWithPredicates(
@@ -978,7 +987,7 @@ void RdbStoreImpl::CloudSyncWithPredicates(
             }
         };
     int errCode = store->Sync(option, *rdbPredicateNative, nativeProgressCallback);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 void RdbStoreImpl::CloudSyncWithConfig(
     CloudSyncConfig const &config, callback_view<void(ProgressDetails const &)> progress)
@@ -994,8 +1003,7 @@ void RdbStoreImpl::CloudSyncWithConfig(
         .isBlock = false,
         .isDownloadOnly = config.downloadOnly.has_value() ? config.downloadOnly.value() : false,
         .isEnablePredicate = config.enablePredicate.has_value() ? config.enablePredicate.value() : false,
-        .isFullSync = config.fullSync.has_value() ? config.fullSync.value() : false
-    };
+        .isFullSync = config.fullSync.has_value() ? config.fullSync.value() : false };
     std::shared_ptr<OHOS::NativeRdb::RdbPredicates> nativePredicates;
     if (config.predicates.has_value()) {
         nativePredicates = ani_rdbutils::GetNativePredicatesFromTaihe(config.predicates.value());
@@ -1021,7 +1029,7 @@ void RdbStoreImpl::CloudSyncWithConfig(
         std::vector<std::string> emptyTables;
         errCode = store->Sync(option, emptyTables, nativeProgressCallback);
     }
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 ResultSet RdbStoreImpl::RemoteQuerySync(
@@ -1040,7 +1048,7 @@ ResultSet RdbStoreImpl::RemoteQuerySync(
     errCode = OHOS::NativeRdb::E_ERROR;
     auto resultSetNative = store->RemoteQuery(std::string(device), *rdbPredicateNative, fields, errCode);
     ASSERT_THROW_INNER_ERROR(
-        resultSetNative != nullptr, errCode, store->GetLastErrorMsg(), (make_holder<ResultSetImpl, ResultSet>()));
+        resultSetNative != nullptr, errCode, "", (make_holder<ResultSetImpl, ResultSet>()));
     return make_holder<ResultSetImpl, ResultSet>(resultSetNative);
 }
 
@@ -1298,7 +1306,7 @@ void RdbStoreImpl::Emit(string_view event)
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     int errCode = store->Notify(std::string(event));
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::CloseSync()
@@ -1325,8 +1333,8 @@ int32_t RdbStoreImpl::AttachWithWaitTime(
             waitTimeNative >= WAIT_TIME_MIN && waitTimeNative <= WAIT_TIME_MAX, "waitTime cannot exceed 300s.", "", 0);
     }
     OHOS::NativeRdb::RdbStoreConfig config(fullPathStr);
-    auto [errCode, output] = store->Attach(config, attachNameStr, waitTimeNative);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
+    auto [rdbErr, output] = store->AttachWithDetail(config, attachNameStr, waitTimeNative);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, output);
     return output;
 }
 
@@ -1353,8 +1361,8 @@ int32_t RdbStoreImpl::AttachWithContext(
             waitTimeValue >= WAIT_TIME_MIN && waitTimeValue <= WAIT_TIME_MAX, "waitTime cannot exceed 300s.", "", 0);
     }
 
-    auto [errCode, output] = store->Attach(storeConfig, attachNameStr, waitTimeValue);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
+    auto [rdbErr, output] = store->AttachWithDetail(storeConfig, attachNameStr, waitTimeValue);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, output);
     return output;
 }
 
@@ -1364,12 +1372,12 @@ int32_t RdbStoreImpl::DetachSync(string_view attachName, optional_view<int32_t> 
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", ERR_NULL);
     if (waitTime.has_value()) {
         int32_t waitTimeValue = waitTime.value();
-        auto [errCode, output] = store->Detach(std::string(attachName), waitTimeValue);
-        CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
+        auto [rdbErr, output] = store->DetachWithDetail(std::string(attachName), waitTimeValue);
+        CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, output);
         return output;
     } else {
-        auto [errCode, output] = store->Detach(std::string(attachName));
-        CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
+        auto [rdbErr, output] = store->DetachWithDetail(std::string(attachName));
+        CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, output);
         return output;
     }
 }
@@ -1380,8 +1388,8 @@ void RdbStoreImpl::LockRowSync(weak::RdbPredicates predicates)
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     auto rdbPredicateNative = ani_rdbutils::GetNativePredicatesFromTaihe(predicates);
     ASSERT_THROW_PARAM_ERROR(rdbPredicateNative != nullptr, "predicates", "an RdbPredicates.", RDB_DO_NOTHING);
-    int errCode = store->ModifyLockStatus(*rdbPredicateNative, true);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->ModifyLockStatusWithDetail(*rdbPredicateNative, true);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::UnlockRowSync(weak::RdbPredicates predicates)
@@ -1390,8 +1398,8 @@ void RdbStoreImpl::UnlockRowSync(weak::RdbPredicates predicates)
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     auto rdbPredicateNative = ani_rdbutils::GetNativePredicatesFromTaihe(predicates);
     ASSERT_THROW_PARAM_ERROR(rdbPredicateNative != nullptr, "predicates", "an RdbPredicates.", RDB_DO_NOTHING);
-    int errCode = store->ModifyLockStatus(*rdbPredicateNative, false);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto rdbErr = store->ModifyLockStatusWithDetail(*rdbPredicateNative, false);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, RDB_DO_NOTHING);
 }
 
 ResultSet RdbStoreImpl::QueryLockedRowSync(weak::RdbPredicates predicates, optional_view<array<string>> columns)
@@ -1426,7 +1434,7 @@ int32_t RdbStoreImpl::LockCloudContainerSync()
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", 0);
     ASSERT_THROW_NON_SYSTEM_ERROR(isSystemApp_, 0);
     auto [errCode, output] = store->LockCloudContainer();
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", output);
     return output;
 }
 
@@ -1435,8 +1443,8 @@ void RdbStoreImpl::UnlockCloudContainerSync()
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
     ASSERT_THROW_NON_SYSTEM_ERROR(isSystemApp_, RDB_DO_NOTHING);
-    int errCode = store->UnlockCloudContainer();
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    auto errCode = store->UnlockCloudContainer();
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 Transaction RdbStoreImpl::CreateTransactionSync(
@@ -1452,8 +1460,8 @@ Transaction RdbStoreImpl::CreateTransactionSync(
             transactionType = (int)(optType.transactionType.value());
         }
     }
-    auto [errCode, transaction] = store->CreateTransaction(transactionType);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), (make_holder<TransactionImpl, Transaction>()));
+    auto [rdbErr, transaction] = store->CreateTransactionWithDetail(transactionType);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, (make_holder<TransactionImpl, Transaction>()));
     ASSERT_THROW_INNER_ERROR(
         transaction != nullptr, NativeRdb::E_ERROR, "", (make_holder<TransactionImpl, Transaction>()));
     return make_holder<TransactionImpl, Transaction>(transaction);
@@ -1491,9 +1499,11 @@ int64_t RdbStoreImpl::BatchInsertWithConflictResolutionSync(taihe::string_view t
             valuesBucket.get_ref<ohos::data::relationalStore::ValuesBucket::tag_t::VALUESBUCKET>()));
     }
     auto conflictResolution = ani_rdbutils::ConflictResolutionToNative(conflict);
-    auto [errCode, output] = store->BatchInsert(std::string(table), buckets, conflictResolution);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), output);
-    return output;
+    OHOS::NativeRdb::BatchInsertConfig batchConfig;
+    batchConfig.resolution = conflictResolution;
+    auto [rdbErr, batchResult] = store->BatchInsertWithDetail(std::string(table), buckets, batchConfig);
+    CHECK_ERRCODE_THROW_INNER_ERROR(rdbErr.code, rdbErr.msg, batchResult.changed);
+    return batchResult.changed;
 }
 
 void RdbStoreImpl::RekeySync(taihe::optional_view<ohos::data::relationalStore::CryptoParam> cryptoParam)
@@ -1507,7 +1517,7 @@ void RdbStoreImpl::RekeySync(taihe::optional_view<ohos::data::relationalStore::C
     ASSERT_THROW_INNER_ERROR(
         cryptoParamNative.IsValid(), NativeRdb::E_INVALID_ARGS_NEW, "Illegal CryptoParam.", RDB_DO_NOTHING);
     auto errCode = store->Rekey(cryptoParamNative);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::RekeyExSync(ohos::data::relationalStore::CryptoParam const &cryptoParam)
@@ -1518,7 +1528,7 @@ void RdbStoreImpl::RekeyExSync(ohos::data::relationalStore::CryptoParam const &c
     ASSERT_THROW_INNER_ERROR(
         cryptoParamNative.IsValid(), NativeRdb::E_INVALID_ARGS_NEW, "Illegal CryptoParam.", RDB_DO_NOTHING);
     auto errCode = store->RekeyEx(cryptoParamNative);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 void RdbStoreImpl::StopCloudSyncPromise()
@@ -1528,7 +1538,7 @@ void RdbStoreImpl::StopCloudSyncPromise()
 
     LOG_DEBUG("RdbStoreImpl::StopCloudSync start.");
     auto errCode = store->StopCloudSync();
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
     LOG_DEBUG("RdbStoreImpl::StopCloudSync success.");
 }
 
@@ -1540,7 +1550,7 @@ void RdbStoreImpl::SetLocaleSync(taihe::string_view locale)
     ASSERT_THROW_INNER_ERROR(
         !localeNative.empty(), NativeRdb::E_INVALID_ARGS_NEW, "locale cannot be empty", RDB_DO_NOTHING);
     auto errCode = store->ConfigLocale(localeNative);
-    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, store->GetLastErrorMsg(), RDB_DO_NOTHING);
+    CHECK_ERRCODE_THROW_INNER_ERROR(errCode, "", RDB_DO_NOTHING);
 }
 
 template<class FuncType>

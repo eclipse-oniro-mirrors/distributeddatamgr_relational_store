@@ -2617,3 +2617,4 @@ HWTEST_F(RdbDoubleWriteTest, RdbStore_DoubleWrite_RestoreCorruptSlave, TestSize.
     ASSERT_NE(store, nullptr);
     EXPECT_NE(store->Restore(std::string(""), {}), E_OK);
 }
+

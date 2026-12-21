@@ -22,6 +22,7 @@
 #include "common.h"
 #include "rdb_errno.h"
 #include "rdb_helper.h"
+#include "rdb_predicates.h"
 #include "rdb_open_callback.h"
 
 using namespace testing::ext;
@@ -754,9 +755,11 @@ HWTEST_F(TransactionTest, RdbStore_Transaction_063, TestSize.Level1)
     ASSERT_EQ(rs, E_OK);
 }
 
+
 /**
  * @tc.name: T_ErrMsg_001
- * @tc.desc: Verify Transaction GetLastErrorMsg delegates to TransDB -> conn when SQL has syntax error.
+ * @tc.desc: Verify Transaction Execute reports the exact sqlite syntax error message
+ *           on the RdbErr out-param.
  * @tc.type: FUNC
  */
 HWTEST_F(TransactionTest, T_ErrMsg_001, TestSize.Level1)
@@ -767,18 +770,18 @@ HWTEST_F(TransactionTest, T_ErrMsg_001, TestSize.Level1)
     ASSERT_NE(transaction, nullptr);
 
     // "CREAATE" is a misspelled keyword -- prepare fails with a syntax error
-    auto [execRet, value] = transaction->Execute("CREAATE TABLE t_errmsg_test(id int)");
+    auto [err, value] = transaction->ExecuteWithDetail("CREAATE TABLE t_errmsg_test(id int)");
+    auto execRet = err.code;
     EXPECT_EQ(execRet, E_SQLITE_ERROR);
-    std::string errMsg = transaction->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("syntax"), std::string::npos);
+    EXPECT_EQ(err.msg, "near \"CREAATE\": syntax error");
 
     transaction->Rollback();
 }
 
 /**
  * @tc.name: T_ErrMsg_002
- * @tc.desc: Verify Transaction GetLastErrorMsg delegates to TransDB -> conn when inserting into non-existent table.
+ * @tc.desc: Verify the RdbErr BatchInsert overload of Transaction reports the
+ *           sqlite error context when the destination table does not exist.
  * @tc.type: FUNC
  */
 HWTEST_F(TransactionTest, T_ErrMsg_002, TestSize.Level1)
@@ -788,18 +791,25 @@ HWTEST_F(TransactionTest, T_ErrMsg_002, TestSize.Level1)
     ASSERT_EQ(ret, E_OK);
     ASSERT_NE(transaction, nullptr);
 
-    auto [execRet, value] = transaction->Execute("INSERT INTO t_errmsg_nonexist VALUES(1)");
-    EXPECT_EQ(execRet, E_SQLITE_ERROR);
-    std::string errMsg = transaction->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("no such table"), std::string::npos);
+    ValuesBuckets rows;
+    ValuesBucket row;
+    row.Put("name", "Jim");
+    rows.Put(std::move(row));
+
+    auto [err, changed] = transaction->BatchInsertWithDetail("nonexistent_table", rows);
+    auto status = err.code;
+    EXPECT_NE(status, E_OK) << "inserting into a nonexistent table must fail";
+    EXPECT_EQ(changed, -1) << "a failed batch insert reports no changed rows";
+    EXPECT_EQ(err.code, status) << "the RdbErr code must match the returned status";
+    EXPECT_NE(err.msg, "") << "the sqlite error context must be reported";
 
     transaction->Rollback();
 }
 
 /**
  * @tc.name: T_ErrMsg_003
- * @tc.desc: Verify Transaction GetLastErrorMsg returns empty string after Close (store is nullptr).
+ * @tc.desc: Verify the RdbErr BatchInsert overload of Transaction succeeds with
+ *           zero changed rows for an empty ValuesBuckets input.
  * @tc.type: FUNC
  */
 HWTEST_F(TransactionTest, T_ErrMsg_003, TestSize.Level1)
@@ -809,8 +819,306 @@ HWTEST_F(TransactionTest, T_ErrMsg_003, TestSize.Level1)
     ASSERT_EQ(ret, E_OK);
     ASSERT_NE(transaction, nullptr);
 
-    // Close the transaction -- internal store_ becomes nullptr
-    transaction->Close();
-    std::string errMsg = transaction->GetLastErrorMsg();
-    EXPECT_TRUE(errMsg.empty());
+    ValuesBuckets rows;
+    auto [err, changed] = transaction->BatchInsertWithDetail("test", rows);
+    auto status = err.code;
+    EXPECT_EQ(status, E_OK) << "an empty batch insert must succeed";
+    EXPECT_EQ(changed, 0) << "an empty batch insert changes no rows";
+    EXPECT_EQ(err.code, E_OK);
+    EXPECT_EQ(err.msg, "") << "a successful call leaves the RdbErr message empty";
+
+    transaction->Rollback();
+}
+
+
+class BareTransaction : public Transaction {
+public:
+    int32_t Close() override
+    {
+        return E_OK;
+    }
+    std::pair<int32_t, int64_t> BatchInsert(const std::string &table, const Rows &rows) override
+    {
+        return { E_OK, 0 };
+    }
+};
+
+/**
+ * @tc.name: CovBranch_RollbackNoTransaction_001
+ * @tc.desc: Rollback without a begun transaction takes the empty-stack branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, CovBranch_RollbackNoTransaction_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_rollback.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TransactionTest::TransactionTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_NE(store->RollBackWithDetail().code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_TxnBadSql_001
+ * @tc.desc: A transaction Execute with a syntax error takes the statement failure
+ *           branch of the transaction-scoped store.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, CovBranch_TxnBadSql_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_txnbad.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TransactionTest::TransactionTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto [txnErr, transaction] = store->CreateTransactionWithDetail(Transaction::IMMEDIATE);
+    EXPECT_EQ(txnErr.code, E_OK);
+    ASSERT_NE(transaction, nullptr);
+    auto [err, value] = transaction->ExecuteWithDetail("SELEC bad syntax");
+    EXPECT_NE(err.code, E_OK);
+    EXPECT_FALSE(err.msg.empty());
+    EXPECT_EQ(transaction->CommitWithDetail().code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_TxnClosedStore_001
+ * @tc.desc: Transaction CRUD after the owning store is closed returns
+ *           E_ALREADY_CLOSED from the expired-connection branches.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, CovBranch_TxnClosedStore_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_txnclosed.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TransactionTest::TransactionTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto [txnErr, transaction] = store->CreateTransactionWithDetail(Transaction::IMMEDIATE);
+    EXPECT_EQ(txnErr.code, E_OK);
+    ASSERT_NE(transaction, nullptr);
+    store = nullptr;
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    row.PutString("name", "a");
+    EXPECT_EQ(transaction->InsertWithDetail("test", row).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction->UpdateWithDetail(row, RdbPredicates("test")).first.code, E_ALREADY_CLOSED);
+    EXPECT_EQ(transaction->ExecuteWithDetail("SELECT 1").first.code, E_ALREADY_CLOSED);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_TxnInsertConflict_001
+ * @tc.desc: A transaction insert that violates the primary key fails the statement
+ *           and skips the audit-append branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, CovBranch_TxnInsertConflict_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_txnconflict.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TransactionTest::TransactionTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    ValuesBucket seed;
+    seed.PutInt("id", 1);
+    seed.PutString("name", "a");
+    auto [txnErr, transaction] = store->CreateTransactionWithDetail(Transaction::IMMEDIATE);
+    EXPECT_EQ(txnErr.code, E_OK);
+    ASSERT_NE(transaction, nullptr);
+    EXPECT_EQ(transaction->InsertWithDetail("test", seed).first.code, E_OK);
+    seed.PutString("name", "b");
+    auto [err, rowId] = transaction->InsertWithDetail("test", seed);
+    EXPECT_NE(err.code, E_OK);
+    EXPECT_FALSE(err.msg.empty());
+    EXPECT_EQ(transaction->RollbackWithDetail().code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_TxnCrudBadTable_001
+ * @tc.desc: Transaction insert, update and execute against a nonexistent table
+ *           take the statement failure branches.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, CovBranch_TxnCrudBadTable_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_txnbadtbl.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TransactionTest::TransactionTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto [txnErr, transaction] = store->CreateTransactionWithDetail(Transaction::IMMEDIATE);
+    EXPECT_EQ(txnErr.code, E_OK);
+    ASSERT_NE(transaction, nullptr);
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    row.PutString("name", "a");
+    auto [insErr, rowId] = transaction->InsertWithDetail("no_such_table", row);
+    EXPECT_NE(insErr.code, E_OK);
+    auto [updErr, changed] = transaction->UpdateWithDetail(row, RdbPredicates("no_such_table"));
+    EXPECT_NE(updErr.code, E_OK);
+    auto [execErr, value] = transaction->ExecuteWithDetail("SELECT FROM");
+    EXPECT_NE(execErr.code, E_OK);
+    EXPECT_EQ(transaction->RollbackWithDetail().code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_TxnInsertIgnoreConflict_001
+ * @tc.desc: A transaction insert with ON_CONFLICT_IGNORE on a duplicate key
+ *           succeeds with row id zero.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, CovBranch_TxnInsertIgnoreConflict_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_txnignore.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TransactionTest::TransactionTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    ValuesBucket seed;
+    seed.PutInt("id", 1);
+    seed.PutString("name", "a");
+    auto [txnErr, transaction] = store->CreateTransactionWithDetail(Transaction::IMMEDIATE);
+    EXPECT_EQ(txnErr.code, E_OK);
+    ASSERT_NE(transaction, nullptr);
+    EXPECT_EQ(transaction->InsertWithDetail("test", seed, {}).first.code, E_OK);
+    InsertConfig insertConfig;
+    insertConfig.resolution = ConflictResolution::ON_CONFLICT_IGNORE;
+    seed.PutString("name", "b");
+    auto [err, rowId] = transaction->InsertWithDetail("test", seed, insertConfig);
+    EXPECT_EQ(err.code, E_OK);
+    EXPECT_LE(rowId, 0);
+    EXPECT_EQ(transaction->RollbackWithDetail().code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_RollbackInTransaction_001
+ * @tc.desc: Rollback while the transaction stack is non-empty takes the
+ *           stack-aware branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, CovBranch_RollbackInTransaction_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_rbtxn.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TransactionTest::TransactionTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->BeginTransactionWithDetail().code, E_OK);
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    row.PutString("name", "a");
+    EXPECT_EQ(store->InsertWithDetail("test", row, {}).first.code, E_OK);
+    EXPECT_EQ(store->RollBackWithDetail().code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_BareTransactionDefaults_001
+ * @tc.desc: Cover the Transaction base-class bridges and WithDetail defaults:
+ *           an unoverridden transaction reports E_NOT_SUPPORT.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, CovBranch_BareTransactionDefaults_001, TestSize.Level1)
+{
+    BareTransaction transaction;
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    row.PutString("name", "a");
+    EXPECT_NE(transaction.Commit(), E_OK);
+    EXPECT_NE(transaction.Rollback(), E_OK);
+    EXPECT_NE(transaction.Insert("test", row).first, E_OK);
+    EXPECT_NE(transaction.Update(row, RdbPredicates("test")).first, E_OK);
+    EXPECT_NE(transaction.Delete(RdbPredicates("test")).first, E_OK);
+    EXPECT_NE(transaction.Execute("SELECT 1", RdbStore::Values()).first, E_OK);
+    EXPECT_NE(transaction.ExecuteExt("SELECT 1", {}).first, E_OK);
+    EXPECT_EQ(nullptr, transaction.QueryByStep("SELECT 1", RdbStore::Values()).get());
+    EXPECT_EQ(E_OK, transaction.Close());
+}
+
+/**
+ * @tc.name: CovBranch_TxnBatchInsertNoChange_001
+ * @tc.desc: A transaction batch insert whose rows are all ignored (ON CONFLICT
+ *           IGNORE duplicates) succeeds with zero changed rows.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, CovBranch_TxnBatchInsertNoChange_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_txnbatch.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    TransactionTest::TransactionTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    ValuesBucket seed;
+    seed.PutInt("id", 1);
+    seed.PutString("name", "a");
+    auto [insErr, insRowId] = store->Insert("test", seed);
+    EXPECT_EQ(insErr, E_OK);
+    auto [txnErr, transaction] = store->CreateTransactionWithDetail(Transaction::IMMEDIATE);
+    EXPECT_EQ(txnErr.code, E_OK);
+    ASSERT_NE(transaction, nullptr);
+    std::vector<ValuesBucket> rowList;
+    for (const char *name : { "dup", "dup2" }) {
+        ValuesBucket bucket;
+        bucket.PutInt("id", 1);
+        bucket.PutString("name", name);
+        rowList.push_back(bucket);
+    }
+    ValuesBuckets rows(rowList);
+    BatchInsertConfig batchConfig;
+    batchConfig.resolution = ConflictResolution::ON_CONFLICT_IGNORE;
+    auto [err, results] = transaction->BatchInsertWithDetail("test", rows, batchConfig);
+    EXPECT_EQ(err.code, E_OK);
+    EXPECT_EQ(results.changed, 0);
+    EXPECT_EQ(transaction->CommitWithDetail().code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+
+/**
+ * @tc.name: RdbStore_Transaction_QueryMissingTable_059
+ * @tc.desc: Query a missing table inside a transaction (safe step result set):
+ *           the query returns timely, the original prepare error code and the
+ *           sqlite detail stay readable, and the transaction can still roll back.
+ * @tc.type: FUNC
+ */
+HWTEST_F(TransactionTest, RdbStore_Transaction_QueryMissingTable_059, TestSize.Level1)
+{
+    ASSERT_NE(store_, nullptr);
+    auto [ret, transaction] = store_->CreateTransaction(Transaction::IMMEDIATE);
+    ASSERT_EQ(ret, E_OK);
+    ASSERT_NE(transaction, nullptr);
+
+    auto resultSet = transaction->QueryByStep("SELECT * FROM trans_missing_table");
+    ASSERT_NE(resultSet, nullptr);
+    auto [errCode, colNames] = resultSet->GetWholeColumnNames();
+    EXPECT_EQ(errCode, E_SQLITE_ERROR) << "the original prepare error code is carried out";
+    EXPECT_TRUE(colNames.empty()) << "no columns on a failed prepare";
+    std::string errMsg = resultSet->GetLastErrorMsg();
+    EXPECT_NE(errMsg.find("no such table"), std::string::npos) << "the missing-table detail stays readable";
+    EXPECT_NE(resultSet->GoToNextRow(), E_OK) << "iteration reports the failure instead of hanging";
+    EXPECT_EQ(resultSet->Close(), E_OK);
+
+    int rollbackRet = transaction->Rollback();
+    EXPECT_EQ(rollbackRet, E_OK) << "the transaction is still usable after the failed query";
 }

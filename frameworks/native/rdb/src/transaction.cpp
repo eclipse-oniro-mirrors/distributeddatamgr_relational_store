@@ -31,6 +31,78 @@ int32_t Transaction::RegisterCreator(Creator creator)
     return E_OK;
 }
 
+int32_t Transaction::Commit()
+{
+    return CommitWithDetail().code;
+}
+
+int32_t Transaction::Rollback()
+{
+    return RollbackWithDetail().code;
+}
+
+RdbErr Transaction::CommitWithDetail()
+{
+    return RdbErr{ E_NOT_SUPPORT };
+}
+
+RdbErr Transaction::RollbackWithDetail()
+{
+    return RdbErr{ E_NOT_SUPPORT };
+}
+
+std::pair<RdbErr, int64_t> Transaction::InsertWithDetail(
+    const std::string &table, const Row &row, const InsertConfig &config)
+{
+    (void)table;
+    (void)row;
+    (void)config;
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
+}
+
+std::pair<RdbErr, int64_t> Transaction::BatchInsertWithDetail(
+    const std::string &table, const RefRows &rows)
+{
+    (void)table;
+    (void)rows;
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
+}
+
+std::pair<RdbErr, Results> Transaction::BatchInsertWithDetail(
+    const std::string &table, const RefRows &rows, const BatchInsertConfig &config)
+{
+    (void)table;
+    (void)rows;
+    (void)config;
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
+}
+
+std::pair<RdbErr, Results> Transaction::UpdateWithDetail(
+    const Row &row, const AbsRdbPredicates &predicates, const UpdateConfig &config)
+{
+    (void)row;
+    (void)predicates;
+    (void)config;
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
+}
+
+std::pair<RdbErr, Results> Transaction::DeleteWithDetail(
+    const AbsRdbPredicates &predicates, const DeleteConfig &config)
+{
+    (void)predicates;
+    (void)config;
+    return { RdbErr{ E_NOT_SUPPORT }, -1 };
+}
+
+std::pair<RdbErr, ValueObject> Transaction::ExecuteWithDetail(
+    const std::string &sql, const Values &args, const ExecuteConfig &config)
+{
+    (void)sql;
+    (void)args;
+    (void)config;
+    return { RdbErr{ E_NOT_SUPPORT }, ValueObject() };
+}
+
 std::pair<int32_t, int64_t> Transaction::Insert(
     const std::string &table, const Row &row, Resolution resolution)
 {
@@ -145,32 +217,38 @@ std::shared_ptr<ResultSet> Transaction::QueryByStep(
     return QueryByStep(predicates, columns, options, QueryConfig{});
 }
 
-// Per-op config canonical entries: subclasses MUST override these to provide CRUD with timeout.
-// The base defaults terminate the delegation chain so old-overload callers receive E_NOT_SUPPORT
-// (or nullptr) when the subclass does not implement the per-op config overload, instead of
-// silently dropping the timeout by delegating back to the old overloads.
 std::pair<int32_t, int64_t> Transaction::Insert(
     const std::string &table, const Row &row, const InsertConfig &config)
 {
-    return { E_NOT_SUPPORT, -1 };
+    auto [err, rowId] = InsertWithDetail(table, row, config);
+    return { err.code, rowId };
+}
+
+std::pair<int32_t, int64_t> Transaction::BatchInsert(const std::string &table, const RefRows &rows)
+{
+    auto [err, count] = BatchInsertWithDetail(table, rows);
+    return { err.code, count };
 }
 
 std::pair<int32_t, Results> Transaction::BatchInsert(const std::string &table, const RefRows &rows,
     const BatchInsertConfig &config)
 {
-    return { E_NOT_SUPPORT, -1 };
+    auto [err, results] = BatchInsertWithDetail(table, rows, config);
+    return { err.code, results };
 }
 
 std::pair<int32_t, Results> Transaction::Update(const Row &row, const AbsRdbPredicates &predicates,
     const UpdateConfig &config)
 {
-    return { E_NOT_SUPPORT, -1 };
+    auto [err, results] = UpdateWithDetail(row, predicates, config);
+    return { err.code, results };
 }
 
 std::pair<int32_t, Results> Transaction::Delete(
     const AbsRdbPredicates &predicates, const DeleteConfig &config)
 {
-    return { E_NOT_SUPPORT, -1 };
+    auto [err, results] = DeleteWithDetail(predicates, config);
+    return { err.code, results };
 }
 
 std::shared_ptr<ResultSet> Transaction::QueryByStep(const std::string &sql, const Values &args,
@@ -189,12 +267,16 @@ std::shared_ptr<ResultSet> Transaction::QueryByStep(
 std::pair<int32_t, ValueObject> Transaction::Execute(
     const std::string &sql, const Values &args, const ExecuteConfig &config)
 {
-    return { E_NOT_SUPPORT, ValueObject() };
+    auto [err, value] = ExecuteWithDetail(sql, args, config);
+    return { err.code, value };
 }
 
 std::pair<int32_t, Results> Transaction::ExecuteExt(
     const std::string &sql, const Values &args, const ExecuteConfig &config)
 {
+    (void)sql;
+    (void)args;
+    (void)config;
     return { E_NOT_SUPPORT, -1 };
 }
 } // namespace OHOS::NativeRdb

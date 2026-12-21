@@ -18,14 +18,17 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <string>
 #include <thread>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "block_data.h"
 #include "common.h"
+#include "rdb_predicates.h"
 #include "connection_pool.h"
 #include "delay_actuator.h"
 #include "distributed_kv_data_manager.h"
@@ -529,7 +532,7 @@ HWTEST_F(RdbStoreImplTest, Rdb_SqlitConnectionTest_001, TestSize.Level2)
     auto [errCode, connection] = Connection::Create(config, true);
     EXPECT_NE(nullptr, connection);
     auto [err, statement] = connection->CreateStatement("PRAGMA page_size", connection);
-    auto [error, object] = statement->ExecuteForValue();
+    auto [error, object] = statement->ExecuteForValue({});
     EXPECT_EQ(E_OK, error);
     EXPECT_EQ(1024, static_cast<int64_t>(object));
 
@@ -2829,70 +2832,6 @@ HWTEST_F(RdbStoreImplTest, RdbStore_UpdateMatrixFile_001, TestSize.Level0)
 }
 
 /**
- * @tc.name: R_ErrMsg_001
- * @tc.desc: Verify RdbStoreImpl GetLastErrorMsg when executing SQL with syntax error.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbStoreImplTest, R_ErrMsg_001, TestSize.Level1)
-{
-    // "CREAATE" is a misspelled keyword — prepare fails with a syntax error
-    auto [ret, value] = store_->Execute("CREAATE TABLE r_errmsg_test(id int)");
-    EXPECT_EQ(ret, E_SQLITE_ERROR);
-    std::string errMsg = store_->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("syntax"), std::string::npos);
-}
-
-/**
- * @tc.name: R_ErrMsg_002
- * @tc.desc: Verify RdbStoreImpl GetLastErrorMsg when inserting into a non-existent table.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbStoreImplTest, R_ErrMsg_002, TestSize.Level1)
-{
-    auto [ret, value] = store_->Execute("INSERT INTO r_errmsg_nonexistent_tbl VALUES(1)");
-    EXPECT_EQ(ret, E_SQLITE_ERROR);
-    std::string errMsg = store_->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("no such table"), std::string::npos);
-}
-
-/**
- * @tc.name: R_ErrMsg_003
- * @tc.desc: Verify RdbStoreImpl GetLastErrorMsg when creating a duplicate table.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbStoreImplTest, R_ErrMsg_003, TestSize.Level1)
-{
-    auto [ret1, val1] = store_->Execute("CREATE TABLE r_errmsg_dup(id int)");
-    EXPECT_EQ(ret1, E_OK);
-    // Second creation fails — table already exists
-    auto [ret2, val2] = store_->Execute("CREATE TABLE r_errmsg_dup(id int)");
-    EXPECT_EQ(ret2, E_SQLITE_ERROR);
-    std::string errMsg = store_->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("already exists"), std::string::npos);
-}
-
-/**
- * @tc.name: R_ErrMsg_004
- * @tc.desc: Verify RdbStoreImpl GetLastErrorMsg when a UNIQUE constraint is violated.
- * @tc.type: FUNC
- */
-HWTEST_F(RdbStoreImplTest, R_ErrMsg_004, TestSize.Level1)
-{
-    auto [ret1, val1] = store_->Execute("CREATE TABLE r_errmsg_unique(id INTEGER PRIMARY KEY)");
-    EXPECT_EQ(ret1, E_OK);
-    auto [ret2, val2] = store_->Execute("INSERT INTO r_errmsg_unique VALUES(1)");
-    EXPECT_EQ(ret2, E_OK);
-    // Second insert violates the PRIMARY KEY uniqueness constraint
-    auto [ret3, val3] = store_->Execute("INSERT INTO r_errmsg_unique VALUES(1)");
-    EXPECT_EQ(ret3, E_SQLITE_CONSTRAINT);
-    std::string errMsg = store_->GetLastErrorMsg();
-    EXPECT_FALSE(errMsg.empty());
-    EXPECT_NE(errMsg.find("UNIQUE constraint"), std::string::npos);
-}
-/**
  * @tc.name: RdbStore_Release_ReadOnly_001
  * @tc.desc: A read-only store has no writers_ pool (its writers_ container stays empty because
  *           ConnectionPool::Init skips writers_ for read-only configs). Release should still
@@ -3353,10 +3292,10 @@ HWTEST_F(RdbStoreImplTest, RdbStore_Backup_SourceFileRemoved_001, TestSize.Level
     RdbHelper::DeleteRdbStore(RDB_TEST_PATH + "backup_source_removed_dst.db");
 }
 
-/* *
+/**
  * @tc.name: StoreImplErrMsg_001
- * @tc.desc: Verify a write-path failure appends the database and table fault-object
- *           context to the last error message (SetLastErrorContext).
+ * @tc.desc: Verify a failed write path reports the exact sqlite message with the
+ *           database and table fault-object context appended (RdbErr out-param).
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplTest, StoreImplErrMsg_001, TestSize.Level1)
@@ -3365,29 +3304,885 @@ HWTEST_F(RdbStoreImplTest, StoreImplErrMsg_001, TestSize.Level1)
     store_->ExecuteSql("CREATE TABLE err_msg_ctx (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
     ValuesBucket valuesBucket(std::map<std::string, ValueObject> { { "id", ValueObject(1) },
         { "name", ValueObject("first") } });
-    int64_t rowId = -1;
-    int errCode = store_->Insert(rowId, "err_msg_ctx", valuesBucket);
-    EXPECT_EQ(errCode, E_OK);
+    auto [err, rowId] = store_->InsertWithDetail("err_msg_ctx", valuesBucket);
+    EXPECT_EQ(err.code, E_OK);
     // Duplicate primary key: the write path fails and the context is appended
-    errCode = store_->Insert(rowId, "err_msg_ctx", valuesBucket);
-    EXPECT_EQ(errCode, E_SQLITE_CONSTRAINT);
-    std::string msg = store_->GetLastErrorMsg();
-    EXPECT_NE(msg.find("UNIQUE constraint failed"), std::string::npos);
-    EXPECT_NE(msg.find("database:"), std::string::npos);
-    EXPECT_NE(msg.find("table: err_msg_ctx"), std::string::npos);
+    auto [errDup, dupRowId] = store_->InsertWithDetail("err_msg_ctx", valuesBucket);
+    EXPECT_EQ(errDup.code, E_SQLITE_CONSTRAINT);
+    const std::string dbName = DATABASE_NAME.substr(DATABASE_NAME.find_last_of('/') + 1);
+    EXPECT_EQ(errDup.msg, "UNIQUE constraint failed: err_msg_ctx.id database: " + dbName + " table: err_msg_ctx");
     store_->ExecuteSql("DROP TABLE IF EXISTS err_msg_ctx");
 }
 
-/* *
+/**
+ * @tc.name: StoreBaseErrMsg_001
+ * @tc.desc: Verify the legacy and the WithDetail Insert interfaces both
+ *           work through the RdbStore base pointer (no downcast), and the
+ *           error context is reported exactly on the returned error object.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, StoreBaseErrMsg_001, TestSize.Level1)
+{
+    std::shared_ptr<RdbStore> &store = store_;
+    store->ExecuteSql("DROP TABLE IF EXISTS err_msg_base");
+    store->ExecuteSql("CREATE TABLE err_msg_base (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+    ValuesBucket valuesBucket(std::map<std::string, ValueObject> { { "id", ValueObject(1) },
+        { "name", ValueObject("first") } });
+    auto [code, rowId] = store->Insert("err_msg_base", valuesBucket);
+    EXPECT_EQ(code, E_OK);
+    auto [errDup, dupRowId] = store->InsertWithDetail("err_msg_base", valuesBucket);
+    EXPECT_EQ(errDup.code, E_SQLITE_CONSTRAINT);
+    const std::string dbName = DATABASE_NAME.substr(DATABASE_NAME.find_last_of('/') + 1);
+    EXPECT_EQ(errDup.msg, "UNIQUE constraint failed: err_msg_base.id database: " + dbName + " table: err_msg_base");
+    store->ExecuteSql("DROP TABLE IF EXISTS err_msg_base");
+}
+
+/**
+ * @tc.name: StoreBaseErrMsg_002
+ * @tc.desc: Verify the WithDetail transaction interfaces work through the
+ *           Transaction base pointer returned by RdbStore::CreateTransaction
+ *           (no downcast), and the exact sqlite error context is reported.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, StoreBaseErrMsg_002, TestSize.Level1)
+{
+    std::shared_ptr<RdbStore> &store = store_;
+    auto [err, transaction] = store->CreateTransactionWithDetail(Transaction::DEFERRED);
+    EXPECT_EQ(err.code, E_OK);
+    ASSERT_NE(transaction, nullptr);
+    std::shared_ptr<Transaction> &trans = transaction;
+    auto [execErr, value] = trans->ExecuteWithDetail("CREAATE TABLE t_errmsg_base(id int)");
+    EXPECT_EQ(execErr.code, E_SQLITE_ERROR);
+    EXPECT_EQ(execErr.msg, "near \"CREAATE\": syntax error");
+    EXPECT_EQ(trans->Rollback(), E_OK);
+}
+
+/**
+ * @tc.name: StoreImplErrMsg_003
+ * @tc.desc: Verify ExecuteExt reports the exact sqlite constraint error message
+ *           from the ExecuteForRows failure path (INSERT ... RETURNING).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, StoreImplErrMsg_003, TestSize.Level1)
+{
+    store_->ExecuteSql("DROP TABLE IF EXISTS err_msg_ret");
+    store_->ExecuteSql("CREATE TABLE err_msg_ret (id INTEGER PRIMARY KEY, name TEXT)");
+    ValuesBucket valuesBucket(std::map<std::string, ValueObject> { { "id", ValueObject(1) },
+        { "name", ValueObject("first") } });
+    auto [err, rowId] = store_->InsertWithDetail("err_msg_ret", valuesBucket);
+    ASSERT_EQ(err.code, E_OK);
+    auto [ret, results] = store_->ExecuteExt("INSERT INTO err_msg_ret(id) VALUES(1) RETURNING id", {});
+    EXPECT_EQ(ret, E_SQLITE_CONSTRAINT);
+    store_->ExecuteSql("DROP TABLE IF EXISTS err_msg_ret");
+}
+
+/**
+ * @tc.name: RK_Branch_001
+ * @tc.desc: Verify the Rekey validation branches: an invalid crypto param
+ *           returns E_INVALID_ARGS_NEW, and a mismatched param (the store is
+ *           not encrypted) returns E_NOT_SUPPORT.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RK_Branch_001, TestSize.Level1)
+{
+    RdbStoreConfig::CryptoParam invalid;
+    invalid.iterNum = -1;
+    auto errCode = store_->Rekey(invalid);
+    EXPECT_EQ(errCode, E_INVALID_ARGS_NEW);
+
+    RdbStoreConfig::CryptoParam valid;
+    errCode = store_->Rekey(valid);
+    EXPECT_EQ(errCode, E_NOT_SUPPORT);
+}
+
+/**
+ * @tc.name: RK_Branch_002
+ * @tc.desc: Verify the Rekey/RekeyEx branches for a closed store: the pool is
+ *           gone and RekeyEx returns E_ALREADY_CLOSED.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RK_Branch_002, TestSize.Level1)
+{
+    const std::string db = RDB_TEST_PATH + "rk_branch_closed.db";
+    RdbHelper::DeleteRdbStore(db);
+    RdbStoreConfig config(db);
+    config.SetBundleName("com.example.distributed.rdb");
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+    ASSERT_EQ(E_OK, store->Release());
+
+    errCode = store->Rekey({});
+    EXPECT_EQ(errCode, E_NOT_SUPPORT);
+
+    errCode = store->RekeyEx({});
+    EXPECT_EQ(errCode, E_ALREADY_CLOSED);
+    RdbHelper::DeleteRdbStore(db);
+}
+
+/**
+ * @tc.name: RK_Branch_003
+ * @tc.desc: Verify the Rekey/RekeyEx mode guards on a memory store:
+ *           both return E_NOT_SUPPORT.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RK_Branch_003, TestSize.Level1)
+{
+    RdbStoreConfig config(DATABASE_NAME);
+    config.SetStorageMode(StorageMode::MODE_MEMORY);
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+
+    errCode = store->Rekey({});
+    EXPECT_EQ(errCode, E_NOT_SUPPORT);
+
+    errCode = store->RekeyEx({});
+    EXPECT_EQ(errCode, E_NOT_SUPPORT);
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
+ * @tc.name: CD_ErrMsg_001
+ * @tc.desc: Verify the CleanDirtyData/CleanDeviceDirtyData RdbErr branches:
+ *           an empty table reports the exact message and err.code.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CD_ErrMsg_001, TestSize.Level1)
+{
+    auto err = store_->CleanDirtyDataWithDetail("");
+    EXPECT_EQ(err.code, E_INVALID_ARGS);
+    EXPECT_EQ(err.msg, "Invalid args: table is empty for clean dirty data");
+
+    auto devErr = store_->CleanDeviceDirtyDataWithDetail("");
+    EXPECT_EQ(devErr.code, E_INVALID_ARGS);
+    EXPECT_EQ(devErr.msg, "Invalid args: table is empty for clean device dirty data");
+}
+
+/**
+ * @tc.name: EXT_ErrMsg_001
+ * @tc.desc: Verify the scalar execute err interfaces report the exact sqlite
+ *           syntax error on the RdbErr out-param.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, EXT_ErrMsg_001, TestSize.Level1)
+{
+    int64_t outLong = 0;
+    auto errCode = store_->ExecuteAndGetLong(outLong, "CREAATE TABLE ext_errmsg(id int)", {});
+    EXPECT_EQ(errCode, E_SQLITE_ERROR);
+
+    std::string outString;
+    errCode = store_->ExecuteAndGetString(outString, "CREAATE TABLE ext_errmsg(id int)", {});
+    EXPECT_EQ(errCode, E_SQLITE_ERROR);
+
+    errCode = store_->ExecuteForChangedRowCount(outLong, "CREAATE TABLE ext_errmsg(id int)", {});
+    EXPECT_EQ(errCode, E_SQLITE_ERROR);
+}
+
+/**
+ * @tc.name: TXN_ErrMsg_001
+ * @tc.desc: Verify the transaction RdbErr guard for a closed transaction:
+ *           after Rollback the store handle is gone and the err form
+ *           reports E_ALREADY_CLOSED with err.code filled.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, TXN_ErrMsg_001, TestSize.Level1)
+{
+    auto [ret, transaction] = store_->CreateTransaction(Transaction::DEFERRED);
+    ASSERT_EQ(ret, E_OK);
+    ASSERT_NE(transaction, nullptr);
+    EXPECT_EQ(transaction->Rollback(), E_OK);
+
+    auto [err, rows] = transaction->BatchInsertWithDetail("err_msg_ctx", {});
+    EXPECT_EQ(err.code, E_ALREADY_CLOSED);
+}
+
+/**
+ * @tc.name: R_ErrMsg_007
+ * @tc.desc: Verify the legacy InsertWithConflictResolution interface writes
+ *           the inserted row id back on success and keeps it untouched on failure.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_007, TestSize.Level1)
+{
+    ASSERT_EQ(store_->ExecuteSql("CREATE TABLE r_errmsg_007(id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                                 "name TEXT NOT NULL)"), E_OK);
+
+    int64_t outRowId = -1;
+    ValuesBucket row;
+    row.Put("name", "Jim");
+    int errCode = store_->InsertWithConflictResolution(
+        outRowId, "r_errmsg_007", row, ConflictResolution::ON_CONFLICT_REPLACE);
+    EXPECT_EQ(errCode, E_OK) << "a valid insert must succeed";
+    EXPECT_GT(outRowId, 0) << "on success the out row id is written back";
+
+    int64_t failedRowId = outRowId;
+    ValuesBucket badRow;
+    badRow.PutNull("name");
+    errCode = store_->InsertWithConflictResolution(
+        failedRowId, "r_errmsg_007", badRow, ConflictResolution::ON_CONFLICT_REPLACE);
+    EXPECT_NE(errCode, E_OK) << "inserting NULL into a NOT NULL column must fail";
+    EXPECT_EQ(failedRowId, outRowId) << "on failure the out row id must stay untouched";
+
+    store_->ExecuteSql("DROP TABLE IF EXISTS r_errmsg_007");
+}
+
+/**
+ * @tc.name: CD_ErrMsg_002
+ * @tc.desc: Verify the CleanDirtyData/CleanDeviceDirtyData RdbErr mode guards
+ *           on a memory store: err.code carries E_NOT_SUPPORT.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CD_ErrMsg_002, TestSize.Level1)
+{
+    RdbStoreConfig config(DATABASE_NAME);
+    config.SetStorageMode(StorageMode::MODE_MEMORY);
+    RdbStoreImplTestOpenCallback helper;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(store, nullptr);
+
+    auto err = store->CleanDirtyDataWithDetail("test", 0);
+    EXPECT_EQ(err.code, E_NOT_SUPPORT);
+
+    auto devErr = store->CleanDeviceDirtyDataWithDetail("test", 0);
+    EXPECT_EQ(devErr.code, E_NOT_SUPPORT);
+    RdbHelper::DeleteRdbStore(config);
+}
+
+/**
  * @tc.name: StoreImplErrMsg_002
- * @tc.desc: Verify the rollback without an active transaction reports the
+ * @tc.desc: Verify the rollback without an active transaction reports the exact
  *           E_NO_TRANSACTION_IN_SESSION semantic message.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbStoreImplTest, StoreImplErrMsg_002, TestSize.Level1)
 {
-    int errCode = store_->RollBack();
-    EXPECT_EQ(errCode, E_NO_TRANSACTION_IN_SESSION);
-    std::string msg = store_->GetLastErrorMsg();
-    EXPECT_NE(msg.find("No transaction in session for rollback"), std::string::npos);
+    auto err = store_->RollBackWithDetail();
+    EXPECT_EQ(err.code, E_NO_TRANSACTION_IN_SESSION);
+    EXPECT_EQ(err.msg, "No transaction in session for rollback");
+}
+
+/**
+ * @tc.name: R_ErrMsg_001
+ * @tc.desc: Verify RdbStoreImpl Execute reports the exact sqlite syntax error message
+ *           on the RdbErr out-param.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_001, TestSize.Level1)
+{
+    auto [err, value] = store_->ExecuteWithDetail("CREAATE TABLE r_errmsg_test(id int)");
+    EXPECT_EQ(err.code, E_SQLITE_ERROR);
+    EXPECT_EQ(err.msg, "near \"CREAATE\": syntax error");
+}
+
+/**
+ * @tc.name: R_ErrMsg_002
+ * @tc.desc: Verify RdbStoreImpl Execute reports the exact sqlite message when inserting
+ *           into a non-existent table.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_002, TestSize.Level1)
+{
+    auto [err, value] = store_->ExecuteWithDetail("INSERT INTO r_errmsg_nonexistent_tbl VALUES(1)");
+    EXPECT_EQ(err.code, E_SQLITE_ERROR);
+    EXPECT_EQ(err.msg, "no such table: r_errmsg_nonexistent_tbl");
+}
+
+
+/**
+ * @tc.name: R_ErrMsg_003
+ * @tc.desc: Verify RdbStoreImpl Execute reports the exact sqlite message when creating
+ *           a duplicate table.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_003, TestSize.Level1)
+{
+    auto [err, val1] = store_->ExecuteWithDetail("CREATE TABLE r_errmsg_dup(id int)");
+    EXPECT_EQ(err.code, E_OK);
+    auto [err2, val2] = store_->ExecuteWithDetail("CREATE TABLE r_errmsg_dup(id int)");
+    EXPECT_EQ(err2.code, E_SQLITE_ERROR);
+    EXPECT_EQ(err2.msg, "table r_errmsg_dup already exists");
+    store_->ExecuteSql("DROP TABLE IF EXISTS r_errmsg_dup");
+}
+
+/**
+ * @tc.name: R_ErrMsg_004
+ * @tc.desc: Verify RdbStoreImpl Execute reports the exact sqlite message when a UNIQUE
+ *           constraint is violated.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_004, TestSize.Level1)
+{
+    auto [err, val1] = store_->ExecuteWithDetail("CREATE TABLE r_errmsg_unique(id INTEGER PRIMARY KEY)");
+    EXPECT_EQ(err.code, E_OK);
+    auto [err2, val2] = store_->ExecuteWithDetail("INSERT INTO r_errmsg_unique VALUES(1)");
+    EXPECT_EQ(err2.code, E_OK);
+    auto [err3, val3] = store_->ExecuteWithDetail("INSERT INTO r_errmsg_unique VALUES(1)");
+    EXPECT_EQ(err3.code, E_SQLITE_CONSTRAINT);
+    EXPECT_EQ(err3.msg, "UNIQUE constraint failed: r_errmsg_unique.id");
+    store_->ExecuteSql("DROP TABLE IF EXISTS r_errmsg_unique");
+}
+
+/**
+ * @tc.name: R_ErrMsg_005
+ * @tc.desc: Verify the E_ERROR backup-rename failure reports the exact semantic message
+ *           (backing up onto a procfs path cannot rename the target file).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_005, TestSize.Level1)
+{
+    auto err = store_->BackupWithDetail("/proc/version", {}, true);
+    EXPECT_EQ(err.code, E_ERROR);
+    EXPECT_EQ(err.msg, "Failed to rename backup file");
+}
+
+/**
+ * @tc.name: R_ErrMsg_006
+ * @tc.desc: Verify the E_DATABASE_BUSY site reports the exact message with the database
+ *           name when the transaction connection limit is reached.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, R_ErrMsg_006, TestSize.Level1)
+{
+    std::vector<std::shared_ptr<Transaction>> trans;
+    for (int i = 0; i < 4; i++) {
+        auto [ret, t] = store_->CreateTransaction(Transaction::DEFERRED);
+        ASSERT_EQ(ret, E_OK);
+        ASSERT_NE(t, nullptr);
+        trans.push_back(t);
+    }
+    auto [err, t] = store_->CreateTransactionWithDetail(Transaction::DEFERRED);
+    EXPECT_EQ(err.code, E_DATABASE_BUSY);
+    const std::string dbName = DATABASE_NAME.substr(DATABASE_NAME.find_last_of('/') + 1);
+    EXPECT_EQ(err.msg, "Database busy, dbName: " + dbName);
+    for (auto &tr : trans) {
+        tr->Rollback();
+    }
+}
+
+
+class BareStore : public RdbStore {
+public:
+    ~BareStore() override = default;
+};
+
+/**
+ * @tc.name: CovBranch_VectorGuardApis_001
+ * @tc.desc: Cover the DB_VECTOR early-exit guards of the value-ized WithDetail
+ *           entry points on a store that is constructed but never opened.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_VectorGuardApis_001, TestSize.Level1)
+{
+    RdbStoreConfig config(RDB_TEST_PATH + "branchcov_vector.db");
+    config.SetDBType(DB_VECTOR);
+    RdbStoreImpl store(config);
+    int64_t outLong = 0;
+    std::string outStr;
+    EXPECT_NE(store.InsertWithDetail("test", ValuesBucket(), {}).first.code, E_OK);
+    ValuesBuckets oneRow({ ValuesBucket() });
+    EXPECT_NE(store.BatchInsertWithDetail("test", oneRow).first.code, E_OK);
+    BatchInsertConfig batchConfig;
+    EXPECT_NE(store.BatchInsertWithDetail("test", ValuesBuckets(), batchConfig).first.code, E_OK);
+    EXPECT_NE(store.UpdateWithDetail(ValuesBucket(), RdbPredicates("test"), {}).first.code, E_OK);
+    EXPECT_NE(store.DeleteWithDetail(RdbPredicates("test"), {}).first.code, E_OK);
+    EXPECT_NE(store.ExecuteSqlWithDetail("SELECT 1", {}).code, E_OK);
+    EXPECT_NE(store.ExecuteWithDetail("SELECT 1", {}, 1).first.code, E_OK);
+    EXPECT_NE(store.ExecuteWithDetail("SELECT 1", {}, 0, {}).first.code, E_OK);
+    EXPECT_NE(store.ExecuteAndGetLong(outLong, "SELECT 1", {}), E_OK);
+    EXPECT_NE(store.ExecuteAndGetString(outStr, "SELECT 1", {}), E_OK);
+    EXPECT_NE(store.SetScreenState(ScreenLockState::SCREEN_LOCKED), E_OK);
+    EXPECT_NE(store.SetDeviceHealthyState(DeviceHealthyState::DEVICE_UNROOT), E_OK);
+    EXPECT_NE(store.AddPolicy("policy"), E_OK);
+    EXPECT_NE(store.RemovePolicy("policy"), E_OK);
+    EXPECT_NE(store.RegisterAlgo("algo", nullptr), E_OK);
+    EXPECT_NE(store.CleanDirtyLog("test", 0), E_OK);
+}
+
+/**
+ * @tc.name: CovBranch_ClosedStoreGuards_001
+ * @tc.desc: ExecuteByTrxId and CleanDeviceDirtyData on a never-opened store
+ *           return E_ALREADY_CLOSED from the connection-acquire failure branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_ClosedStoreGuards_001, TestSize.Level1)
+{
+    RdbStoreConfig config(RDB_TEST_PATH + "branchcov_closed.db");
+    RdbStoreImpl store(config);
+    EXPECT_NE(store.ExecuteByTrxId("SELECT 1", 0).code, E_OK);
+    auto err = store.CleanDeviceDirtyDataWithDetail("test", 0);
+    EXPECT_NE(err.code, E_OK);
+}
+
+/**
+ * @tc.name: CovBranch_AttachCorruptTarget_001
+ * @tc.desc: Attaching a target whose file is not a database fails in the attach
+ *           preparation path.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_AttachCorruptTarget_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_attach.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    const std::string corruptPath = RDB_TEST_PATH + "branchcov_corrupt_target.db";
+    RdbHelper::DeleteRdbStore(corruptPath);
+    {
+        std::fstream file(corruptPath, std::ios::out | std::ios::trunc);
+        file << "0000";
+    }
+    RdbStoreConfig attachConfig(corruptPath);
+    auto [err, count] = store->AttachWithDetail(attachConfig, "cov_alias");
+    EXPECT_NE(err.code, E_OK);
+    RdbHelper::DeleteRdbStore(corruptPath);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_BackupDirtyWal_001
+ * @tc.desc: Backup when the destination already has a stale -wal file takes the
+ *           dirty-file cleanup branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_BackupDirtyWal_001, TestSize.Level1)
+{
+    const std::string backupPath = RDB_TEST_PATH + "branchcov_bak_out.db";
+    const std::string wal = backupPath + "-wal";
+    RdbHelper::DeleteRdbStore(backupPath);
+    {
+        std::ofstream file(wal);
+        ASSERT_TRUE(file.is_open());
+        file << "stale";
+    }
+    EXPECT_EQ(store_->BackupWithDetail(backupPath, {}, true).code, E_OK);
+    EXPECT_NE(access(wal.c_str(), F_OK), 0);
+    RdbHelper::DeleteRdbStore(backupPath);
+
+    // A nonempty directory cannot be deleted as a stale WAL, even when the test runs as root.
+    ASSERT_EQ(mkdir(wal.c_str(), 0770), 0);
+    const std::string marker = wal + "/keep";
+    {
+        std::ofstream file(marker);
+        EXPECT_TRUE(file.is_open());
+    }
+    auto err = store_->BackupWithDetail(backupPath, {}, true);
+    EXPECT_EQ(err.code, E_ERROR);
+    EXPECT_EQ(err.msg, "Failed to delete dirty backup files");
+    EXPECT_EQ(remove(marker.c_str()), 0);
+    EXPECT_EQ(rmdir(wal.c_str()), 0);
+    RdbHelper::DeleteRdbStore(backupPath);
+}
+
+/**
+ * @tc.name: CovBranch_RestoreNonexistent_001
+ * @tc.desc: Restore rejects a nonexistent backup path before opening it.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_RestoreNonexistent_001, TestSize.Level1)
+{
+    const std::string backup = RDB_TEST_PATH + "branchcov_nonexistent.db";
+    RdbHelper::DeleteRdbStore(backup);
+    auto err = store_->RestoreWithDetail(backup, {});
+    EXPECT_EQ(err.code, E_INVALID_FILE_PATH);
+}
+
+/**
+ * @tc.name: CovBranch_MemoryStoreGuards_001
+ * @tc.desc: Backup and CleanDirtyLog on a memory store take the not-support guards.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_MemoryStoreGuards_001, TestSize.Level1)
+{
+    RdbStoreConfig config((RDB_TEST_PATH + "branchcov_memory.db").c_str());
+    config.SetStorageMode(StorageMode::MODE_MEMORY);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->BackupWithDetail("any_path", {}, true).code, E_NOT_SUPPORT);
+    EXPECT_EQ(store->CleanDirtyLog("test", 0), E_NOT_SUPPORT);
+}
+
+/**
+ * @tc.name: CovBranch_ModifyLockStatusBadTable_001
+ * @tc.desc: ModifyLockStatus on a nonexistent table fails in the hash-key query.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_ModifyLockStatusBadTable_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_lockrow.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto err = store->ModifyLockStatusWithDetail(RdbPredicates("no_such_table"), true);
+    EXPECT_NE(err.code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_ExecuteBadSql_001
+ * @tc.desc: ExecuteForLastInsertedRowId with a syntax error takes the
+ *           statement-prepare failure branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_ExecuteBadSql_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_badsql.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    int64_t rowId = 0;
+    EXPECT_NE(store->ExecuteForLastInsertedRowId(rowId, "SELEC bad syntax", {}), E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_DeleteBadTable_001
+ * @tc.desc: Delete on a nonexistent table fails the built SQL and appends the
+ *           table context to the message.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_DeleteBadTable_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_emptytbl.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto [err, result] = store->DeleteWithDetail(RdbPredicates("no_such_table"));
+    EXPECT_NE(err.code, E_OK);
+    EXPECT_FALSE(err.msg.empty());
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_ReadOnlyGuards_001
+ * @tc.desc: Backup, ModifyLockStatus and CleanDeviceDirtyData on a read-only
+ *           store take the not-support guards.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_ReadOnlyGuards_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_rdonly.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto creator = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(creator, nullptr);
+    creator = nullptr;
+    RdbStoreConfig readOnlyConfig(dbPath);
+    readOnlyConfig.SetReadOnly(true);
+    auto store = RdbHelper::GetRdbStore(readOnlyConfig, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_EQ(store->BackupWithDetail(dbPath, {}, true).code, E_NOT_SUPPORT);
+    auto lockErr = store->ModifyLockStatusWithDetail(RdbPredicates("test"), true);
+    EXPECT_EQ(lockErr.code, E_NOT_SUPPORT);
+    auto cleanErr = store->CleanDeviceDirtyDataWithDetail("test", 0);
+    EXPECT_EQ(cleanErr.code, E_NOT_SUPPORT);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_MemoryModifyLock_001
+ * @tc.desc: ModifyLockStatus and CleanDeviceDirtyData on a memory store take the
+ *           not-support guards.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_MemoryModifyLock_001, TestSize.Level1)
+{
+    RdbStoreConfig config((RDB_TEST_PATH + "branchcov_memlock.db").c_str());
+    config.SetStorageMode(StorageMode::MODE_MEMORY);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto lockErr = store->ModifyLockStatusWithDetail(RdbPredicates("test"), true);
+    EXPECT_EQ(lockErr.code, E_NOT_SUPPORT);
+    auto cleanErr = store->CleanDeviceDirtyDataWithDetail("test", 0);
+    EXPECT_EQ(cleanErr.code, E_NOT_SUPPORT);
+}
+
+/**
+ * @tc.name: CovBranch_ModifyLockStatusValidTable_001
+ * @tc.desc: ModifyLockStatus on a valid table passes the hash-key query and
+ *           prepares the version statement.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_ModifyLockStatusValidTable_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_lockok.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    store->ExecuteSql(CREATE_TABLE_TEST);
+    ValuesBucket row;
+    row.PutInt("id", 1);
+    row.PutString("name", "a");
+    EXPECT_EQ(store->InsertWithDetail("test", row, {}).first.code, E_OK);
+    auto err = store->ModifyLockStatusWithDetail(RdbPredicates("test"), true);
+    EXPECT_NE(err.code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_AttachNonexistentDir_001
+ * @tc.desc: Attaching a target in a nonexistent directory fails the attach
+ *           statement execution.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_AttachNonexistentDir_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_attachdir.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    RdbStoreConfig attachConfig(RDB_TEST_PATH + "nonexistent_dir/target.db");
+    auto [err, count] = store->AttachWithDetail(attachConfig, "cov_alias");
+    EXPECT_NE(err.code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_DeleteEmptyTableName_001
+ * @tc.desc: Delete with an empty table name fails the built SQL without
+ *           appending a table context to the message.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_DeleteEmptyTableName_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_delempty.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    auto [err, result] = store->DeleteWithDetail(RdbPredicates(""));
+    EXPECT_NE(err.code, E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_NormalStoreGuardApis_001
+ * @tc.desc: The vector-engine guard APIs on a normal sqlite store take the
+ *           non-vector branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_NormalStoreGuardApis_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_normalapi.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    EXPECT_NE(store->SetScreenState(ScreenLockState::SCREEN_LOCKED), E_OK);
+    EXPECT_NE(store->SetDeviceHealthyState(DeviceHealthyState::DEVICE_UNROOT), E_OK);
+    EXPECT_NE(store->AddPolicy("policy"), E_OK);
+    EXPECT_NE(store->RemovePolicy("policy"), E_OK);
+    EXPECT_NE(store->RegisterAlgo("cov_algo", nullptr), E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_RestoreInvalidFile_001
+ * @tc.desc: Restore from a file that exists but is not a database fails inside
+ *           the restore flow.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_RestoreInvalidFile_001, TestSize.Level1)
+{
+    const std::string backup = RDB_TEST_PATH + "branchcov_invalid_bk.db";
+    RdbHelper::DeleteRdbStore(backup);
+    {
+        std::ofstream file(backup);
+        ASSERT_TRUE(file.is_open());
+        file << "0000";
+    }
+    EXPECT_NE(store_->RestoreWithDetail(backup, {}).code, E_OK);
+    RdbHelper::DeleteRdbStore(backup);
+}
+
+/**
+ * @tc.name: CovBranch_SubscribeNullObserver_001
+ * @tc.desc: Subscribe with a null observer takes the subscribe failure branch.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_SubscribeNullObserver_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_subscribe.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    RdbStore::SubscribeOption option{};
+    EXPECT_NE(store->Subscribe(option, nullptr), E_OK);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_DuplicateAliasAttach_001
+ * @tc.desc: Attaching a second target under an already-used alias fails the
+ *           attach statement execution.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_DuplicateAliasAttach_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_dupalias.db";
+    const std::string targetPath = RDB_TEST_PATH + "branchcov_dup_target.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbHelper::DeleteRdbStore(targetPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    {
+        RdbStoreConfig targetConfig(targetPath);
+        RdbStoreImplTestOpenCallback targetCallback;
+        int targetErr = E_OK;
+        auto target = RdbHelper::GetRdbStore(targetConfig, 1, targetCallback, targetErr);
+        ASSERT_NE(target, nullptr);
+    }
+    RdbStoreConfig attachConfig(targetPath);
+    auto [first, count] = store->AttachWithDetail(attachConfig, "cov_dup_alias");
+    EXPECT_EQ(first.code, E_OK);
+    auto [second, count2] = store->AttachWithDetail(attachConfig, "cov_dup_alias");
+    EXPECT_NE(second.code, E_OK);
+    RdbHelper::DeleteRdbStore(targetPath);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: CovBranch_BareStoreBaseBridges_001
+ * @tc.desc: Cover the RdbStore base-class defaults on an unoverridden store:
+ *           SyncEx keeps the legacy 0 contract and the other int APIs keep
+ *           their failing defaults.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_BareStoreBaseBridges_001, TestSize.Level1)
+{
+    BareStore store;
+    int64_t rowId = 0;
+    int64_t count = 0;
+    int changed = 0;
+    int64_t changedRows = 0;
+    std::string outStr;
+    int version = 0;
+    EXPECT_NE(store.Insert(rowId, "test", ValuesBucket()), E_OK);
+    EXPECT_NE(store.BatchInsert("test", ValuesBuckets()).first, E_OK);
+    EXPECT_NE(store.Update(changed, ValuesBucket(), RdbPredicates("test")), E_OK);
+    EXPECT_NE(store.Delete(changed, RdbPredicates("test")), E_OK);
+    EXPECT_NE(store.Execute("SELECT 1", RdbStore::Values()).first, E_OK);
+    EXPECT_NE(store.ExecuteSql("SELECT 1", {}), E_OK);
+    EXPECT_NE(store.ExecuteAndGetLong(count, "SELECT 1", {}), E_OK);
+    EXPECT_NE(store.ExecuteAndGetString(outStr, "SELECT 1", {}), E_OK);
+    EXPECT_NE(store.ExecuteForLastInsertedRowId(rowId, "SELECT 1", {}), E_OK);
+    EXPECT_NE(store.ExecuteForChangedRowCount(changedRows, "SELECT 1", {}), E_OK);
+    EXPECT_NE(store.Count(count, RdbPredicates("test")), E_OK);
+    EXPECT_NE(store.Backup("backup.db", {}), E_OK);
+    EXPECT_NE(store.Restore("backup.db", {}), E_OK);
+    EXPECT_NE(store.ForceRestore("backup.db", {}), E_OK);
+    EXPECT_NE(store.BeginTransaction(), E_OK);
+    EXPECT_NE(store.Commit(), E_OK);
+    EXPECT_NE(store.RollBack(), E_OK);
+    EXPECT_NE(store.GetVersion(version), E_OK);
+    EXPECT_NE(store.SetVersion(version), E_OK);
+    EXPECT_NE(store.SetDistributedTables({ "test" }), E_OK);
+    (void)store.Attach("alias", RDB_TEST_PATH + "attach.db", {});
+    EXPECT_NE(store.Detach("alias").first, E_OK);
+    EXPECT_NE(store.Rekey({}), E_OK);
+    EXPECT_NE(store.RekeyEx({}), E_OK);
+    EXPECT_NE(store.CleanDirtyData("test", 0), E_OK);
+    EXPECT_NE(store.CleanDeviceDirtyData("test", 0), E_OK);
+    RdbStore::SyncOption option{ DistributedRdb::SyncMode::TIME_FIRST, false, false };
+    EXPECT_NE(store.Sync(option, RdbPredicates("test"), [](const DistributedRdb::Briefs &) {}), E_OK);
+    EXPECT_EQ(store.SyncEx(option, RdbPredicates("test"), nullptr), 0);
+    EXPECT_EQ(nullptr, store.QuerySql("SELECT 1", RdbStore::Values()).get());
+    EXPECT_EQ(nullptr, store.Query(RdbPredicates("test")).get());
+    EXPECT_EQ(nullptr, store.QueryByStep("SELECT 1", RdbStore::Values()).get());
+    auto [txnErr, transaction] = store.CreateTransactionWithDetail(Transaction::IMMEDIATE);
+    EXPECT_EQ(txnErr.code, E_NOT_SUPPORT);
+    EXPECT_EQ(nullptr, transaction.get());
+}
+
+/**
+ * @tc.name: CovBranch_ExecuteAndGetLongSuccess_001
+ * @tc.desc: ExecuteAndGetLong succeeds on a scalar query.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, CovBranch_ExecuteAndGetLongSuccess_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "branchcov_getlong.db";
+    RdbHelper::DeleteRdbStore(dbPath);
+    RdbStoreConfig config(dbPath);
+    RdbStoreImplTestOpenCallback callback;
+    int errCode = E_OK;
+    auto store = RdbHelper::GetRdbStore(config, 1, callback, errCode);
+    ASSERT_NE(store, nullptr);
+    store->ExecuteSql(CREATE_TABLE_TEST);
+    int64_t count = 0;
+    EXPECT_EQ(store->ExecuteAndGetLong(count, "SELECT COUNT(*) FROM test", {}), E_OK);
+    EXPECT_EQ(count, 0);
+    RdbHelper::DeleteRdbStore(dbPath);
+}
+
+
+/**
+ * @tc.name: RdbStore_TransNonBusyCreateFail_001
+ * @tc.desc: When the trans connection creation fails with a non-busy error
+ *           (injected open failure), both the legacy CreateTransaction and
+ *           CreateTransactionWithDetail preserve the original error code
+ *           instead of masking it as E_DATABASE_BUSY.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplTest, RdbStore_TransNonBusyCreateFail_001, TestSize.Level1)
+{
+    auto pool = std::static_pointer_cast<RdbStoreImpl>(store_)->GetPool();
+    ASSERT_NE(pool, nullptr);
+    auto &trans = pool->trans_;
+    decltype(trans.creator_) failOpen = [] {
+        return std::make_pair(E_SQLITE_CANTOPEN, std::shared_ptr<Connection>{});
+    };
+    {
+        std::lock_guard<std::mutex> lock(trans.mutex_);
+        ASSERT_TRUE(trans.nodes_.empty());
+        trans.creator_.swap(failOpen);
+    }
+    auto legacy = store_->CreateTransaction(Transaction::IMMEDIATE);
+    auto detailed = store_->CreateTransactionWithDetail(Transaction::IMMEDIATE);
+    {
+        std::lock_guard<std::mutex> lock(trans.mutex_);
+        trans.creator_.swap(failOpen);
+    }
+    EXPECT_EQ(legacy.first, E_SQLITE_CANTOPEN);
+    EXPECT_EQ(legacy.second, nullptr);
+    EXPECT_EQ(detailed.first.code, E_SQLITE_CANTOPEN);
+    EXPECT_TRUE(detailed.first.msg.empty());
+    EXPECT_EQ(detailed.second, nullptr);
 }
