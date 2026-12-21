@@ -152,6 +152,7 @@ std::shared_ptr<RdbStore> RdbStoreDecoratorTest::OpenPlainStore()
     return store;
 }
 
+#ifdef RDB_FAULT_INJECTION_ENABLE
 /**
  * @tc.name: DecoratorInsert_001
  * @tc.desc: The insert family injection returns E_SQLITE_CORRUPT for insert and both batch inserts.
@@ -295,6 +296,7 @@ HWTEST_F(RdbStoreDecoratorTest, DecoratorExecute_001, TestSize.Level2)
     EXPECT_EQ(store->ExecuteForLastInsertedRowId(outValue, "INSERT INTO test (id) VALUES (1)"), E_SQLITE_CORRUPT);
     EXPECT_EQ(store->ExecuteForChangedRowCount(outValue, "UPDATE test SET id = 2"), E_SQLITE_CORRUPT);
 }
+#endif
 
 /**
  * @tc.name: DecoratorPassThroughCrud_001

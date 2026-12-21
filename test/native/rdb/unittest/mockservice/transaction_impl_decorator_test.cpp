@@ -150,6 +150,7 @@ std::shared_ptr<RdbStore> TransactionImplDecoratorTest::OpenPlainStore()
     return store;
 }
 
+#ifdef RDB_FAULT_INJECTION_ENABLE
 /**
  * @tc.name: TransDecoratorCrud_001
  * @tc.desc: Transaction CRUD injections corrupt insert, update, delete and execute calls.
@@ -240,6 +241,7 @@ HWTEST_F(TransactionImplDecoratorTest, TransDecoratorQuery_001, TestSize.Level2)
     EXPECT_EQ(transByPredicates, nullptr);
     EXPECT_EQ(created.second->Close(), E_OK);
 }
+#endif
 
 /**
  * @tc.name: TransDecoratorPassThrough_001
