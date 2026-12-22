@@ -483,6 +483,12 @@ int32_t RdConnection::RegisterReplayCallback(const RdbStoreConfig &config,
     return E_NOT_SUPPORT;
 }
 
+int32_t RdConnection::RegisterExchangeCallback(const RdbStoreConfig &config,
+    const ReplayCallBack &exchangeCallback)
+{
+    return E_NOT_SUPPORT;
+}
+
 void RdConnection::ReplayBinlog([[gnu::unused]] const RdbStoreConfig &config, [[gnu::unused]] bool chkBinlogCount)
 {
 }

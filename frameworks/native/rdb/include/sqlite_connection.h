@@ -88,6 +88,7 @@ public:
     int ArchiveSyncedData(const std::string &table, uint64_t cursor) override;
     int DeleteSyncedData(const std::string &table, const std::vector<std::vector<PRIKey>> &keys) override;
     int32_t RegisterReplayCallback(const RdbStoreConfig &config, const ReplayCallBack &replayCallback) override;
+    int32_t RegisterExchangeCallback(const RdbStoreConfig &config, const ReplayCallBack &exchangeCallback) override;
     void ReplayBinlog(const RdbStoreConfig &config, bool chkBinlogCount = false) override;
     int SetMatrixFileInfo(const DistributedRdb::MatrixFileInfo &fileInfo) override;
     int UpdateTrackerMatrix(const DistributedRdb::RdbChangedData &rdbChangedData, bool isFull) override;
@@ -174,6 +175,7 @@ private:
     int VerifyOrCreateTempSlaveConnection(const bool isForceRestore = false);
     int VerifySlaveIntegrity(const bool isForceRestore = false);
     int ResetBinlog(bool isNeedSetAcl);
+    int CleanBinlogData();
     bool IsDbVersionBelowSlave();
     int RegisterStoreObs();
     int RegisterClientObs();
@@ -210,6 +212,7 @@ private:
     static void ReplayBinlog(const std::string &dbPath, std::shared_ptr<SqliteConnection> slaveConn,
         const RdbStoreConfig &masterConfig, bool isNeedClean);
     static Connection::ReplayCallBack GetReplayCallback(const std::string &dbPath);
+    static Connection::ReplayCallBack GetExchangeCallback(const std::string &dbPath);
     /**
      * @brief The lifecycle of config must be shorter than that of param..
      */
@@ -250,6 +253,7 @@ private:
     static const int32_t regOpenSSLCleaner_;
     static const int32_t regRekeyExcuter_;
     static ConcurrentMap<uint64_t, ReplayCallBack> replayCallback_;
+    static ConcurrentMap<uint64_t, ReplayCallBack> exchangeCallback_;
     using EventHandle = int (SqliteConnection::*)();
     struct HandleInfo {
         RegisterType Type;
@@ -270,6 +274,7 @@ private:
     bool isReadOnly_;
     bool isConfigured_ = false;
     bool isSupportBinlog_ = false;
+    bool binlogEnabled_ = false;
     bool isSlave_ = false;
     bool isReplay_ = false;
     JournalMode mode_ = JournalMode::MODE_WAL;

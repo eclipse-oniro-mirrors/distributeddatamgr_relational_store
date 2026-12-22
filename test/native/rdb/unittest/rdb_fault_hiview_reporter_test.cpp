@@ -220,7 +220,25 @@ HWTEST_F(RdbFaultHiViewReporterTest, MapBinlogErrToSlaveReason_Test_001, TestSiz
     EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_LOCK), Reason::BINLOG_BUSY);
     EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_INTERNAL),
         Reason::BINLOG_INTERNAL_ERR);
+    EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene | Cat::BINLOG_ERR_CAT_NO_TABLE),
+        Reason::BINLOG_TABLE_MISSING);
     EXPECT_EQ(SqliteUtils::MapBinlogErrToSlaveReason(scene), Reason::BINLOG_INTERNAL_ERR);
+}
+
+/**
+ * @tc.name: SetSlaveInvalid_TableMissing_001
+ * @tc.desc: test setting the table-missing slave invalid reason writes the flag file and reads
+ *           back the binlog_table_missing reason string
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbFaultHiViewReporterTest, SetSlaveInvalid_TableMissing_001, TestSize.Level1)
+{
+    std::string flag = std::string(TEST_DB) + "-slaveFailure";
+    unlink(flag.c_str());
+    EXPECT_EQ(SqliteUtils::SetSlaveInvalid(TEST_DB, SqliteUtils::SlaveInvalidReason::BINLOG_TABLE_MISSING), E_OK);
+    EXPECT_TRUE(SqliteUtils::IsSlaveInvalid(TEST_DB));
+    EXPECT_EQ(SqliteUtils::ReadSlaveInvalidReason(TEST_DB), "binlog_table_missing");
+    unlink(flag.c_str());
 }
 
 HWTEST_F(RdbFaultHiViewReporterTest, GetProcUmask_Test_001, TestSize.Level1)

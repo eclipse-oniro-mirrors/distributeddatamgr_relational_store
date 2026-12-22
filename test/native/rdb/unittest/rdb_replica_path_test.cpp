@@ -43,6 +43,8 @@ static const double CHECKCOLUMN = 100.5;
 static const int BINLOG_DELETE_PER_WAIT_TIME = 100000; // 100000us = 100ms
 static const int BINLOG_REPLAY_WAIT_TIME = 2; // 2s
 static const int SIZE_MB = 1024 * 1024; // 1MB
+static const int REPLICA_BACKUP_BATCH_COUNT = 10; // rows inserted per batch, 2 batches make 20 rows in total
+static const int REPLICA_BACKUP_SYNC_WAIT_TIME = 1; // 1s, wait for the async master-slave sync to finish
 
 class ReplicaPathTestOpenCallback : public RdbOpenCallback {
 public:
@@ -83,6 +85,7 @@ public:
     static void WaitForAsyncExchange();
     void InitDb(HAMode mode = HAMode::MAIN_REPLICA, bool isOpenSlave = true, bool isSearchable = false);
     void ReOpenStore(const RdbStoreConfig &config);
+    void VerifyBackupDataTest001(bool isSearch);
 
     static const std::string databaseName;
     static const std::string slaveDatabaseName;
@@ -260,6 +263,50 @@ void RdbReplicaPathTest::ReOpenStore(const RdbStoreConfig &config)
     EXPECT_NE(store, nullptr);
     EXPECT_EQ(errCode, E_OK);
     WaitForAsyncExchange();
+}
+
+void RdbReplicaPathTest::VerifyBackupDataTest001(bool isSearch)
+{
+    // dir A shared by case 022 and 023; cases run serially and the folder is removed at the end
+    std::string customSlaveDirA = RDB_TEST_PATH + "custom_slave_dir_a_022";
+    if (CheckFolderExist(customSlaveDirA)) {
+        RemoveFolder(customSlaveDirA);
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(customSlaveDirA, ec);
+    RdbStoreConfig config(RdbReplicaPathTest::databaseName);
+    config.SetHaMode(HAMode::MAIN_REPLICA);
+    config.SetSearchable(isSearch);
+    int errCode = E_OK;
+    ReplicaPathTestOpenCallback helper;
+    RdbReplicaPathTest::store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(RdbReplicaPathTest::store, nullptr);
+
+    // batch 1: insert rows 1..10 at the default replica path, then wait for the async backup to the slave
+    int64_t id = 1; // start id of batch 1
+    Insert(id, REPLICA_BACKUP_BATCH_COUNT);
+    sleep(REPLICA_BACKUP_SYNC_WAIT_TIME);
+    CheckNumber(store, REPLICA_BACKUP_BATCH_COUNT); // master has 10 rows
+
+    // batch 2: switch ReplicaPath to dir A and insert rows 11..20
+    store = nullptr;
+    config.SetReplicaPath(customSlaveDirA);
+    RdbReplicaPathTest::store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(RdbReplicaPathTest::store, nullptr);
+    id = REPLICA_BACKUP_BATCH_COUNT + 1; // start id of batch 2 (11)
+    Insert(id, REPLICA_BACKUP_BATCH_COUNT);
+    CheckNumber(store, REPLICA_BACKUP_BATCH_COUNT * 2); // master has 20 rows
+
+    // remove the master db files and reopen: the master should be restored from the replica backup at dir A
+    store = nullptr;
+    DeleteDbFiles(RdbReplicaPathTest::databaseName);
+    RdbReplicaPathTest::store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(RdbReplicaPathTest::store, nullptr);
+    sleep(REPLICA_BACKUP_SYNC_WAIT_TIME);
+    CheckNumber(store, REPLICA_BACKUP_BATCH_COUNT * 2); // backup should hold all 20 rows
+
+    store = nullptr;
+    RemoveFolder(customSlaveDirA);
 }
 
 /**
@@ -1177,6 +1224,28 @@ HWTEST_F(RdbReplicaPathTest, RdbStore_ReplicaPath_021, TestSize.Level1)
 
     store = nullptr;
     RemoveFolder(customSlaveDirA);
+}
+
+/**
+ * @tc.name: RdbStore_ReplicaPath_022
+ * @tc.desc: Test a non-searchable replica: after switching ReplicaPath to dir A, removing the master db and
+ *           reopening restores all rows from the replica backup
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbReplicaPathTest, RdbStore_ReplicaPath_022, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(VerifyBackupDataTest001(false)); // false: non-searchable replica
+}
+
+/**
+ * @tc.name: RdbStore_ReplicaPath_023
+ * @tc.desc: Test a searchable replica: after switching ReplicaPath to dir A, removing the master db and
+ *           reopening restores all rows from the replica backup
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbReplicaPathTest, RdbStore_ReplicaPath_023, TestSize.Level1)
+{
+    ASSERT_NO_FATAL_FAILURE(VerifyBackupDataTest001(true)); // true: searchable replica
 }
 
 /**

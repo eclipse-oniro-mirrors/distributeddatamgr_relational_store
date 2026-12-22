@@ -385,6 +385,8 @@ private:
     static bool IsCloudTableChanged(
         const DistributedRdb::RdbChangedData &rdbChangedData, const std::shared_ptr<CloudTables> &cloudInfo);
     static void ReplayCallbackImpl(const RdbStoreConfig &config, std::weak_ptr<ConnectionPool> pool = {});
+    static void ExchangeCallbackImpl(const RdbStoreConfig &config, std::weak_ptr<ConnectionPool> connPool = {},
+        std::shared_ptr<SlaveStatus> slaveStatus = nullptr);
     std::pair<RdbErr, std::vector<std::string>> ConvertToUuids(const std::vector<std::string> &devices);
 
     static constexpr char SCHEME_RDB[] = "rdb://";
