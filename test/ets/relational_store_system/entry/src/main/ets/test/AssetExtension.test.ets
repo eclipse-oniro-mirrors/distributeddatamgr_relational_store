@@ -51,25 +51,35 @@ export default function AssetExtensionTest() {
   describe('AssetExtensionTest', () => {
     beforeAll(async () => {
       console.info(TAG + 'beforeAll')
-      rdbStore = await relationalStore.getRdbStore(context, STORE_CONFIG);
-      if (rdbStore != undefined) {
-        try {
-          await rdbStore.executeSql(CREATE_TABLE_SQL);
-        } catch (e) {
-          console.error(`executeSql error, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
-        }
+      try {
+        rdbStore = await relationalStore.getRdbStore(context, STORE_CONFIG);
+      } catch (e) {
+        console.error(`getRdbStore error, code is ${e.code}, message is ${e.message}`);
+      }
+      if (rdbStore == undefined) {
+        console.error(TAG + 'getRdbStore failed, rdbStore is undefined');
+        expect().assertFail();
+        return;
+      }
+      try {
+        await rdbStore.executeSql(CREATE_TABLE_SQL);
+      } catch (e) {
+        console.error(`executeSql error, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
     })
 
     beforeEach(async () => {
       console.info(TAG + 'beforeEach')
-      if (rdbStore != undefined) {
-        try {
-          await rdbStore.executeSql('DELETE FROM asset_test');
-        } catch (e) {
-          console.error(`beforeEach delete error, code is ${e.code}, message is ${e.message}`);
-        }
+      if (rdbStore == undefined) {
+        console.error(TAG + 'beforeEach rdbStore is undefined');
+        return;
+      }
+      try {
+        await rdbStore.executeSql('DELETE FROM asset_test');
+      } catch (e) {
+        console.error(`beforeEach delete error, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
     })
 
@@ -96,36 +106,38 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0001', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0001 start *************");
-      if (rdbStore != undefined) {
-        try {
-          const asset: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: 'txt',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset,
-            'data2': [asset],
-          }
-          await rdbStore.insert('asset_test', valueBucket);
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row = resultSet.getRow();
-          expect(checkAssetEqual(row.data1, asset)).assertTrue();
-          expect(checkAssetsEqual(row.data2, [asset])).assertTrue();
-          expect(row.data1.extension).assertEqual('txt');
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0001 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        const asset: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: 'txt',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
         }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset,
+          'data2': [asset],
+        }
+        await rdbStore.insert('asset_test', valueBucket);
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row = resultSet.getRow();
+        expect(checkAssetEqual(row.data1, asset)).assertTrue();
+        expect(checkAssetsEqual(row.data2, [asset])).assertTrue();
+        expect(row.data1.extension).assertEqual('txt');
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0001 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0001 end *************");
     })
@@ -137,47 +149,49 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0002', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0002 start *************");
-      if (rdbStore != undefined) {
-        try {
-          const asset1: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: 'jpg',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const asset2: relationalStore.Asset = {
-            name: 'file2',
-            uri: 'uri2',
-            createTime: '2024-01-03',
-            modifyTime: '2024-01-04',
-            size: '2048',
-            path: '/data/file2',
-            extension: 'png',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset1,
-            'data2': [asset1, asset2],
-          }
-          await rdbStore.insert('asset_test', valueBucket);
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row = resultSet.getRow();
-          expect(checkAssetEqual(row.data1, asset1)).assertTrue();
-          expect(checkAssetsEqual(row.data2, [asset1, asset2])).assertTrue();
-          expect(row.data2[0].extension).assertEqual('jpg');
-          expect(row.data2[1].extension).assertEqual('png');
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0002 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        const asset1: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: 'jpg',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
         }
+        const asset2: relationalStore.Asset = {
+          name: 'file2',
+          uri: 'uri2',
+          createTime: '2024-01-03',
+          modifyTime: '2024-01-04',
+          size: '2048',
+          path: '/data/file2',
+          extension: 'png',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
+        }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset1,
+          'data2': [asset1, asset2],
+        }
+        await rdbStore.insert('asset_test', valueBucket);
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row = resultSet.getRow();
+        expect(checkAssetEqual(row.data1, asset1)).assertTrue();
+        expect(checkAssetsEqual(row.data2, [asset1, asset2])).assertTrue();
+        expect(row.data2[0].extension).assertEqual('jpg');
+        expect(row.data2[1].extension).assertEqual('png');
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0002 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0002 end *************");
     })
@@ -189,35 +203,37 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0003', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0003 start *************");
-      if (rdbStore != undefined) {
-        try {
-          const asset: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: '',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset,
-            'data2': [asset],
-          }
-          await rdbStore.insert('asset_test', valueBucket);
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row = resultSet.getRow();
-          expect(checkAssetEqual(row.data1, asset)).assertTrue();
-          expect(row.data1.extension).assertEqual('');
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0003 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        const asset: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: '',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
         }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset,
+          'data2': [asset],
+        }
+        await rdbStore.insert('asset_test', valueBucket);
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row = resultSet.getRow();
+        expect(checkAssetEqual(row.data1, asset)).assertTrue();
+        expect(row.data1.extension).assertEqual('');
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0003 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0003 end *************");
     })
@@ -229,35 +245,37 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0004', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0004 start *************");
-      if (rdbStore != undefined) {
-        try {
-          const asset: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: '中文扩展名_测试.123',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset,
-            'data2': [asset],
-          }
-          await rdbStore.insert('asset_test', valueBucket);
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row = resultSet.getRow();
-          expect(checkAssetEqual(row.data1, asset)).assertTrue();
-          expect(row.data1.extension).assertEqual('中文扩展名_测试.123');
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0004 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        const asset: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: '中文扩展名_测试.123',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
         }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset,
+          'data2': [asset],
+        }
+        await rdbStore.insert('asset_test', valueBucket);
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row = resultSet.getRow();
+        expect(checkAssetEqual(row.data1, asset)).assertTrue();
+        expect(row.data1.extension).assertEqual('中文扩展名_测试.123');
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0004 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0004 end *************");
     })
@@ -269,40 +287,42 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0005', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0005 start *************");
-      if (rdbStore != undefined) {
-        try {
-          let longExtension = '';
-          for (let i = 0; i < 512; i++) {
-            longExtension += 'a';
-          }
-          const asset: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: longExtension,
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset,
-            'data2': [asset],
-          }
-          await rdbStore.insert('asset_test', valueBucket);
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row = resultSet.getRow();
-          expect(checkAssetEqual(row.data1, asset)).assertTrue();
-          expect(row.data1.extension).assertEqual(longExtension);
-          expect(row.data1.extension.length).assertEqual(512);
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0005 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        let longExtension = '';
+        for (let i = 0; i < 512; i++) {
+          longExtension += 'a';
         }
+        const asset: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: longExtension,
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
+        }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset,
+          'data2': [asset],
+        }
+        await rdbStore.insert('asset_test', valueBucket);
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row = resultSet.getRow();
+        expect(checkAssetEqual(row.data1, asset)).assertTrue();
+        expect(row.data1.extension).assertEqual(longExtension);
+        expect(row.data1.extension.length).assertEqual(512);
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0005 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0005 end *************");
     })
@@ -314,34 +334,36 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0006', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0006 start *************");
-      if (rdbStore != undefined) {
-        try {
-          const asset: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset,
-            'data2': [asset],
-          }
-          await rdbStore.insert('asset_test', valueBucket);
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row = resultSet.getRow();
-          expect(row.data1.name).assertEqual('file1');
-          expect(row.data1.extension).assertEqual('');
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0006 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        const asset: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
         }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset,
+          'data2': [asset],
+        }
+        await rdbStore.insert('asset_test', valueBucket);
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row = resultSet.getRow();
+        expect(row.data1.name).assertEqual('file1');
+        expect(row.data1.extension).assertEqual('');
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0006 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0006 end *************");
     })
@@ -353,54 +375,56 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0007', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0007 start *************");
-      if (rdbStore != undefined) {
-        try {
-          const asset: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: 'txt',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset,
-            'data2': [asset],
-          }
-          let rowId = await rdbStore.insert('asset_test', valueBucket);
-
-          const updatedAsset: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-05',
-            size: '2048',
-            path: '/data/file1',
-            extension: 'pdf',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const updateBucket: relationalStore.ValuesBucket = {
-            'data1': updatedAsset,
-            'data2': [updatedAsset],
-          }
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          predicates.equalTo('id', rowId);
-          await rdbStore.update(updateBucket, predicates);
-
-          let queryPredicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(queryPredicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row = resultSet.getRow();
-          expect(checkAssetEqual(row.data1, updatedAsset)).assertTrue();
-          expect(row.data1.extension).assertEqual('pdf');
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0007 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        const asset: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: 'txt',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
         }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset,
+          'data2': [asset],
+        }
+        let rowId = await rdbStore.insert('asset_test', valueBucket);
+
+        const updatedAsset: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-05',
+          size: '2048',
+          path: '/data/file1',
+          extension: 'pdf',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
+        }
+        const updateBucket: relationalStore.ValuesBucket = {
+          'data1': updatedAsset,
+          'data2': [updatedAsset],
+        }
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        predicates.equalTo('id', rowId);
+        await rdbStore.update(updateBucket, predicates);
+
+        let queryPredicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(queryPredicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row = resultSet.getRow();
+        expect(checkAssetEqual(row.data1, updatedAsset)).assertTrue();
+        expect(row.data1.extension).assertEqual('pdf');
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0007 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0007 end *************");
     })
@@ -412,46 +436,48 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0008', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0008 start *************");
-      if (rdbStore != undefined) {
-        try {
-          const asset1: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: 'txt',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const asset2: relationalStore.Asset = {
-            name: 'file2',
-            uri: 'uri2',
-            createTime: '2024-01-03',
-            modifyTime: '2024-01-04',
-            size: '2048',
-            path: '/data/file2',
-            extension: 'jpg',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          await rdbStore.insert('asset_test', { 'data1': asset1, 'data2': [asset1] });
-          await rdbStore.insert('asset_test', { 'data1': asset2, 'data2': [asset2] });
-
-          let resultSet = await rdbStore.querySql('SELECT * FROM asset_test ORDER BY id') as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(2);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row1 = resultSet.getRow();
-          expect(checkAssetEqual(row1.data1, asset1)).assertTrue();
-          expect(row1.data1.extension).assertEqual('txt');
-          expect(resultSet.goToNextRow()).assertTrue();
-          let row2 = resultSet.getRow();
-          expect(checkAssetEqual(row2.data1, asset2)).assertTrue();
-          expect(row2.data1.extension).assertEqual('jpg');
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0008 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        const asset1: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: 'txt',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
         }
+        const asset2: relationalStore.Asset = {
+          name: 'file2',
+          uri: 'uri2',
+          createTime: '2024-01-03',
+          modifyTime: '2024-01-04',
+          size: '2048',
+          path: '/data/file2',
+          extension: 'jpg',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
+        }
+        await rdbStore.insert('asset_test', { 'data1': asset1, 'data2': [asset1] });
+        await rdbStore.insert('asset_test', { 'data1': asset2, 'data2': [asset2] });
+
+        let resultSet = await rdbStore.querySql('SELECT * FROM asset_test ORDER BY id') as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(2);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row1 = resultSet.getRow();
+        expect(checkAssetEqual(row1.data1, asset1)).assertTrue();
+        expect(row1.data1.extension).assertEqual('txt');
+        expect(resultSet.goToNextRow()).assertTrue();
+        let row2 = resultSet.getRow();
+        expect(checkAssetEqual(row2.data1, asset2)).assertTrue();
+        expect(row2.data1.extension).assertEqual('jpg');
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0008 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0008 end *************");
     })
@@ -463,38 +489,40 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0009', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0009 start *************");
-      if (rdbStore != undefined) {
-        try {
-          const asset: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: 'docx',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset,
-            'data2': [asset],
-          }
-          await rdbStore.insert('asset_test', valueBucket);
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let data1 = resultSet.getAsset(resultSet.getColumnIndex('data1'));
-          expect(data1.name).assertEqual('file1');
-          expect(data1.extension).assertEqual('docx');
-          let data2 = resultSet.getAssets(resultSet.getColumnIndex('data2'));
-          expect(data2.length).assertEqual(1);
-          expect(data2[0].extension).assertEqual('docx');
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0009 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        const asset: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: 'docx',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
         }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset,
+          'data2': [asset],
+        }
+        await rdbStore.insert('asset_test', valueBucket);
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let data1 = resultSet.getAsset(resultSet.getColumnIndex('data1'));
+        expect(data1.name).assertEqual('file1');
+        expect(data1.extension).assertEqual('docx');
+        let data2 = resultSet.getAssets(resultSet.getColumnIndex('data2'));
+        expect(data2.length).assertEqual(1);
+        expect(data2[0].extension).assertEqual('docx');
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0009 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0009 end *************");
     })
@@ -506,58 +534,60 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0010', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0010 start *************");
-      if (rdbStore != undefined) {
-        try {
-          const asset1: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: 'mp4',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const asset2: relationalStore.Asset = {
-            name: 'file2',
-            uri: 'uri2',
-            createTime: '2024-01-03',
-            modifyTime: '2024-01-04',
-            size: '2048',
-            path: '/data/file2',
-            extension: '',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const asset3: relationalStore.Asset = {
-            name: 'file3',
-            uri: 'uri3',
-            createTime: '2024-01-05',
-            modifyTime: '2024-01-06',
-            size: '4096',
-            path: '/data/file3',
-            extension: 'wav',
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset1,
-            'data2': [asset1, asset2, asset3],
-          }
-          await rdbStore.insert('asset_test', valueBucket);
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row = resultSet.getRow();
-          expect(checkAssetEqual(row.data1, asset1)).assertTrue();
-          expect(checkAssetsEqual(row.data2, [asset1, asset2, asset3])).assertTrue();
-          expect(row.data2[0].extension).assertEqual('mp4');
-          expect(row.data2[1].extension).assertEqual('');
-          expect(row.data2[2].extension).assertEqual('wav');
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0010 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        const asset1: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: 'mp4',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
         }
+        const asset2: relationalStore.Asset = {
+          name: 'file2',
+          uri: 'uri2',
+          createTime: '2024-01-03',
+          modifyTime: '2024-01-04',
+          size: '2048',
+          path: '/data/file2',
+          extension: '',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
+        }
+        const asset3: relationalStore.Asset = {
+          name: 'file3',
+          uri: 'uri3',
+          createTime: '2024-01-05',
+          modifyTime: '2024-01-06',
+          size: '4096',
+          path: '/data/file3',
+          extension: 'wav',
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
+        }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset1,
+          'data2': [asset1, asset2, asset3],
+        }
+        await rdbStore.insert('asset_test', valueBucket);
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row = resultSet.getRow();
+        expect(checkAssetEqual(row.data1, asset1)).assertTrue();
+        expect(checkAssetsEqual(row.data2, [asset1, asset2, asset3])).assertTrue();
+        expect(row.data2[0].extension).assertEqual('mp4');
+        expect(row.data2[1].extension).assertEqual('');
+        expect(row.data2[2].extension).assertEqual('wav');
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0010 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0010 end *************");
     })
@@ -569,40 +599,42 @@ export default function AssetExtensionTest() {
      */
     it('AssetExtensionTest0011', 0, async () => {
       console.log(TAG + "************* AssetExtensionTest0011 start *************");
-      if (rdbStore != undefined) {
-        try {
-          let longExtension = '';
-          for (let i = 0; i < 1024; i++) {
-            longExtension += 'a';
-          }
-          const asset: relationalStore.Asset = {
-            name: 'file1',
-            uri: 'uri1',
-            createTime: '2024-01-01',
-            modifyTime: '2024-01-02',
-            size: '1024',
-            path: '/data/file1',
-            extension: longExtension,
-            status: relationalStore.AssetStatus.ASSET_NORMAL,
-          }
-          const valueBucket: relationalStore.ValuesBucket = {
-            'data1': asset,
-            'data2': [asset],
-          }
-          await rdbStore.insert('asset_test', valueBucket);
-          let predicates = new relationalStore.RdbPredicates('asset_test');
-          let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
-          expect(resultSet.rowCount).assertEqual(1);
-          expect(resultSet.goToFirstRow()).assertTrue();
-          let row = resultSet.getRow();
-          expect(checkAssetEqual(row.data1, asset)).assertTrue();
-          expect(row.data1.extension).assertEqual(longExtension);
-          expect(row.data1.extension.length).assertEqual(1024);
-          resultSet.close();
-        } catch (e) {
-          console.error(`AssetExtensionTest0011 failed, code is ${e.code}, message is ${e.message}`);
-          expect(null).assertFail();
+      if (rdbStore == undefined) {
+        expect().assertFail();
+        return;
+      }
+      try {
+        let longExtension = '';
+        for (let i = 0; i < 1024; i++) {
+          longExtension += 'a';
         }
+        const asset: relationalStore.Asset = {
+          name: 'file1',
+          uri: 'uri1',
+          createTime: '2024-01-01',
+          modifyTime: '2024-01-02',
+          size: '1024',
+          path: '/data/file1',
+          extension: longExtension,
+          status: relationalStore.AssetStatus.ASSET_NORMAL,
+        }
+        const valueBucket: relationalStore.ValuesBucket = {
+          'data1': asset,
+          'data2': [asset],
+        }
+        await rdbStore.insert('asset_test', valueBucket);
+        let predicates = new relationalStore.RdbPredicates('asset_test');
+        let resultSet = await rdbStore.query(predicates) as relationalStore.ResultSet;
+        expect(resultSet.rowCount).assertEqual(1);
+        expect(resultSet.goToFirstRow()).assertTrue();
+        let row = resultSet.getRow();
+        expect(checkAssetEqual(row.data1, asset)).assertTrue();
+        expect(row.data1.extension).assertEqual(longExtension);
+        expect(row.data1.extension.length).assertEqual(1024);
+        resultSet.close();
+      } catch (e) {
+        console.error(`AssetExtensionTest0011 failed, code is ${e.code}, message is ${e.message}`);
+        expect(null).assertFail();
       }
       console.log(TAG + "************* AssetExtensionTest0011 end *************");
     })
