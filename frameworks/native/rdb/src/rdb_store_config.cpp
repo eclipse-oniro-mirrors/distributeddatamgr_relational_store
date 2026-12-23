@@ -15,8 +15,8 @@
 #define LOG_TAG "RdbStoreConfig"
 #include "rdb_store_config.h"
 
-#include <sstream>
 #include <mutex>
+#include <sstream>
 
 #include "logger.h"
 #include "rdb_errno.h"
