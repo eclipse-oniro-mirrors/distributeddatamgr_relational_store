@@ -73,13 +73,7 @@ bool TryMkDir(const std::string &path)
 // both singleton managers.
 std::string ProbeAuditDir()
 {
-    std::string dir = ResolveAuditDir(AUDIT_DIR_SA_ROOT, AUDIT_DIR_APP_ROOT,
-        static_cast<int32_t>(GetAppUid()));
-    if (dir.empty()) {
-        LOG_INFO("ProbeAuditDir: no audit directory available (the data management service is"
-                 " not aware of this SA), audit disabled");
-    }
-    return dir;
+    return ResolveAuditDir(AUDIT_DIR_SA_ROOT, AUDIT_DIR_APP_ROOT, static_cast<int32_t>(GetAppUid()));
 }
 
 // hilog-style timestamp: "MM-DD HH:MM:SS.mmm" (strip the year prefix).
@@ -394,9 +388,6 @@ RdbAuditLoggerImpl::~RdbAuditLoggerImpl()
     std::lock_guard<std::mutex> lock(mutex_);
     for (const auto &entry : throttleMap_) {
         if (entry.second.accumulatedRows > 0) {
-            LOG_INFO("Audit throttle flush on destroy: op=%{public}s tbl=%{public}s rows=%{public}" PRId64,
-                entry.second.op.c_str(), SqliteUtils::Anonymous(entry.second.tbl).c_str(),
-                entry.second.accumulatedRows);
             EmitSqlAudit(dbPath_, entry.second.op, entry.second.tbl, entry.second.accumulatedRows);
         }
     }
@@ -416,8 +407,6 @@ RdbAuditLoggerImpl::ThrottleDecision RdbAuditLoggerImpl::AccumulateOrFlush(
         d.accumulated = it->second.accumulatedRows;
         if (it->second.accumulatedRows >= FLUSH_THRESHOLD) {
             d.flushRows = it->second.accumulatedRows;
-            LOG_INFO("Audit throttle early-flush: op=%{public}s tbl=%{public}s flushRows=%{public}" PRId64,
-                op.c_str(), SqliteUtils::Anonymous(tbl).c_str(), d.flushRows);
             it->second = {now, 0, false, op, tbl};
             return d;
         }
@@ -426,18 +415,11 @@ RdbAuditLoggerImpl::ThrottleDecision RdbAuditLoggerImpl::AccumulateOrFlush(
             d.throttleStarted = true;
         }
         d.suppressed = true;
-        LOG_INFO("Audit throttle accumulated: op=%{public}s tbl=%{public}s rows=%{public}" PRId64
-            " accumulated=%{public}" PRId64,
-            op.c_str(), SqliteUtils::Anonymous(tbl).c_str(), rows, d.accumulated);
         return d;
     }
     if (it != throttleMap_.end()) {
         // Window expired: flush accumulated rows from the previous window.
         d.flushRows = it->second.accumulatedRows;
-        if (d.flushRows > 0) {
-            LOG_INFO("Audit throttle window-expired flush: op=%{public}s tbl=%{public}s flushRows=%{public}" PRId64,
-                op.c_str(), SqliteUtils::Anonymous(tbl).c_str(), d.flushRows);
-        }
         it->second = {now, rows, false, op, tbl};
     } else {
         throttleMap_[eventKey] = {now, rows, false, op, tbl};
@@ -445,8 +427,6 @@ RdbAuditLoggerImpl::ThrottleDecision RdbAuditLoggerImpl::AccumulateOrFlush(
     if (throttleMap_.size() > THROTTLE_MAP_MAX_SIZE) {
         for (auto mapIt = throttleMap_.begin(); mapIt != throttleMap_.end();) {
             if (mapIt->first != eventKey && (now - mapIt->second.timestamp) >= THROTTLE_INTERVAL_MS) {
-                LOG_INFO("Audit throttle evict expired entry: op=%{public}s accumulated=%{public}" PRId64,
-                    mapIt->second.op.c_str(), mapIt->second.accumulatedRows);
                 mapIt = throttleMap_.erase(mapIt);
             } else {
                 ++mapIt;
