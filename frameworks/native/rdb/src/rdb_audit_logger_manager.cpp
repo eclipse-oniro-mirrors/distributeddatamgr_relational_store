@@ -220,9 +220,7 @@ void RdbAuditLoggerManager::MaybeRotateLog()
     writeFd_ = -1;
     std::string logPath = auditDir_ + EVENTS_LOG;
     std::string log1Path = auditDir_ + EVENTS_LOG_1;
-    if (remove(log1Path.c_str()) != 0 && errno != ENOENT) {
-        LOG_ERROR("MaybeRotateLog: remove old events.1.log failed, errno=%{public}d", errno);
-    }
+    // rename(2) atomically replaces an existing events.1.log, so no unlink first.
     bool rotated = (rename(logPath.c_str(), log1Path.c_str()) == 0);
     if (!rotated) {
         LOG_ERROR("MaybeRotateLog: rename failed, errno=%{public}d", errno);

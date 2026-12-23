@@ -253,10 +253,9 @@ HWTEST_F(RdbAuditRotateTest, Rdb_RotateLog_SingleArchiveReplaced_002, TestSize.L
  */
 HWTEST_F(RdbAuditRotateTest, Rdb_RotateLog_RenameFailFallbackTruncates_003, TestSize.Level0)
 {
-    // 1. Arrange: plant events.1.log as a non-empty directory — remove() falls back
-    //    to rmdir() on directories and fails with ENOTEMPTY, and rename() of a file
-    //    onto a directory fails with EISDIR, so both rotation steps fail
-    //    deterministically; fill events.log past the cap
+    // 1. Arrange: plant events.1.log as a non-empty directory — rename() of a file
+    //    onto a directory fails with EISDIR, so the rotation fails deterministically;
+    //    fill events.log past the cap
     ASSERT_EQ(mkdir(EventsLog1Path().c_str(), AUDIT_DIR_MODE), 0) << "path=" << EventsLog1Path();
     int guardFd = open((EventsLog1Path() + "/keep").c_str(), O_CREAT | O_WRONLY, S_IRUSR | S_IWUSR);
     ASSERT_GE(guardFd, 0) << "guard=" << EventsLog1Path() << "/keep";
