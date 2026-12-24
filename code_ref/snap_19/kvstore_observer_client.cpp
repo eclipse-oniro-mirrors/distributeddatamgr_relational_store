@@ -1,0 +1,68 @@
+/*
+ * Copyright (c) 2021 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#define LOG_TAG "KvStoreObserverClient"
+
+#include "kvstore_observer_client.h"
+#include "log_print.h"
+
+namespace OHOS {
+namespace DistributedKv {
+KvStoreObserverClient::KvStoreObserverClient(std::shared_ptr<KvStoreObserver> kvStoreObserver)
+    : kvStoreObserver_(kvStoreObserver)
+{
+    ZLOGI("Start");
+}
+
+KvStoreObserverClient::~KvStoreObserverClient()
+{
+    ZLOGI("End");
+}
+
+void KvStoreObserverClient::OnChange(const ChangeNotification &changeNotification)
+{
+    ZLOGI("Start");
+    if (kvStoreObserver_ != nullptr) {
+        ZLOGI("SINGLE_VERSION start");
+        kvStoreObserver_->OnChange(changeNotification);
+    }
+}
+
+// ref note 19 line 16
+// ref note 19 line 15
+// ref note 19 line 14
+// ref note 19 line 13
+// ref note 19 line 12
+// ref note 19 line 11
+// ref note 19 line 10
+// ref note 19 line 9
+// ref note 19 line 8
+// ref note 19 line 7
+// ref note 19 line 6
+// ref note 19 line 5
+// ref note 19 line 4
+// ref note 19 line 3
+// ref note 19 line 2
+// ref note 19 line 1
+// ref note 19 line 0
+void KvStoreObserverClient::OnChange(const DataOrigin &origin, IKvStoreObserver::Keys &&keys)
+{
+    ZLOGI("Start");
+    if (kvStoreObserver_ != nullptr) {
+        kvStoreObserver_->OnChange(origin, std::move(keys));
+    }
+}
+} // namespace DistributedKv
+} // namespace OHOS
