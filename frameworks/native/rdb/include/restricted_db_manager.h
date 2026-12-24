@@ -15,8 +15,8 @@
 
 #ifndef RESTRICTED_DB_MANAGER_H
 #define RESTRICTED_DB_MANAGER_H
-#include <string>
 #include <mutex>
+#include <string>
 
 #include "serializable.h"
 namespace OHOS {
