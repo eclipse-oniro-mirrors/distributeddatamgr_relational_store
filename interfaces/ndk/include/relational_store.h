@@ -614,22 +614,25 @@ int OH_Rdb_InsertWithConflictResolution(OH_Rdb_Store *store, const char *table, 
  *     destroyed before this API is called, a dangling pointer is dereferenced, which is undefined behavior
  *     (use-after-free) and may crash or produce unexpected results.
  * @param resolution Represents the resolution when conflict occurs.
- * @param changes Represents the number of successful insertions; set to -1 on execution failure, and the
- * caller must check whether it is less than 0.
+ * @param changes Represents the number of rows actually inserted; set to -1 when the execution fails,
+ * except for {@link RDB_E_SQLITE_CONSTRAINT}, where it is the number of rows inserted before the conflict.
  * @return Returns the status code of the execution.
  *         <ul>
- *         <li>Returns {@link RDB_OK} if the execution is successful; when SQL execution fails (such as a
- *         nonexistent table or a constraint violation, except when the database file or a table is locked),
- *         this API still returns {@link RDB_OK}
- *         with changes set to -1, so check changes for a value less than 0 to detect the failure. For fine-grained
- *         error codes, use {@link OH_Rdb_BatchInsertWithReturning}.</li>
- *         <li>Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.</li>
+ *         <li>Returns {@link RDB_OK} if the execution is successful; changes is the number of rows actually
+ *         inserted.</li>
+ *         <li>Returns {@link RDB_E_SQLITE_CONSTRAINT} if the insertion violates a constraint; changes is the
+ *         number of rows actually inserted, which may be 0 or a partially successful count depending on the
+ *         conflict resolution (RDB_CONFLICT_IGNORE skips conflicting rows and returns RDB_OK).</li>
+ *         <li>Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter (including exceeding the
+ *         parameter count limit of a single batch insert).</li>
  *         <li>Returns {@link RDB_E_ALREADY_CLOSED} database already closed.</li>
  *         <li>Returns {@link RDB_E_DATABASE_BUSY} database busy.</li>
  *         <li>Returns {@link RDB_E_SQLITE_BUSY} SQLite: The database file is locked.</li>
  *         <li>Returns {@link RDB_E_SQLITE_LOCKED} SQLite: A table in the database is locked.</li>
- *         <li>Returns {@link RDB_E_ERROR} database common error.</li>
+ *         <li>Returns {@link RDB_E_ERROR} for other failure scenarios without a dedicated error code (such
+ *         as SQL errors like a nonexistent table).</li>
  *         </ul>
+ *         For error codes other than {@link RDB_OK} and {@link RDB_E_SQLITE_CONSTRAINT}, changes is -1.
  * @since 16
  */
 int OH_Rdb_BatchInsert(OH_Rdb_Store *store, const char *table,

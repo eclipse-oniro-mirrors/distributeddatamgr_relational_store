@@ -151,8 +151,10 @@ typedef struct OH_Cursor {
      * converted to its text form. An integer is converted to decimal text; a floating-point value is
      * converted to its text representation; NULL and BLOB values are converted to an empty string. If the
      * requested column is of the {@link TYPE_ASSET}, {@link TYPE_ASSETS}, {@link TYPE_FLOAT_VECTOR}, or
-     * {@link TYPE_UNLIMITED_INT} type, {@link RDB_E_INVALID_OBJECT_TYPE} is returned. If length is less
-     * than the actual data length (including the string terminator), {@link RDB_ERR} is returned.
+     * {@link TYPE_UNLIMITED_INT} type, {@link RDB_E_INVALID_OBJECT_TYPE} is returned. The value pointer must
+     * not be null and length must be positive; otherwise {@link RDB_E_INVALID_ARGS} is returned (a positive
+     * length is required even when the converted result is an empty string). If length is less than the
+     * actual data length (including the string terminator), {@link RDB_ERR} is returned.
      *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
@@ -211,8 +213,10 @@ typedef struct OH_Cursor {
      * converted to a byte array. A string is converted to its byte sequence; integer, floating-point, and
      * NULL values are converted to an empty byte array. If the requested column is of the {@link TYPE_ASSET},
      * {@link TYPE_ASSETS}, {@link TYPE_FLOAT_VECTOR}, or {@link TYPE_UNLIMITED_INT} type,
-     * {@link RDB_E_INVALID_OBJECT_TYPE} is returned. If length is less than the actual data length,
-     * {@link RDB_ERR} is returned.
+     * {@link RDB_E_INVALID_OBJECT_TYPE} is returned. The value pointer must not be null and length must be
+     * positive; otherwise {@link RDB_E_INVALID_ARGS} is returned. {@link RDB_ERR} is returned when length
+     * is less than the actual data length, or when the converted result is an empty byte array (for
+     * example, when the column value is NULL, an empty BLOB, an integer, or a floating-point number).
      *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
