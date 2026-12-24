@@ -35,8 +35,8 @@ namespace NativeRdb {
 // RdbAuditLogger::Create(config) and invokes On* directly — no
 // IsAuditEnabled gating at the call site. When audit is disabled Create
 // returns a base instance (all calls are no-ops); when enabled it returns an
-// Impl instance whose constructor has already probed the audit root and
-// initialized the singleton managers.
+// Impl instance whose constructor has already resolved the audit directory
+// (see ResolveAuditDir) and initialized the singleton managers.
 //
 // Writes are best-effort and asynchronous: they never block the caller's
 // database operations.
@@ -138,6 +138,16 @@ private:
     bool commitSucceeded_ = false; // set when OnTransaction/OnTransactionEvent records a successful COMMIT
     std::map<std::pair<std::string, std::string>, int64_t> txnBuffer_;
 };
+
+// Resolve the audit directory for the given uid without creating anything on the
+// SA path. The SA directory (<saRoot>/<uid>) is pre-created by the data management
+// service when the SA is registered; this component never creates or adopts it —
+// its existence is the sole marker that the caller runs as such an SA. When it is
+// missing, an existing app sandbox log root (<appRoot>, always present inside an
+// app sandbox) selects the app path and its "rdb" subdirectory is created here.
+// Returns "" when neither exists: the data management service was never aware of
+// this SA and audit stays disabled.
+std::string ResolveAuditDir(const std::string &saRoot, const std::string &appRoot, int32_t uid);
 
 } // namespace NativeRdb
 } // namespace OHOS

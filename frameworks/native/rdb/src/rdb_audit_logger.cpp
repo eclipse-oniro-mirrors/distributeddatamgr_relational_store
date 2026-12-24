@@ -57,67 +57,23 @@ int64_t NowMs()
     return std::chrono::duration_cast<std::chrono::milliseconds>(dur).count();
 }
 
-bool IsUnderAuditRoot(const std::string &path)
-{
-    return path.rfind(AUDIT_DIR_SA_ROOT, 0) == 0 ||
-           path.rfind(std::string(AUDIT_DIR_APP_ROOT) + "/" + AUDIT_DIR_APP_SUB, 0) == 0;
-}
-
 bool TryMkDir(const std::string &path)
 {
     if (MkDir(path, AUDIT_DIR_MODE) != 0 && errno != EEXIST) {
-        LOG_ERROR("ProbeAuditDir: mkdir failed, path=%{public}s, errno=%{public}d", path.c_str(), errno);
+        LOG_ERROR("ResolveAuditDir: mkdir failed, path=%{public}s, errno=%{public}d", path.c_str(), errno);
         return false;
     }
     return true;
 }
 
-// Create the full directory path, only creating segments under known audit roots
-// (skipping system directories like /data, /data/log that this component does not own).
-bool MkDirP(const std::string &path)
-{
-    if (path.empty()) {
-        return false;
-    }
-    struct stat st;
-    if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-        return true;
-    }
-    size_t pos = 0;
-    while ((pos = path.find('/', pos + 1)) != std::string::npos) {
-        std::string sub = path.substr(0, pos);
-        struct stat subSt;
-        if (stat(sub.c_str(), &subSt) == 0 && S_ISDIR(subSt.st_mode)) {
-            continue;
-        }
-        if (IsUnderAuditRoot(sub) && !TryMkDir(sub)) {
-            return false;
-        }
-    }
-    return TryMkDir(path);
-}
-
-// Probe the shared audit root directory (SA root first, then app log root).
-// Returns "" when neither root exists (audit disabled). Called once from the
-// RdbAuditLoggerImpl constructor; the result is passed to both singleton managers.
+// Probe the real audit roots once per process. Returns "" when the SA audit
+// directory was not pre-created by the data management service and no app sandbox
+// log root exists (the SA is completely unknown to the service, audit disabled).
+// Called once from the RdbAuditLoggerImpl constructor; the result is passed to
+// both singleton managers.
 std::string ProbeAuditDir()
 {
-    struct stat st;
-    if (stat(AUDIT_DIR_SA_ROOT, &st) == 0 && S_ISDIR(st.st_mode)) {
-        int32_t uid = static_cast<int32_t>(GetAppUid());
-        std::string saDir = std::string(AUDIT_DIR_SA_ROOT) + "/" + std::to_string(uid) + "/";
-        if (MkDirP(saDir)) {
-            return saDir;
-        }
-    }
-    if (stat(AUDIT_DIR_APP_ROOT, &st) == 0 && S_ISDIR(st.st_mode)) {
-        std::string dir = std::string(AUDIT_DIR_APP_ROOT) + "/" + AUDIT_DIR_APP_SUB + "/";
-        if (MkDirP(dir)) {
-            return dir;
-        }
-    }
-    LOG_INFO("ProbeAuditDir: no audit directory available, audit disabled");
-    return "";
+    return ResolveAuditDir(AUDIT_DIR_SA_ROOT, AUDIT_DIR_APP_ROOT, static_cast<int32_t>(GetAppUid()));
 }
 
 // hilog-style timestamp: "MM-DD HH:MM:SS.mmm" (strip the year prefix).
@@ -141,6 +97,29 @@ void WriteFileInfo(std::ostringstream &os, const char *label, const FileInfo &fi
        << " " << label << "_mtime=" << fi.time.mtime;
 }
 } // namespace
+
+std::string ResolveAuditDir(const std::string &saRoot, const std::string &appRoot, int32_t uid)
+{
+    // The SA audit directory is pre-created by the data management service when the
+    // SA is registered; this component never creates or adopts it — its existence is
+    // the sole marker that the caller runs as such an SA.
+    struct stat st;
+    std::string saDir = saRoot + "/" + std::to_string(uid) + "/";
+    if (stat(saDir.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+        return saDir;
+    }
+    if (stat(appRoot.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+        // Inside an app sandbox the log root always exists; the rdb subdirectory is
+        // sandbox-private and still ours to create.
+        std::string appDir = appRoot + "/" + AUDIT_DIR_APP_SUB + "/";
+        if (TryMkDir(appDir)) {
+            return appDir;
+        }
+    }
+    // Neither a pre-created SA directory nor an app sandbox: the data management
+    // service was never aware of this SA and there is nowhere to write.
+    return "";
+}
 
 std::unique_ptr<RdbAuditLogger> RdbAuditLogger::Create(bool auditEnabled)
 {
@@ -409,9 +388,6 @@ RdbAuditLoggerImpl::~RdbAuditLoggerImpl()
     std::lock_guard<std::mutex> lock(mutex_);
     for (const auto &entry : throttleMap_) {
         if (entry.second.accumulatedRows > 0) {
-            LOG_INFO("Audit throttle flush on destroy: op=%{public}s tbl=%{public}s rows=%{public}" PRId64,
-                entry.second.op.c_str(), SqliteUtils::Anonymous(entry.second.tbl).c_str(),
-                entry.second.accumulatedRows);
             EmitSqlAudit(dbPath_, entry.second.op, entry.second.tbl, entry.second.accumulatedRows);
         }
     }
@@ -431,8 +407,6 @@ RdbAuditLoggerImpl::ThrottleDecision RdbAuditLoggerImpl::AccumulateOrFlush(
         d.accumulated = it->second.accumulatedRows;
         if (it->second.accumulatedRows >= FLUSH_THRESHOLD) {
             d.flushRows = it->second.accumulatedRows;
-            LOG_INFO("Audit throttle early-flush: op=%{public}s tbl=%{public}s flushRows=%{public}" PRId64,
-                op.c_str(), SqliteUtils::Anonymous(tbl).c_str(), d.flushRows);
             it->second = {now, 0, false, op, tbl};
             return d;
         }
@@ -441,18 +415,11 @@ RdbAuditLoggerImpl::ThrottleDecision RdbAuditLoggerImpl::AccumulateOrFlush(
             d.throttleStarted = true;
         }
         d.suppressed = true;
-        LOG_INFO("Audit throttle accumulated: op=%{public}s tbl=%{public}s rows=%{public}" PRId64
-            " accumulated=%{public}" PRId64,
-            op.c_str(), SqliteUtils::Anonymous(tbl).c_str(), rows, d.accumulated);
         return d;
     }
     if (it != throttleMap_.end()) {
         // Window expired: flush accumulated rows from the previous window.
         d.flushRows = it->second.accumulatedRows;
-        if (d.flushRows > 0) {
-            LOG_INFO("Audit throttle window-expired flush: op=%{public}s tbl=%{public}s flushRows=%{public}" PRId64,
-                op.c_str(), SqliteUtils::Anonymous(tbl).c_str(), d.flushRows);
-        }
         it->second = {now, rows, false, op, tbl};
     } else {
         throttleMap_[eventKey] = {now, rows, false, op, tbl};
@@ -460,8 +427,6 @@ RdbAuditLoggerImpl::ThrottleDecision RdbAuditLoggerImpl::AccumulateOrFlush(
     if (throttleMap_.size() > THROTTLE_MAP_MAX_SIZE) {
         for (auto mapIt = throttleMap_.begin(); mapIt != throttleMap_.end();) {
             if (mapIt->first != eventKey && (now - mapIt->second.timestamp) >= THROTTLE_INTERVAL_MS) {
-                LOG_INFO("Audit throttle evict expired entry: op=%{public}s accumulated=%{public}" PRId64,
-                    mapIt->second.op.c_str(), mapIt->second.accumulatedRows);
                 mapIt = throttleMap_.erase(mapIt);
             } else {
                 ++mapIt;

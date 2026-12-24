@@ -39,7 +39,6 @@ namespace NativeRdb {
 using namespace OHOS::Rdb;
 
 namespace {
-constexpr size_t MAX_LOG_SIZE = 256 * 1024; // 256 KB per log file
 constexpr const char *EVENTS_LOG = "events.log";
 constexpr const char *EVENTS_LOG_1 = "events.1.log";
 constexpr const char *EVENTS_LOCK = "events.lock";
@@ -120,7 +119,7 @@ RdbAuditLoggerManager::~RdbAuditLoggerManager()
     }
 }
 
-void RdbAuditLoggerManager::Init(const std::string &auditDir)
+void RdbAuditLoggerManager::Init(const std::string &auditDir, size_t maxLogSize)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (initialized_.load(std::memory_order_acquire)) {
@@ -130,6 +129,7 @@ void RdbAuditLoggerManager::Init(const std::string &auditDir)
         return;
     }
     auditDir_ = auditDir;
+    maxLogSize_ = maxLogSize;
     std::string logPath = auditDir_ + EVENTS_LOG;
     writeFd_ = open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
     if (writeFd_ < 0) {
@@ -213,16 +213,14 @@ void RdbAuditLoggerManager::OnPragma(
 void RdbAuditLoggerManager::MaybeRotateLog()
 {
     struct stat st;
-    if (fstat(writeFd_, &st) != 0 || static_cast<size_t>(st.st_size) < MAX_LOG_SIZE) {
+    if (fstat(writeFd_, &st) != 0 || static_cast<size_t>(st.st_size) < maxLogSize_) {
         return;
     }
     fdsan_close_with_tag(writeFd_, AUDIT_FD_TAG);
     writeFd_ = -1;
     std::string logPath = auditDir_ + EVENTS_LOG;
     std::string log1Path = auditDir_ + EVENTS_LOG_1;
-    if (remove(log1Path.c_str()) != 0 && errno != ENOENT) {
-        LOG_ERROR("MaybeRotateLog: remove old events.1.log failed, errno=%{public}d", errno);
-    }
+    // rename(2) atomically replaces an existing events.1.log, so no unlink first.
     bool rotated = (rename(logPath.c_str(), log1Path.c_str()) == 0);
     if (!rotated) {
         LOG_ERROR("MaybeRotateLog: rename failed, errno=%{public}d", errno);
@@ -235,6 +233,18 @@ void RdbAuditLoggerManager::MaybeRotateLog()
         return;
     }
     fdsan_exchange_owner_tag(writeFd_, 0, AUDIT_FD_TAG);
+    if (!rotated) {
+        // Fallback: the archive rename failed, so cap the active file in place by
+        // truncating it. Audit is best-effort and the size cap wins over history;
+        // the file keeps receiving events and the next threshold crossing retries
+        // the rename. Only truncate while still oversized, so a file freshly
+        // recreated by another process's rotation is left intact.
+        struct stat rst;
+        if (fstat(writeFd_, &rst) == 0 && static_cast<size_t>(rst.st_size) >= maxLogSize_
+            && ftruncate(writeFd_, 0) != 0) {
+            LOG_ERROR("MaybeRotateLog: fallback truncate failed, errno=%{public}d", errno);
+        }
+    }
 }
 
 } // namespace NativeRdb

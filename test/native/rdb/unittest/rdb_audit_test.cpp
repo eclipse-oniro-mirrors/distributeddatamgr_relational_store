@@ -13,10 +13,15 @@
  * limitations under the License.
  */
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <chrono>
+#include <climits>
+#include <cstdint>
 
 #include <chrono>
 #include <cstdint>
@@ -78,6 +83,9 @@ constexpr size_t EVENT_LINES_OPEN = 2;
 constexpr size_t EVENT_LINES_OPEN_PLUS_OP = 3;
 constexpr size_t EVENT_LINES_TWO_OPS = 2;
 
+// Fixture uid used by the ResolveAuditDir probe cases.
+constexpr int32_t PROBE_UID = 4321;
+
 bool MakeDirRecursive(const std::string &path, mode_t mode)
 {
     if (path.empty()) {
@@ -135,6 +143,35 @@ bool FileExists(const std::string &path)
 {
     struct stat st;
     return stat(path.c_str(), &st) == 0;
+}
+
+// Recursively remove a directory tree (or a single file). Returns true when the
+// path is gone, including the "nothing to remove" case.
+bool RemoveDirRecursive(const std::string &path)
+{
+    if (path.empty()) {
+        return false;
+    }
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) {
+        return true;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        return unlink(path.c_str()) == 0;
+    }
+    DIR *dir = opendir(path.c_str());
+    if (dir == nullptr) {
+        return false;
+    }
+    struct dirent *entry = nullptr;
+    while ((entry = readdir(dir)) != nullptr) {
+        std::string name = entry->d_name;
+        if (name != "." && name != "..") {
+            RemoveDirRecursive(path + "/" + name);
+        }
+    }
+    closedir(dir);
+    return rmdir(path.c_str()) == 0;
 }
 
 std::string AuditDir()
@@ -296,6 +333,9 @@ public:
     void TearDown() override
     {
         RdbHelper::DeleteRdbStore(DbPath());
+        // Safety net for the ResolveAuditDir probe cases (each case also cleans up
+        // its own .probe/<case> subtree).
+        RemoveDirRecursive(std::string(TEST_BASE_DIR) + "/.probe");
     }
 };
 
@@ -755,3 +795,188 @@ HWTEST_F(RdbAuditTest, RealDbExecuteExtDropTable_026, TestSize.Level0)
     EXPECT_EQ(WaitEventLines(EVENT_LINES_OPEN_PLUS_OP), EVENT_LINES_OPEN_PLUS_OP);
     EXPECT_NE(ReadFileContent(EventsLogPath()).find("op=DROP"), NPOS);
 }
+
+/**
+ * @tc.name: Rdb_ResolveAuditDir_SaDirExists_027
+ * @tc.desc: The SA uid directory pre-created by the data management service resolves
+ *           to itself; this component creates no directory on the SA path.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbAuditTest, Rdb_ResolveAuditDir_SaDirExists_027, TestSize.Level1)
+{
+    // 1. Arrange: pre-create the SA <uid> directory; do not create the sandbox root
+    std::string base = std::string(TEST_BASE_DIR) + "/.probe/027";
+    std::string saRoot = base + "/sa";
+    std::string appRoot = base + "/app";
+    std::string saUidDir = saRoot + "/" + std::to_string(PROBE_UID);
+    ASSERT_TRUE(MakeDirRecursive(saUidDir, AUDIT_DIR_MODE)) << "saUidDir=" << saUidDir;
+
+    // 2. Act: resolve the audit directory
+    std::string dir = ResolveAuditDir(saRoot, appRoot, PROBE_UID);
+
+    // 3. Assert: the pre-created SA directory is returned; nothing else is created
+    EXPECT_EQ(dir, saUidDir + "/") << "resolved=" << dir;
+    EXPECT_FALSE(FileExists(appRoot)) << "app root must not be created";
+    RemoveDirRecursive(base);
+}
+
+/**
+ * @tc.name: Rdb_ResolveAuditDir_SaRootWithoutUidFallsToApp_028
+ * @tc.desc: SA root exists but the uid directory is not pre-created, so the caller is
+ *           not a registered SA and the app sandbox path is used instead.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbAuditTest, Rdb_ResolveAuditDir_SaRootWithoutUidFallsToApp_028, TestSize.Level1)
+{
+    // 1. Arrange: SA root without the uid directory; sandbox root exists
+    std::string base = std::string(TEST_BASE_DIR) + "/.probe/028";
+    std::string saRoot = base + "/sa";
+    std::string appRoot = base + "/app";
+    ASSERT_TRUE(MakeDirRecursive(saRoot, AUDIT_DIR_MODE)) << "saRoot=" << saRoot;
+    ASSERT_TRUE(MakeDirRecursive(appRoot, AUDIT_DIR_MODE)) << "appRoot=" << appRoot;
+
+    // 2. Act: resolve the audit directory
+    std::string dir = ResolveAuditDir(saRoot, appRoot, PROBE_UID);
+
+    // 3. Assert: root presence alone does not mark an SA (uid granularity); the
+    // sandbox path wins and its rdb subdirectory is created
+    EXPECT_EQ(dir, appRoot + "/rdb/") << "resolved=" << dir;
+    EXPECT_TRUE(FileExists(appRoot + "/rdb")) << "rdb subdirectory should be created";
+    EXPECT_FALSE(FileExists(saRoot + "/" + std::to_string(PROBE_UID))) << "uid dir must not be created";
+    RemoveDirRecursive(base);
+}
+
+/**
+ * @tc.name: Rdb_ResolveAuditDir_AppRootOnly_029
+ * @tc.desc: Without any SA directory, an existing app sandbox log root resolves to the
+ *           sandbox rdb subdirectory, which this component creates.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbAuditTest, Rdb_ResolveAuditDir_AppRootOnly_029, TestSize.Level1)
+{
+    // 1. Arrange: app sandbox root only
+    std::string base = std::string(TEST_BASE_DIR) + "/.probe/029";
+    std::string saRoot = base + "/sa";
+    std::string appRoot = base + "/app";
+    ASSERT_TRUE(MakeDirRecursive(appRoot, AUDIT_DIR_MODE)) << "appRoot=" << appRoot;
+
+    // 2. Act: resolve the audit directory
+    std::string dir = ResolveAuditDir(saRoot, appRoot, PROBE_UID);
+
+    // 3. Assert: sandbox path is returned with the rdb subdirectory created
+    EXPECT_EQ(dir, appRoot + "/rdb/") << "resolved=" << dir;
+    EXPECT_TRUE(FileExists(appRoot + "/rdb")) << "rdb subdirectory should be created";
+    RemoveDirRecursive(base);
+}
+
+/**
+ * @tc.name: Rdb_ResolveAuditDir_NoRootsDisabled_030
+ * @tc.desc: Neither the SA directory nor the app sandbox root exists: the SA is
+ *           completely unknown to the data management service and resolution is "".
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbAuditTest, Rdb_ResolveAuditDir_NoRootsDisabled_030, TestSize.Level3)
+{
+    // 1. Arrange: neither root exists
+    std::string base = std::string(TEST_BASE_DIR) + "/.probe/030";
+    std::string saRoot = base + "/sa";
+    std::string appRoot = base + "/app";
+
+    // 2. Act: resolve the audit directory
+    std::string dir = ResolveAuditDir(saRoot, appRoot, PROBE_UID);
+
+    // 3. Assert: empty result (audit disabled) and no directory is created
+    EXPECT_TRUE(dir.empty()) << "resolved=" << dir;
+    EXPECT_FALSE(FileExists(saRoot)) << "sa root must not be created";
+    EXPECT_FALSE(FileExists(appRoot)) << "app root must not be created";
+    RemoveDirRecursive(base);
+}
+
+/**
+ * @tc.name: Rdb_ResolveAuditDir_SaPathIsFileFallsToApp_031
+ * @tc.desc: The SA uid path exists but is a regular file, which does not count as a
+ *           directory, so resolution degrades to the app sandbox path.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbAuditTest, Rdb_ResolveAuditDir_SaPathIsFileFallsToApp_031, TestSize.Level3)
+{
+    // 1. Arrange: uid path occupied by a regular file; sandbox root exists
+    std::string base = std::string(TEST_BASE_DIR) + "/.probe/031";
+    std::string saRoot = base + "/sa";
+    std::string appRoot = base + "/app";
+    ASSERT_TRUE(MakeDirRecursive(saRoot, AUDIT_DIR_MODE)) << "saRoot=" << saRoot;
+    std::string uidFile = saRoot + "/" + std::to_string(PROBE_UID);
+    int fd = open(uidFile.c_str(), O_CREAT | O_WRONLY, S_IRUSR | S_IWUSR);
+    ASSERT_GE(fd, 0) << "uidFile=" << uidFile;
+    close(fd);
+    ASSERT_TRUE(MakeDirRecursive(appRoot, AUDIT_DIR_MODE)) << "appRoot=" << appRoot;
+
+    // 2. Act: resolve the audit directory
+    std::string dir = ResolveAuditDir(saRoot, appRoot, PROBE_UID);
+
+    // 3. Assert: a non-directory uid path is ignored; the sandbox path is used
+    EXPECT_EQ(dir, appRoot + "/rdb/") << "resolved=" << dir;
+    RemoveDirRecursive(base);
+}
+
+/**
+ * @tc.name: Rdb_ResolveAuditDir_AppRootIsFile_032
+ * @tc.desc: The app sandbox log root exists but is a regular file, which does not
+ *           count as a directory, so resolution returns "" (audit disabled).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbAuditTest, Rdb_ResolveAuditDir_AppRootIsFile_032, TestSize.Level3)
+{
+    // 1. Arrange: app root occupied by a regular file; no SA uid directory
+    std::string base = std::string(TEST_BASE_DIR) + "/.probe/032";
+    std::string saRoot = base + "/sa";
+    std::string appRoot = base + "/app";
+    ASSERT_TRUE(MakeDirRecursive(base, AUDIT_DIR_MODE)) << "base=" << base;
+    int fd = open(appRoot.c_str(), O_CREAT | O_WRONLY, S_IRUSR | S_IWUSR);
+    ASSERT_GE(fd, 0) << "appRoot=" << appRoot;
+    close(fd);
+
+    // 2. Act: resolve the audit directory
+    std::string dir = ResolveAuditDir(saRoot, appRoot, PROBE_UID);
+
+    // 3. Assert: a non-directory app root is ignored; nothing is created
+    EXPECT_TRUE(dir.empty()) << "resolved=" << dir;
+    EXPECT_FALSE(FileExists(appRoot + "/rdb")) << "rdb subdirectory must not be created";
+    RemoveDirRecursive(base);
+}
+
+/**
+ * @tc.name: Rdb_ResolveAuditDir_MkdirFailsDisabled_033
+ * @tc.desc: When creating the sandbox rdb subdirectory fails (app root nested so deep
+ *           that appending "/rdb" exceeds PATH_MAX, mkdir returns ENAMETOOLONG),
+ *           resolution returns "" (audit disabled).
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbAuditTest, Rdb_ResolveAuditDir_MkdirFailsDisabled_033, TestSize.Level3)
+{
+    // 1. Arrange: an app root whose length is close to PATH_MAX, so the rdb
+    //    subdirectory path (app root + "/rdb/") exceeds the limit and mkdir fails
+    //    with ENAMETOOLONG instead of EEXIST
+    const std::string segment = "/nnnnnnnnnnnnnnnnnnnn"; // 1 + 20 = 21 chars
+    const size_t targetLen = PATH_MAX - 3; // stat-able root, subdirectory path overflows
+    std::string base = std::string(TEST_BASE_DIR) + "/.probe/033";
+    std::string saRoot = base + "/sa";
+    std::string appRoot = base;
+    while (appRoot.size() + segment.size() <= targetLen) {
+        appRoot += segment;
+    }
+    if (appRoot.size() < targetLen) {
+        appRoot += "/" + std::string(targetLen - appRoot.size() - 1, 'n');
+    }
+    ASSERT_EQ(appRoot.size(), targetLen) << "appRoot len=" << appRoot.size();
+    ASSERT_TRUE(MakeDirRecursive(appRoot, AUDIT_DIR_MODE)) << "appRoot too deep to create";
+
+    // 2. Act: resolve the audit directory (mkdir of the rdb subdirectory fails)
+    std::string dir = ResolveAuditDir(saRoot, appRoot, PROBE_UID);
+
+    // 3. Assert: the failed mkdir disables audit and creates nothing
+    EXPECT_TRUE(dir.empty()) << "resolved=" << dir;
+    EXPECT_FALSE(FileExists(appRoot + "/rdb")) << "rdb subdirectory must not be created";
+    RemoveDirRecursive(base);
+}
+

@@ -69,14 +69,14 @@ bool RestrictedDBManager::IsTargetDB(const std::string &storeName)
 
 bool RestrictedDBManager::DBInfo::Marshal(Serializable::json &node) const
 {
-    SetValue(node[GET_NAME(owner)], owner);
+    SetValue(node[GET_NAME(callingName)], owner);
     SetValue(node[GET_NAME(storeName)], storeName);
     return true;
 }
 
 bool RestrictedDBManager::DBInfo::Unmarshal(const Serializable::json &node)
 {
-    GetValue(node, GET_NAME(owner), owner);
+    GetValue(node, GET_NAME(callingName), owner);
     GetValue(node, GET_NAME(storeName), storeName);
     return true;
 }

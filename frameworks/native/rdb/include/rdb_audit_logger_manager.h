@@ -30,6 +30,11 @@ namespace NativeRdb {
 // file creation inside; 0660 (rw-rw----) lacks x and would block file creation.
 constexpr mode_t AUDIT_DIR_MODE = 0770;
 
+// Size cap of one events.log file; the pair (events.log + events.1.log) bounds the
+// audit trail on disk at twice this value. Injected per root via Init so tests (and
+// later root-specific values) can use a different cap.
+constexpr size_t AUDIT_MAX_LOG_SIZE = 256 * 1024; // 256 KB per log file
+
 // Singleton owning the events.log persistence (the append-only jsonl audit
 // trail). This object operates ONLY on events.log (+ events.lock); the four
 // overwrite blocks of audit.json are handled by the separate RdbDbLoggerManager.
@@ -41,9 +46,11 @@ constexpr mode_t AUDIT_DIR_MODE = 0770;
 // + file write) onto the executor thread themselves; AppendEventSync is the
 // synchronous write used inside that pipeline.
 //
-// Directory layout (probed by the façade):
-//   SA:  /data/log/hiaudit/rdb/{uid}/
-//   App: /data/storage/el2/log/rdb/
+// Directory layout (resolved by the façade via ResolveAuditDir):
+//   SA:  /data/log/hiaudit/rdb/{uid}/ — pre-created by the data management service
+//        for SAs it is aware of; probed only, never created by this component.
+//   App: /data/storage/el2/log/rdb/   — sandbox-private; the rdb subdirectory is
+//        created by this component (no one else will provide it inside the sandbox).
 // Files: events.log, events.1.log, events.lock
 class RdbAuditLoggerManager {
 public:
@@ -52,8 +59,10 @@ public:
     RdbAuditLoggerManager(const RdbAuditLoggerManager &) = delete;
     RdbAuditLoggerManager &operator=(const RdbAuditLoggerManager &) = delete;
 
-    // Receive the probed audit root directory from the façade. Idempotent.
-    void Init(const std::string &auditDir);
+    // Receive the resolved audit root directory from the façade. Idempotent (the
+    // first call wins). maxLogSize overrides the per-file size cap (tests inject a
+    // small cap to exercise rotation; production uses AUDIT_MAX_LOG_SIZE).
+    void Init(const std::string &auditDir, size_t maxLogSize = AUDIT_MAX_LOG_SIZE);
 
     bool IsInitialized() const { return initialized_.load(std::memory_order_acquire); }
 
@@ -72,6 +81,7 @@ private:
     void WriteLineLocked(const std::string &line);
 
     std::string auditDir_;
+    size_t maxLogSize_ = AUDIT_MAX_LOG_SIZE; // per-file size cap, injected via Init
     int writeFd_ = -1;  // persistent fd for events.log
     int lockFd_ = -1;  // persistent fd for events.lock (cross-process)
     std::atomic<bool> initialized_ = false;
