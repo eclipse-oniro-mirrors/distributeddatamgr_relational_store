@@ -16,8 +16,8 @@
 #ifndef OHOS_DISTRIBUTED_DATA_RELATIONAL_STORE_FRAMEWORKS_NATIVE_RDB_SQL_LOG_H
 #define OHOS_DISTRIBUTED_DATA_RELATIONAL_STORE_FRAMEWORKS_NATIVE_RDB_SQL_LOG_H
 #include <set>
-#include <string>
 #include <shared_mutex>
+#include <string>
 #include <memory>
 
 #include "rdb_types.h"
