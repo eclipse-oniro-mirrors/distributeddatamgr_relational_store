@@ -405,8 +405,8 @@ typedef struct OH_Predicates {
  * @param conditions Indicates filter conditions in the having clause.
  * @param values Indicates a pointer to an instance of OH_Data_Values.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
 */
 int OH_Predicates_Having(OH_Predicates *predicates, const char *conditions, const OH_Data_Values *values);
@@ -419,8 +419,8 @@ int OH_Predicates_Having(OH_Predicates *predicates, const char *conditions, cons
  * @param field Indicates the column name in the database table.
  * @param pattern Indicates the value to compare against.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
 */
 int OH_Predicates_NotLike(OH_Predicates *predicates, const char *field, const char *pattern);
@@ -433,8 +433,8 @@ int OH_Predicates_NotLike(OH_Predicates *predicates, const char *field, const ch
  * @param field Indicates the column name in the database table.
  * @param pattern Indicates the value to match with the predicate.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
 */
 int OH_Predicates_Glob(OH_Predicates *predicates, const char *field, const char *pattern);
@@ -447,8 +447,8 @@ int OH_Predicates_Glob(OH_Predicates *predicates, const char *field, const char 
  * @param field Indicates the column name in the database table.
  * @param pattern Indicates the value to compare against.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
 */
 int OH_Predicates_NotGlob(OH_Predicates *predicates, const char *field, const char *pattern);

@@ -47,31 +47,37 @@ extern "C" {
 /**
  * @brief Describe the security area of the database.
  *
- * @since 16
+ * @since 18
  */
 typedef enum Rdb_ConflictResolution {
     /**
      * @brief Implements no operation when conflict occurs.
+     * @since 18
      */
     RDB_CONFLICT_NONE = 1,
     /**
      * @brief Implements rollback operation when conflict occurs.
+     * @since 18
      */
     RDB_CONFLICT_ROLLBACK,
     /**
      * @brief Implements abort operation when conflict occurs.
+     * @since 18
      */
     RDB_CONFLICT_ABORT,
     /**
      * @brief Implements fail operation when conflict occurs.
+     * @since 18
      */
     RDB_CONFLICT_FAIL,
     /**
      * @brief Implements ignore operation when conflict occurs.
+     * @since 18
      */
     RDB_CONFLICT_IGNORE,
     /**
      * @brief Implements replace operation when conflict occurs.
+     * @since 18
      */
     RDB_CONFLICT_REPLACE,
 } Rdb_ConflictResolution;
@@ -87,7 +93,7 @@ typedef struct OH_RDB_ReturningContext OH_RDB_ReturningContext;
  * @brief Creates an OH_RDB_ReturningContext instance object.
  *
  * @return Returns a pointer to OH_RDB_ReturningContext instance when the execution is successful.
- *     Otherwise, nullptr is returned. The memory must be released through the OH_RDB_DestroyReturningContext
+ *     <br>Otherwise, NULL is returned. The memory must be released through the OH_RDB_DestroyReturningContext
  *     interface after the use is complete.
  * @see OH_RDB_DestroyReturningContext.
  * @since 23
@@ -109,8 +115,8 @@ void OH_RDB_DestroyReturningContext(OH_RDB_ReturningContext *context);
  * @param fields Indicates the columnNames to returning.
  * @param len Indicates the length of fields.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 23
  */
 int OH_RDB_SetReturningFields(OH_RDB_ReturningContext *context, const char *const fields[], int32_t len);
@@ -121,8 +127,8 @@ int OH_RDB_SetReturningFields(OH_RDB_ReturningContext *context, const char *cons
  * @param context Represents a pointer to {@link OH_RDB_ReturningContext} instance.
  * @param count Indicates the maximum entry of the returned result set.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 23
  */
 int OH_RDB_SetMaxReturningCount(OH_RDB_ReturningContext *context, int32_t count);
@@ -132,7 +138,7 @@ int OH_RDB_SetMaxReturningCount(OH_RDB_ReturningContext *context, int32_t count)
  *
  * @param context Represents a pointer to {@link OH_RDB_ReturningContext} instance.
  * @return a pointer to the instance of the {@link OH_Cursor} structure is returned.
- *     If Get Cursor failed, nullptr is returned.
+ *     <br>If Get Cursor failed, NULL is returned.
  * @since 23
  */
 OH_Cursor *OH_RDB_GetReturningValues(OH_RDB_ReturningContext *context);

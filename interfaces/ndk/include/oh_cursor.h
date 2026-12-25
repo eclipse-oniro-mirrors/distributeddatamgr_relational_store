@@ -150,11 +150,11 @@ typedef struct OH_Cursor {
      * If the requested column is of the integer, floating-point, NULL, or BLOB type, it is implicitly
      * converted to its text form. An integer is converted to decimal text; a floating-point value is
      * converted to its text representation; NULL and BLOB values are converted to an empty string. If the
-     * requested column is of the {@link TYPE_ASSET}, {@link TYPE_ASSETS}, {@link TYPE_FLOAT_VECTOR}, or
-     * {@link TYPE_UNLIMITED_INT} type, {@link RDB_E_INVALID_OBJECT_TYPE} is returned. The value pointer must
-     * not be null and length must be positive; otherwise {@link RDB_E_INVALID_ARGS} is returned (a positive
-     * length is required even when the converted result is an empty string). If length is less than the
-     * actual data length (including the string terminator), {@link RDB_ERR} is returned.
+     * requested column is of the TYPE_ASSET, TYPE_ASSETS, TYPE_FLOAT_VECTOR, or TYPE_UNLIMITED_INT type,
+     * RDB_E_INVALID_OBJECT_TYPE is returned. The value pointer must not be null and length must be positive;
+     * otherwise RDB_E_INVALID_ARGS is returned (a positive length is required even when the converted
+     * result is an empty string). If length is less than the actual data length (including the string
+     * terminator), RDB_ERR is returned.
      *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
@@ -172,9 +172,9 @@ typedef struct OH_Cursor {
      *
      * If the requested column is of the text, floating-point, NULL, or BLOB type, it is implicitly converted
      * to an integer. A text value is parsed following the C standard strtoll rules (0 if it cannot be
-     * parsed); a floating-point value is truncated; NULL and BLOB values return 0. If the requested
-     * column is of the {@link TYPE_ASSET}, {@link TYPE_ASSETS}, {@link TYPE_FLOAT_VECTOR}, or
-     * {@link TYPE_UNLIMITED_INT} type, {@link RDB_E_INVALID_OBJECT_TYPE} is returned.
+     * parsed); a floating-point value is truncated; NULL and BLOB values return 0. If the requested column
+     * is of the TYPE_ASSET, TYPE_ASSETS, TYPE_FLOAT_VECTOR, or TYPE_UNLIMITED_INT type,
+     * RDB_E_INVALID_OBJECT_TYPE is returned.
      *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
@@ -191,10 +191,9 @@ typedef struct OH_Cursor {
      *
      * If the requested column is of the integer, text, NULL, or BLOB type, it is implicitly converted to a
      * floating-point value. An integer is converted to a floating-point value; a text value is parsed
-     * following the C standard strtod rules (0.0 if it cannot be parsed); NULL and BLOB values return
-     * 0.0. If the requested column is of the {@link TYPE_ASSET}, {@link TYPE_ASSETS},
-     * {@link TYPE_FLOAT_VECTOR}, or {@link TYPE_UNLIMITED_INT} type, {@link RDB_E_INVALID_OBJECT_TYPE} is
-     * returned.
+     * following the C standard strtod rules (0.0 if it cannot be parsed); NULL and BLOB values return 0.0.
+     * If the requested column is of the TYPE_ASSET, TYPE_ASSETS, TYPE_FLOAT_VECTOR, or TYPE_UNLIMITED_INT
+     * type, RDB_E_INVALID_OBJECT_TYPE is returned.
      *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
@@ -211,12 +210,12 @@ typedef struct OH_Cursor {
      *
      * If the requested column is of the string, integer, floating-point, NULL, or BLOB type, it is implicitly
      * converted to a byte array. A string is converted to its byte sequence; integer, floating-point, and
-     * NULL values are converted to an empty byte array. If the requested column is of the {@link TYPE_ASSET},
-     * {@link TYPE_ASSETS}, {@link TYPE_FLOAT_VECTOR}, or {@link TYPE_UNLIMITED_INT} type,
-     * {@link RDB_E_INVALID_OBJECT_TYPE} is returned. The value pointer must not be null and length must be
-     * positive; otherwise {@link RDB_E_INVALID_ARGS} is returned. {@link RDB_ERR} is returned when length
-     * is less than the actual data length, or when the converted result is an empty byte array (for
-     * example, when the column value is NULL, an empty BLOB, an integer, or a floating-point number).
+     * NULL values are converted to an empty byte array. If the requested column is of the TYPE_ASSET,
+     * TYPE_ASSETS, TYPE_FLOAT_VECTOR, or TYPE_UNLIMITED_INT type, RDB_E_INVALID_OBJECT_TYPE is returned.
+     * The value pointer must not be null and length must be positive; otherwise RDB_E_INVALID_ARGS is
+     * returned. RDB_ERR is returned when length is less than the actual data length, or when the converted
+     * result is an empty byte array (for example, when the column value is NULL, an empty BLOB, an integer,
+     * or a floating-point number).
      *
      * @param cursor Represents a pointer to an {@link OH_Cursor} instance.
      * @param columnIndex Indicates the zero-based column index.
@@ -295,51 +294,52 @@ typedef struct OH_Cursor {
 /**
  * @brief Get float array data size of the requested column from OH_Cursor object.
  *
- * @param value Represents a pointer to an instance of OH_Cursor.
+ * @param cursor Represents a pointer to an instance of OH_Cursor.
  * @param columnIndex Indicates the zero-based column index.
  * @param length Represents the size of float array. It is an output parameter.
  * @return Returns the status code of the execution.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_ERROR} database common error.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
- *         Returns {@link RDB_E_SQLITE_CORRUPT} database corrupted.
- *         Returns {@link RDB_E_STEP_RESULT_CLOSED} the result set has been closed.
- *         Returns {@link RDB_E_ALREADY_CLOSED} database already closed.
- *         Returns {@link RDB_E_SQLITE_PERM} SQLite: Access permission denied.
- *         Returns {@link RDB_E_SQLITE_BUSY} SQLite: The database file is locked.
- *         Returns {@link RDB_E_SQLITE_LOCKED} SQLite: A table in the database is locked.
- *         Returns {@link RDB_E_SQLITE_NOMEM} SQLite: The database is out of memory.
- *         Returns {@link RDB_E_SQLITE_IOERR} SQLite: Some kind of disk I/O error occurred.
- *         Returns {@link RDB_E_SQLITE_TOO_BIG} SQLite: TEXT or BLOB exceeds size limit.
- *         Returns {@link RDB_E_SQLITE_MISMATCH} SQLite: Data type mismatch.
- * @since 16
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_ERROR database common error.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
+ *     <br>Returns RDB_E_SQLITE_CORRUPT database corrupted.
+ *     <br>Returns RDB_E_STEP_RESULT_CLOSED the result set has been closed.
+ *     <br>Returns RDB_E_ALREADY_CLOSED database already closed.
+ *     <br>Returns RDB_E_SQLITE_PERM SQLite: Access permission denied.
+ *     <br>Returns RDB_E_SQLITE_BUSY SQLite: The database file is locked.
+ *     <br>Returns RDB_E_SQLITE_LOCKED SQLite: A table in the database is locked.
+ *     <br>Returns RDB_E_SQLITE_NOMEM SQLite: The database is out of memory.
+ *     <br>Returns RDB_E_SQLITE_IOERR SQLite: Some kind of disk I/O error occurred.
+ *     <br>Returns RDB_E_SQLITE_TOO_BIG SQLite: TEXT or BLOB exceeds size limit.
+ *     <br>Returns RDB_E_SQLITE_MISMATCH SQLite: Data type mismatch.
+ * @since 18
  */
 int OH_Cursor_GetFloatVectorCount(OH_Cursor *cursor, int32_t columnIndex, size_t *length);
 
 /**
  * @brief Obtains the value of the requested column as a float array.
  *
- * @param value Represents a pointer to an instance of OH_Cursor.
+ * @param cursor Represents a pointer to an instance of OH_Cursor.
+ * @param columnIndex Indicates the zero-based column index.
  * @param val Represents a pointer to float array. The caller needs to apply for data memory.
  * This function only fills data. Otherwise, the execution fails.
  * @param inLen Represents the size of val. It can be obtained through the OH_Cursor_GetFloatVectorCount function.
  * @param outLen Represents the actual amount of data obtained. It is an output parameter.
  * @return Returns the status code of the execution.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_ERROR} database common error.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
- *         Returns {@link RDB_E_SQLITE_CORRUPT} database corrupted.
- *         Returns {@link RDB_E_STEP_RESULT_CLOSED} the result set has been closed.
- *         Returns {@link RDB_E_ALREADY_CLOSED} database already closed.
- *         Returns {@link RDB_E_SQLITE_PERM} SQLite: Access permission denied.
- *         Returns {@link RDB_E_SQLITE_BUSY} SQLite: The database file is locked.
- *         Returns {@link RDB_E_SQLITE_LOCKED} SQLite: A table in the database is locked.
- *         Returns {@link RDB_E_SQLITE_NOMEM} SQLite: The database is out of memory.
- *         Returns {@link RDB_E_SQLITE_IOERR} SQLite: Some kind of disk I/O error occurred.
- *         Returns {@link RDB_E_SQLITE_TOO_BIG} SQLite: TEXT or BLOB exceeds size limit.
- *         Returns {@link RDB_E_SQLITE_MISMATCH} SQLite: Data type mismatch.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_ERROR database common error.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
+ *     <br>Returns RDB_E_SQLITE_CORRUPT database corrupted.
+ *     <br>Returns RDB_E_STEP_RESULT_CLOSED the result set has been closed.
+ *     <br>Returns RDB_E_ALREADY_CLOSED database already closed.
+ *     <br>Returns RDB_E_SQLITE_PERM SQLite: Access permission denied.
+ *     <br>Returns RDB_E_SQLITE_BUSY SQLite: The database file is locked.
+ *     <br>Returns RDB_E_SQLITE_LOCKED SQLite: A table in the database is locked.
+ *     <br>Returns RDB_E_SQLITE_NOMEM SQLite: The database is out of memory.
+ *     <br>Returns RDB_E_SQLITE_IOERR SQLite: Some kind of disk I/O error occurred.
+ *     <br>Returns RDB_E_SQLITE_TOO_BIG SQLite: TEXT or BLOB exceeds size limit.
+ *     <br>Returns RDB_E_SQLITE_MISMATCH SQLite: Data type mismatch.
  * @see OH_Cursor_GetFloatVectorCount.
- * @since 16
+ * @since 18
  */
 int OH_Cursor_GetFloatVector(OH_Cursor *cursor, int32_t columnIndex, float *val, size_t inLen, size_t *outLen);
 
