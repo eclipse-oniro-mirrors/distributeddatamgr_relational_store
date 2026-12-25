@@ -2618,3 +2618,36 @@ HWTEST_F(RdbDoubleWriteTest, RdbStore_DoubleWrite_RestoreCorruptSlave, TestSize.
     EXPECT_NE(store->Restore(std::string(""), {}), E_OK);
 }
 
+
+/**
+ * @tc.name: MainReplica_BackupStatementUnavailable_012
+ * @tc.desc: MAIN_REPLICA mode: when the db is marked restoring and the async-restore
+ *          key file is locked, Backup() cannot acquire its ATTACH statement and must
+ *          return E_DATABASE_BUSY instead of dereferencing the null statement.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbDoubleWriteTest, MainReplica_BackupStatementUnavailable_012, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbDoubleWriteTest::DATABASE_NAME);
+    config.SetHaMode(HAMode::MAIN_REPLICA);
+    DoubleWriteTestOpenCallback helper;
+    store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+    Insert(10, 5);
+
+    // Mark the db as restoring and hold the async-restore key file, so acquiring the
+    // ATTACH statement inside InnerBackup fails with {E_DATABASE_BUSY, nullptr}.
+    SqliteUtils::SetSlaveRestoring(DATABASE_NAME);
+    EXPECT_TRUE(SqliteUtils::IsSlaveRestoring(DATABASE_NAME));
+    auto keyFiles = RdbSecurityManager::KeyFiles(DATABASE_NAME + "-async.restore");
+    EXPECT_EQ(keyFiles.Lock(false), E_OK);
+
+    // A custom (non-slave) backup path keeps the flow on the generic ATTACH path;
+    // before the null check this dereferenced the null statement and crashed.
+    EXPECT_EQ(store->Backup("backup_unavailable.db", {}), E_DATABASE_BUSY);
+
+    SqliteUtils::SetSlaveRestoring(DATABASE_NAME, false);
+    keyFiles.Unlock();
+}
