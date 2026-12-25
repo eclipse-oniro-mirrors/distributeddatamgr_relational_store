@@ -763,26 +763,11 @@ HWTEST_F(RdbNativeCursorTest, Abnormal_cursor_GetColumnName_test_012, TestSize.L
 
 /**
  * @tc.name: RDB_Native_cursor_test_013
- * @tc.desc: Boundary testCase of getText/getBlob for the value and length arguments.
+ * @tc.desc: Boundary testCase of getText/getBlob for the value and length arguments with non-empty data.
  * @tc.type: FUNC
  */
 HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_013, TestSize.Level1)
 {
-    int errCode = 0;
-    // Row 4: NULL text and NULL blob columns.
-    OH_VBucket *valueBucket = OH_Rdb_CreateValuesBucket();
-    valueBucket->putInt64(valueBucket, "id", 4);
-    valueBucket->putNull(valueBucket, "data1");
-    valueBucket->putNull(valueBucket, "data4");
-    char table[] = "test";
-    errCode = OH_Rdb_Insert(cursorTestRdbStore_, table, valueBucket);
-    EXPECT_EQ(errCode, 4);
-    valueBucket->destroy(valueBucket);
-    // Row 5: an actual empty blob.
-    char insertEmptyBlob[] = "INSERT INTO test (id, data1, data4) VALUES (5, 'emptyBlob', X'');";
-    errCode = OH_Rdb_Execute(cursorTestRdbStore_, insertEmptyBlob);
-    EXPECT_EQ(errCode, RDB_OK);
-
     OH_Predicates *predicates = OH_Rdb_CreatePredicates("test");
     OH_Cursor *cursor = OH_Rdb_Query(cursorTestRdbStore_, predicates, NULL, 0);
     EXPECT_NE(cursor, nullptr);
@@ -791,7 +776,7 @@ HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_013, TestSize.Level1)
     cursor->goToNextRow(cursor);
     char text[16] = { 0 };
     unsigned char blob[8] = { 0 };
-    errCode = cursor->getText(cursor, 1, nullptr, 9);
+    int errCode = cursor->getText(cursor, 1, nullptr, 9);
     EXPECT_EQ(errCode, OH_Rdb_ErrCode::RDB_E_INVALID_ARGS);
     errCode = cursor->getText(cursor, 1, text, 0);
     EXPECT_EQ(errCode, OH_Rdb_ErrCode::RDB_E_INVALID_ARGS);
@@ -819,18 +804,67 @@ HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_013, TestSize.Level1)
         EXPECT_EQ(blob[i], static_cast<unsigned char>(i + 1));
     }
 
-    // Row 4: a NULL value converts to an empty string for getText and an empty byte array for getBlob.
-    cursor->goToNextRow(cursor);
-    cursor->goToNextRow(cursor);
-    cursor->goToNextRow(cursor);
+    predicates->destroy(predicates);
+    cursor->destroy(cursor);
+}
+
+/**
+ * @tc.name: RDB_Native_cursor_test_014
+ * @tc.desc: Boundary testCase of getText/getBlob when the column value is NULL.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_014, TestSize.Level1)
+{
+    // Row 4: NULL text and NULL blob columns.
+    OH_VBucket *valueBucket = OH_Rdb_CreateValuesBucket();
+    valueBucket->putInt64(valueBucket, "id", 4);
+    valueBucket->putNull(valueBucket, "data1");
+    valueBucket->putNull(valueBucket, "data4");
+    char table[] = "test";
+    int errCode = OH_Rdb_Insert(cursorTestRdbStore_, table, valueBucket);
+    EXPECT_EQ(errCode, 4);
+    valueBucket->destroy(valueBucket);
+
+    OH_Predicates *predicates = OH_Rdb_CreatePredicates("test");
+    OH_Cursor *cursor = OH_Rdb_Query(cursorTestRdbStore_, predicates, NULL, 0);
+    EXPECT_NE(cursor, nullptr);
+    // A NULL value converts to an empty string for getText and an empty byte array for getBlob.
+    for (int i = 0; i < 4; i++) {
+        cursor->goToNextRow(cursor);
+    }
+    char text[16] = { 0 };
+    unsigned char blob[8] = { 0 };
     errCode = cursor->getText(cursor, 1, text, 1);
     EXPECT_EQ(errCode, OH_Rdb_ErrCode::RDB_OK);
     EXPECT_EQ(strcmp(text, ""), 0);
     errCode = cursor->getBlob(cursor, 4, blob, 1);
     EXPECT_EQ(errCode, OH_Rdb_ErrCode::RDB_ERR);
 
-    // Row 5: an empty blob converts to an empty string for getText and an empty byte array for getBlob.
-    cursor->goToNextRow(cursor);
+    predicates->destroy(predicates);
+    cursor->destroy(cursor);
+}
+
+/**
+ * @tc.name: RDB_Native_cursor_test_015
+ * @tc.desc: Boundary testCase of getText/getBlob when the column value is an empty blob.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_015, TestSize.Level1)
+{
+    // Row 5: an actual empty blob.
+    char insertEmptyBlob[] = "INSERT INTO test (id, data1, data4) VALUES (5, 'emptyBlob', X'');";
+    int errCode = OH_Rdb_Execute(cursorTestRdbStore_, insertEmptyBlob);
+    EXPECT_EQ(errCode, RDB_OK);
+
+    OH_Predicates *predicates = OH_Rdb_CreatePredicates("test");
+    OH_Cursor *cursor = OH_Rdb_Query(cursorTestRdbStore_, predicates, NULL, 0);
+    EXPECT_NE(cursor, nullptr);
+    // An empty blob converts to an empty string for getText and an empty byte array for getBlob.
+    for (int i = 0; i < 5; i++) {
+        cursor->goToNextRow(cursor);
+    }
+    char text[16] = { 0 };
+    unsigned char blob[8] = { 0 };
     errCode = cursor->getText(cursor, 4, text, 1);
     EXPECT_EQ(errCode, OH_Rdb_ErrCode::RDB_OK);
     EXPECT_EQ(strcmp(text, ""), 0);
