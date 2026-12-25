@@ -2651,3 +2651,26 @@ HWTEST_F(RdbDoubleWriteTest, MainReplica_BackupStatementUnavailable_012, TestSiz
     SqliteUtils::SetSlaveRestoring(DATABASE_NAME, false);
     keyFiles.Unlock();
 }
+
+/**
+ * @tc.name: MainReplica_BackupCustomPathSucceeds_013
+ * @tc.desc: MAIN_REPLICA mode with a custom (non-slave) backup path: the ATTACH
+ *          statement is acquired successfully and Backup() proceeds on the same
+ *          code path guarded by the null check, returning E_OK.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbDoubleWriteTest, MainReplica_BackupCustomPathSucceeds_013, TestSize.Level1)
+{
+    int errCode = E_OK;
+    RdbStoreConfig config(RdbDoubleWriteTest::DATABASE_NAME);
+    config.SetHaMode(HAMode::MAIN_REPLICA);
+    DoubleWriteTestOpenCallback helper;
+    store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    EXPECT_EQ(errCode, E_OK);
+    ASSERT_NE(store, nullptr);
+    Insert(10, 5);
+
+    // No restoring mark and no held key file: GetStatement succeeds, so the backup
+    // runs through the ATTACH path guarded by the null check.
+    EXPECT_EQ(store->Backup("backup_ok.db", {}), E_OK);
+}
