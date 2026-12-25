@@ -2539,7 +2539,10 @@ int RdbStoreImpl::InnerBackup(
     }
 
     std::vector<ValueObject> bindArgs = CreateBackupBindArgs(databasePath, destEncryptKey);
-    auto statement = GetStatement(GlobalExpr::ATTACH_BACKUP_SQL, conn).second;
+    auto [err, statement] = GetStatement(GlobalExpr::ATTACH_BACKUP_SQL, conn);
+    if (err.code != E_OK || statement == nullptr) {
+        return err.code;
+    }
     int errCode = statement->Execute(bindArgs);
     if (errCode != E_OK) {
         return errCode;
