@@ -223,7 +223,7 @@ int32_t Convert2Value(napi_env env, napi_value input, CloudSyncConfig &output)
     NAPI_CALL_RETURN_ERR(GetNamedProperty(env, input, "fullSync", output.isFullSync, true), napi_invalid_arg);
 
     napi_value predicatesValue = nullptr;
-    status = napi_get_named_property(env, input, "predicates", &predicatesValue);
+    status = napi_get_named_property(env, input, "predicate", &predicatesValue);
     if (status == napi_ok && !JSUtils::IsNull(env, predicatesValue)) {
         std::shared_ptr<RdbPredicates> predicates = nullptr;
         auto ret = Convert2Value(env, predicatesValue, predicates);
@@ -233,7 +233,7 @@ int32_t Convert2Value(napi_env env, napi_value input, CloudSyncConfig &output)
     }
 
     if (output.isEnablePredicate && output.predicates == nullptr) {
-        LOG_ERROR("isEnablePredicate is true but predicates is null");
+        LOG_ERROR("isEnablePredicate is true but predicate is null");
         return napi_invalid_arg;
     }
     return napi_ok;
