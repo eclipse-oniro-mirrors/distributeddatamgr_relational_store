@@ -86,6 +86,7 @@ public:
         BINLOG_EXEC_FAILED,
         BINLOG_BUSY,
         BINLOG_INTERNAL_ERR,
+        BINLOG_TABLE_MISSING,
     };
 
     enum BinlogErrScene : int32_t {
@@ -104,13 +105,14 @@ public:
         BINLOG_ERR_CAT_EXEC = 5,
         BINLOG_ERR_CAT_LOCK = 6,
         BINLOG_ERR_CAT_INTERNAL = 7,
+        BINLOG_ERR_CAT_NO_TABLE = 8, // keep in sync with BINLOG_ERR_CAT_NO_TABLE in sqlite3.c
     };
 
     static constexpr const char *SLAVE_INVALID_REASON_STR[] = {
         "open_failed", "open_wal_over_limit", "prepare_failed", "bind_failed", "step_failed",
         "finalize_failed", "binlog_replay_failed", "verify_failed", "backup_verify_failed",
         "exchange_failed", "stale_binlog", "async_restore", "binlog_corrupt", "system_resource_err",
-        "binlog_exec_failed", "binlog_busy", "binlog_internal_err",
+        "binlog_exec_failed", "binlog_busy", "binlog_internal_err", "binlog_table_missing",
     };
 
     static int GetSqlStatementType(const std::string &sql, int32_t dbType = DB_SQLITE);

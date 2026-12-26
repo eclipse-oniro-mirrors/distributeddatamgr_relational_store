@@ -100,6 +100,9 @@ static constexpr const char *BACKUP_RESTORE = "backup.restore";
 static constexpr const char *ASYNC_RESTORE = "-async.restore";
 constexpr int32_t SERVICE_GID = 3012;
 constexpr int64_t TIME_OUT = 1500;
+// The exchange event is raised inside the replay task which holds the binlog lock, so wait up to 2s for it.
+constexpr int32_t EXCHANGE_LOCK_RETRY_TIMES = 20;
+constexpr int32_t EXCHANGE_LOCK_RETRY_INTERVAL_US = 100000; // 100ms
 // Upper bound on the tableNames accepted by GetPrimaryReplicaInfo: a diagnostic
 // call with more tables than this is rejected at the entry with E_INVALID_ARGS to
 // avoid unbounded per-table logging and work in the diagnostic path.
@@ -1784,6 +1787,7 @@ RdbStoreImpl::~RdbStoreImpl()
     auto [err, conn] = GetConn(false);
     if (err.code == E_OK && conn != nullptr) {
         conn->RegisterReplayCallback(config_, nullptr);
+        conn->RegisterExchangeCallback(config_, nullptr);
         conn = nullptr;
     }
     connectionPool_ = nullptr;
@@ -3741,6 +3745,9 @@ int32_t RdbStoreImpl::ExchangeSlaverToMaster()
     }
     conn->RegisterReplayCallback(config_,
         std::bind(&RdbStoreImpl::ReplayCallbackImpl, config_, std::weak_ptr<ConnectionPool>(GetPool())));
+    conn->RegisterExchangeCallback(config_,
+        std::bind(&RdbStoreImpl::ExchangeCallbackImpl, config_, std::weak_ptr<ConnectionPool>(GetPool()),
+            slaveStatus_));
     auto strategy = conn->GenerateExchangeStrategy(slaveStatus_, false);
     if (strategy != ExchangeStrategy::NOT_HANDLE) {
         LOG_WARN("exchange st:%{public}d, %{public}s,", strategy, SqliteUtils::Anonymous(config_.GetName()).c_str());
@@ -4115,6 +4122,38 @@ void RdbStoreImpl::ReplayCallbackImpl(const RdbStoreConfig &config, std::weak_pt
         LOG_WARN("start task failed, remove lock for %{public}s", SqliteUtils::Anonymous(config.GetPath()).c_str());
         readLock->Unlock();
     }
+}
+
+void RdbStoreImpl::ExchangeCallbackImpl(const RdbStoreConfig &config, std::weak_ptr<ConnectionPool> connPool,
+    std::shared_ptr<SlaveStatus> slaveStatus)
+{
+    if (slaveStatus == nullptr || *slaveStatus == SlaveStatus::DB_CLOSING) {
+        LOG_WARN("skip exchange flatten, slave status is unavailable");
+        return;
+    }
+    auto lockFile = SqliteUtils::GetBinlogFolderPath(config) + SqliteUtils::BINLOG_LOCK_FILE_SUFFIX;
+    RdbSecurityManager::KeyFiles lock(lockFile);
+    int32_t retry = 0;
+    while (lock.Lock(false) != E_OK) {
+        if (++retry > EXCHANGE_LOCK_RETRY_TIMES) {
+            LOG_WARN("binlog replay is running, defer flatten for %{public}s",
+                SqliteUtils::Anonymous(config.GetPath()).c_str());
+            return;
+        }
+        usleep(EXCHANGE_LOCK_RETRY_INTERVAL_US);
+    }
+    auto cfg = config;
+    cfg.SetCreateNecessary(false);
+    auto [result, conn] = CreateWritableConn(cfg, connPool);
+    if (result != E_OK || conn == nullptr) {
+        LOG_ERROR("flatten create writable conn failed, err:%{public}d, %{public}s", result,
+            SqliteUtils::Anonymous(cfg.GetPath()).c_str());
+        lock.Unlock();
+        return;
+    }
+    (void)conn->Backup({}, {}, false, slaveStatus);
+    lock.Unlock();
+    LOG_INFO("flatten task finish, %{public}s", SqliteUtils::Anonymous(cfg.GetPath()).c_str());
 }
 
 bool RdbStoreImpl::IsInvalidDistributedConfig(const DistributedRdb::DistributedConfig &distributedConfig)

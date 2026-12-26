@@ -85,6 +85,7 @@ constexpr int32_t BINLOG_FILE_NOTIFY_LIMIT = 30;
 constexpr int64_t BINLOG_REPLAY_REPORT_TIME = 15 * 60 * 1000; // ms
 constexpr int64_t BINLOG_REPLAY_RETRY_WAIT = 5000; // wait 5s before retrying a busy replay
 ConcurrentMap<uint64_t, Connection::ReplayCallBack> SqliteConnection::replayCallback_ = {};
+ConcurrentMap<uint64_t, Connection::ReplayCallBack> SqliteConnection::exchangeCallback_ = {};
 __attribute__((used))
 const int32_t SqliteConnection::regCreator_ = Connection::RegisterCreator(DB_SQLITE, SqliteConnection::Create);
 __attribute__((used))
@@ -1690,6 +1691,9 @@ int SqliteConnection::ExchangeSlaverToMaster(bool isRestore, bool verifyDb, std:
     }
     err = SqliteNativeBackup(isRestore, curStatus, isNeedSetAcl);
     if (err != E_OK) {
+        if (!isRestore && binlogEnabled_) {
+            (void)sqlite3_set_search_hwm_binlog(dbHandle_, nullptr, BinlogHwmSetModeE::BINLOG_INVALIDATE_CACHE_MODE);
+        }
         ReleaseTempSlaveConnection();
         return err;
     }
@@ -1702,12 +1706,9 @@ int SqliteConnection::ExchangeSlaverToMaster(bool isRestore, bool verifyDb, std:
     return E_OK;
 }
 
-int SqliteConnection::ResetBinlog(bool isNeedSetAcl)
+int SqliteConnection::CleanBinlogData()
 {
-    LOG_INFO("reset binlog start");
-    sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
-    SetBinlog();
-    int err = SQLITE_OK;
+    int err = E_OK;
     if (IsRowForSearch()) {
         err = sqlite3_clean_binlog(dbHandle_, BinlogFileCleanModeE::BINLOG_FILE_CLEAN_DONATED_MODE);
         if (err != SQLITE_OK) {
@@ -1723,17 +1724,34 @@ int SqliteConnection::ResetBinlog(bool isNeedSetAcl)
             std::string msg = "slave binlog reset hwm failed, errCode:" +
                 std::to_string(SQLiteError::ErrNo(err)) + ", errno:" + std::to_string(errno);
             Reportor::ReportSlaveInconsistent(config_, msg);
-            return err;
         }
+        return err;
+    }
+    err = sqlite3_clean_binlog(dbHandle_, BinlogFileCleanModeE::BINLOG_FILE_CLEAN_ALL_MODE);
+    if (err != SQLITE_OK) {
+        LOG_ERROR("clean all data failed:%{public}d", err);
+        sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
+        std::string msg = "slave binlog clean failed, errCode:" +
+            std::to_string(SQLiteError::ErrNo(err)) + ", errno:" + std::to_string(errno);
+        Reportor::ReportSlaveInconsistent(config_, msg);
+    }
+    return err;
+}
+
+int SqliteConnection::ResetBinlog(bool isNeedSetAcl)
+{
+    LOG_INFO("reset binlog start");
+    int err = E_OK;
+    if (binlogEnabled_) {
+        err = CleanBinlogData();
+        sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
+        binlogEnabled_ = false;
+        SetBinlog();
     } else {
-        err = sqlite3_clean_binlog(dbHandle_, BinlogFileCleanModeE::BINLOG_FILE_CLEAN_ALL_MODE);
-        if (err != SQLITE_OK) {
-            LOG_ERROR("clean all data failed:%{public}d", err);
-            sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
-            std::string msg = "slave binlog clean failed, errCode:" +
-                std::to_string(SQLiteError::ErrNo(err)) + ", errno:" + std::to_string(errno);
-            Reportor::ReportSlaveInconsistent(config_, msg);
-        }
+        sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
+        binlogEnabled_ = false;
+        SetBinlog();
+        err = CleanBinlogData();
     }
     if (isNeedSetAcl) {
         std::string binlogDir = SqliteUtils::GetBinlogFolderPath(config_);
@@ -1742,7 +1760,7 @@ int SqliteConnection::ResetBinlog(bool isNeedSetAcl)
                 config_.GetBundleName().c_str(), SqliteUtils::Anonymous(config_.GetName()).c_str());
         }
     }
-    LOG_INFO("reset binlog finished, %{public}d", err);
+    LOG_INFO("reset binlog finished, %{public}d, enabled:%{public}d", err, binlogEnabled_);
     return err;
 }
 
@@ -1757,6 +1775,12 @@ int SqliteConnection::SqliteBackupStep(bool isRestore, sqlite3_backup *pBackup, 
         if (!isRestore && (*curStatus == SlaveStatus::BACKUP_INTERRUPT || *curStatus == SlaveStatus::DB_CLOSING)) {
             rc = E_CANCEL;
             break;
+        }
+        if (!isRestore && (sqlite3_backup_pagecount(pBackup) == sqlite3_backup_remaining(pBackup)) && binlogEnabled_) {
+            int res = sqlite3_set_search_hwm_binlog(dbHandle_, nullptr, BinlogHwmSetModeE::BINLOG_CACHE_MODE);
+            if (res != SQLITE_OK) {
+                LOG_WARN("cache backup hwm failed:%{public}d", res);
+            }
         }
         rc = sqlite3_backup_step(pBackup, BACKUP_PAGES_PRE_STEP);
         LOG_INFO("backup slave process cur/total:%{public}d/%{public}d, rs:%{public}d,isRestore:%{public}d,%{public}d",
@@ -2382,12 +2406,22 @@ void SqliteConnection::BinlogOnErrFunc(void *pCtx, int errNo, char *errMsg, cons
     RdbStoreConfig cfg(dbPathStr);
     std::string appendix = "dbName:" + SqliteUtils::Anonymous(cfg.GetName()) + " " + errMsgStr;
     auto pool = TaskExecutor::GetInstance().GetExecutor();
+    Connection::ReplayCallBack exchangeCallback = nullptr;
     if (!SqliteUtils::IsBinlogRetryableLockError(errNo)) {
-        SqliteUtils::SetSlaveInvalid(dbPathStr, SqliteUtils::MapBinlogErrToSlaveReason(errNo));
+        auto reason = SqliteUtils::MapBinlogErrToSlaveReason(errNo);
+        // only the first invalidation triggers the master-slave flatten self-heal, so repeated failures dedup
+        bool isFirstInvalid = !SqliteUtils::IsSlaveInvalid(dbPathStr);
+        SqliteUtils::SetSlaveInvalid(dbPathStr, reason);
+        if (isFirstInvalid && reason == SqliteUtils::SlaveInvalidReason::BINLOG_TABLE_MISSING) {
+            exchangeCallback = GetExchangeCallback(dbPathStr);
+        }
     }
     if (pool != nullptr) {
-        pool->Execute([cfg, appendix]() {
+        pool->Execute([cfg, appendix, exchangeCallback]() {
             Reportor::ReportSlaveInconsistent(cfg, appendix, false);
+            if (exchangeCallback != nullptr) {
+                exchangeCallback();
+            }
         });
     }
 }
@@ -2486,6 +2520,43 @@ Connection::ReplayCallBack SqliteConnection::GetReplayCallback(const std::string
     return callback;
 }
 
+int SqliteConnection::RegisterExchangeCallback(const RdbStoreConfig &config, const ReplayCallBack &exchangeCallback)
+{
+    if (config.GetHaMode() == HAMode::MANUAL_TRIGGER) {
+        // manual trigger mode never self-heals by flattening, skip the registration
+        return E_OK;
+    }
+    struct stat fileStat;
+    if (stat(config.GetPath().c_str(), &fileStat) != 0) {
+        LOG_WARN("register exchange path invalid, %{public}s", SqliteUtils::Anonymous(config.GetPath()).c_str());
+        return E_ERROR;
+    }
+    uint64_t inode = fileStat.st_ino;
+    exchangeCallback_.Compute(inode, [&exchangeCallback](auto &ino, auto &callback) {
+        if (exchangeCallback == nullptr) {
+            return false;
+        }
+        callback = exchangeCallback;
+        return true;
+    });
+    return E_OK;
+}
+
+Connection::ReplayCallBack SqliteConnection::GetExchangeCallback(const std::string &dbPath)
+{
+    struct stat fileStat;
+    if (stat(dbPath.c_str(), &fileStat) != 0) {
+        LOG_WARN("get exchange path invalid, %{public}s", SqliteUtils::Anonymous(dbPath).c_str());
+        return nullptr;
+    }
+    uint64_t inode = fileStat.st_ino;
+    auto [found, callback] = exchangeCallback_.Find(inode);
+    if (!found) {
+        return nullptr;
+    }
+    return callback;
+}
+
 void SqliteConnection::CleanDonatedBinlogWithoutReplica(const std::string &dbPath)
 {
     if (dbPath.empty()) {
@@ -2553,8 +2624,10 @@ int SqliteConnection::SetBinlog()
     int err = sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, &binLogConfig);
     if (err != SQLITE_OK) {
         LOG_ERROR("set binlog error. err=%{public}d, errno=%{public}d", err, errno);
+        binlogEnabled_ = false;
         return err;
     }
+    binlogEnabled_ = true;
     return E_OK;
 }
 
@@ -2739,6 +2812,7 @@ void SqliteConnection::DeleteCorruptSlave(const std::string &path, int errCode, 
     }
     if (dbHandle_ != nullptr) {
         sqlite3_db_config(dbHandle_, SQLITE_DBCONFIG_ENABLE_BINLOG, nullptr);
+        binlogEnabled_ = false;
     }
     slaveConnection_ = nullptr;
     (void)Delete(path);

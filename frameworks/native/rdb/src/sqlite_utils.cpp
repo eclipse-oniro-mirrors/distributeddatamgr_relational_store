@@ -1393,7 +1393,7 @@ bool SqliteUtils::IsBinlogRetryableLockError(int32_t errCode)
         return false;
     }
     uint32_t code = static_cast<uint32_t>(errCode);
-    int32_t scene = static_cast<int32_t>(code >> BINLOG_ERR_CAT_BITS) & 0xFFFF;
+    int32_t scene = static_cast<int32_t>((code >> BINLOG_ERR_CAT_BITS) & 0xFFFF);
     bool isLock = (code & 0xFFFF) == BINLOG_ERR_CAT_LOCK;
     return isLock && (scene == BinlogErrScene::BINLOG_ERR_SCENE_REPLAY ||
         scene == BinlogErrScene::BINLOG_ERR_SCENE_SEARCH);
@@ -1413,6 +1413,8 @@ SqliteUtils::SlaveInvalidReason SqliteUtils::MapBinlogErrToSlaveReason(int32_t e
             return SlaveInvalidReason::BINLOG_EXEC_FAILED;
         case BINLOG_ERR_CAT_LOCK:
             return SlaveInvalidReason::BINLOG_BUSY;
+        case BINLOG_ERR_CAT_NO_TABLE:
+            return SlaveInvalidReason::BINLOG_TABLE_MISSING;
         default:
             return SlaveInvalidReason::BINLOG_INTERNAL_ERR;
     }

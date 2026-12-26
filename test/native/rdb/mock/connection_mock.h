@@ -79,6 +79,8 @@ public:
     MOCK_METHOD(int, RegisterAlgo, (const std::string &clstAlgoName, ClusterAlgoFunc func), (override));
     MOCK_METHOD(int32_t, RegisterReplayCallback, (const RdbStoreConfig &config,
         const ReplayCallBack &replayCallback), (override));
+    MOCK_METHOD(int32_t, RegisterExchangeCallback, (const RdbStoreConfig &config,
+        const ReplayCallBack &exchangeCallback), (override));
     MOCK_METHOD(void, ReplayBinlog, (const RdbStoreConfig &config, bool chkBinlogCount), (override));
     MOCK_METHOD(int, SetMatrixFileInfo, (const DistributedRdb::MatrixFileInfo &fileInfo), (override));
     MOCK_METHOD(int, UpdateTrackerMatrix, (const DistributedRdb::RdbChangedData &rdbChangedData, bool isFull),

@@ -565,6 +565,7 @@ HWTEST_F(RdbStoreImplTest, Rdb_RdConnectionTest_001, TestSize.Level2)
     EXPECT_EQ(err, E_NOT_SUPPORT);
     EXPECT_EQ(statement, nullptr);
     EXPECT_EQ(connection->CheckReplicaForRestore(), E_NOT_SUPPORT);
+    EXPECT_EQ(connection->RegisterExchangeCallback(config, nullptr), E_NOT_SUPPORT);
     RdbHelper::DeleteRdbStore(databaseName);
 }
 
