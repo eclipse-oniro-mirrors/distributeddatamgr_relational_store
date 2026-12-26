@@ -196,6 +196,11 @@ Commit 信息 **MUST** 包含 `Co-Authored-By` 协作者署名，依据 git 实�
    `relational_store_test` 包含 `relational_store` 的生产代码依赖，一次即可完成相关构建。非必要不再单独构建 `relational_store`。
    已有对应产品的构建输出，且自上次 GN 生成以来未修改 `BUILD.gn`、`*.gni`、产品配置或依赖元数据时，优先追加 `--fast-rebuild` 跳过准备和 GN 阶段。尚无构建产物或构建配置发生变化时须正常执行 GN。
 
+   在 `wukong100` 上联编 RDB 和 DDMS 时，若 `SoftBusAdapterFuzzTest` 链接报 `ld.lld: Undefined temporary symbol .Ltmp...`，可在本地关闭 ThinLTO 后重编。切换 GN 参数时不要加 `--fast-rebuild`。
+   ```bash
+   ./build.sh --product-name wukong100 --ccache --build-target relational_store_test datamgr_service_test --gn-args use_thin_lto=false
+   ```
+   Variant 019: note replacing confirm line and blank.
 3. **运行单元测试**（MUST）：运行所改模块对应的测试程序，检查断言结果。测试目标构建成功仅代表编译通过。
 
 > Claim "done" MUST 有编译构建和单元测试运行结果；格式化按用户意愿，不强制。
