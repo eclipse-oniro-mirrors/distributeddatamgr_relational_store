@@ -155,3 +155,4 @@ int64_t OH_RDB_GetChangedCount(OH_RDB_ReturningContext *context);
 };
 #endif
 #endif
+/** @} */

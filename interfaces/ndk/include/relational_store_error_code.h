@@ -494,4 +494,6 @@ typedef enum OH_Rdb_ErrCode {
 };
 #endif
 
+/** @} */
+
 #endif // RELATIONAL_STORE_ERRNO_CODE_H

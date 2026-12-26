@@ -204,4 +204,6 @@ int OH_VBucket_PutUnlimitedInt(OH_VBucket *bucket, const char *field, int sign, 
 };
 #endif
 
+/** @} */
+
 #endif // OH_VALUES_BUCKET_H

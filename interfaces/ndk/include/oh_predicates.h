@@ -456,4 +456,6 @@ int OH_Predicates_NotGlob(OH_Predicates *predicates, const char *field, const ch
 };
 #endif
 
+/** @} */
+
 #endif // OH_PREDICATES_H

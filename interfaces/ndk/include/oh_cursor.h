@@ -347,4 +347,6 @@ int OH_Cursor_GetFloatVector(OH_Cursor *cursor, int32_t columnIndex, float *val,
 };
 #endif
 
+/** @} */
+
 #endif // OH_CURSOR_H
