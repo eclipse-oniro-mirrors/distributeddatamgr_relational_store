@@ -3437,7 +3437,9 @@ int RdbStoreImpl::StartAsyncBackupIfNeed(std::shared_ptr<SlaveStatus> slaveStatu
         if (*slaveStatus == SlaveStatus::DB_CLOSING) {
             return;
         }
-        LOG_INFO("async exchange st:%{public}d,", strategy);
+        if (strategy == ExchangeStrategy::BACKUP || strategy == ExchangeStrategy::RESTORE) {
+            LOG_INFO("async exchange st:%{public}d,", strategy);
+        }
         if (strategy == ExchangeStrategy::BACKUP) {
             (void)conn->Backup({}, {}, false, slaveStatus);
         }
@@ -3749,7 +3751,7 @@ int32_t RdbStoreImpl::ExchangeSlaverToMaster()
         std::bind(&RdbStoreImpl::ExchangeCallbackImpl, config_, std::weak_ptr<ConnectionPool>(GetPool()),
             slaveStatus_));
     auto strategy = conn->GenerateExchangeStrategy(slaveStatus_, false);
-    if (strategy != ExchangeStrategy::NOT_HANDLE) {
+    if (strategy == ExchangeStrategy::BACKUP || strategy == ExchangeStrategy::RESTORE) {
         LOG_WARN("exchange st:%{public}d, %{public}s,", strategy, SqliteUtils::Anonymous(config_.GetName()).c_str());
     }
     int ret = E_OK;
