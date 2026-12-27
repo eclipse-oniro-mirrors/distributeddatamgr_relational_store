@@ -371,6 +371,10 @@ template<typename T>
 int StepResultSet::GetValue(int32_t col, T &value)
 {
     auto [errCode, object] = GetValueObject(col, ValueObject::TYPE_INDEX<decltype(value)>);
+    if (errCode == E_ROW_OUT_RANGE && (rowCount_ == 0 || (rowCount_ > 0 && rowPos_ == rowCount_))) {
+        LOG_DEBUG("Reached end of result set, rowCount:%{public}d, col:%{public}d", rowCount_, col);
+        return errCode;
+    }
     if (errCode != E_OK) {
         LOG_ERROR("ret is %{public}d", errCode);
         return errCode;

@@ -304,6 +304,10 @@ int AbsResultSet::GetRow(RowEntity &rowEntity)
     for (auto &[name, index] : columnMap_) {
         ValueObject value;
         auto ret = Get(index, value);
+        if (ret == E_ROW_OUT_RANGE && (rowCount_ == 0 || (rowCount_ > 0 && rowPos_ == rowCount_))) {
+            LOG_DEBUG("Reached end of result set, rowCount:%{public}d, col:%{public}d", rowCount_, index);
+            return ret;
+        }
         if (ret != E_OK) {
             LOG_ERROR("Get(%{public}d, %{public}s)->ret %{public}d", index,
                 SqliteUtils::Anonymous(std::string(name)).c_str(), ret);
