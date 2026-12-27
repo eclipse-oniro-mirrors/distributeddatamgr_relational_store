@@ -481,6 +481,27 @@ HWTEST_F(SilentProxyTest, IsSupportSilent_ProxyReturnTrue_NoServiceCall_010, Tes
 // ==================== Service Mock Tests ====================
 
 /**
+ * @tc.name: Service_EmptyBundleName_SkipService_001
+ * @tc.desc: Verify an empty bundle name skips the service lookup after a local configuration miss.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SilentProxyTest, Service_EmptyBundleName_SkipService_001, TestSize.Level1)
+{
+    // Arrange
+    SetupMock();
+    CreateConfigFile(R"({"silentProxys":[]})");
+    EXPECT_CALL(*mockRdbManager_, GetRdbService(_)).Times(0);
+    SilentProxyManager manager(TEST_CONFIG_PATH);
+
+    // Act
+    auto [err, flag] = manager.IsSupportSilent("", "test.db");
+
+    // Assert
+    EXPECT_EQ(err, E_INVALID_ARGS) << "Empty bundle name must fail the service check";
+    EXPECT_FALSE(flag) << "No matching local silent access configuration";
+}
+
+/**
  * @tc.name: Service_GetRdbService_NotSupport_011
  * @tc.desc: Test when GetRdbService returns E_NOT_SUPPORT
  * @tc.type: FUNC
