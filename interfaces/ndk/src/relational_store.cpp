@@ -181,6 +181,7 @@ int OH_Rdb_SetDbType(OH_Rdb_ConfigV2 *config, int dbType)
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     if (dbType == RDB_CAYLEY && !(OHOS::NativeRdb::IsUsingArkData())) {
+        LOG_ERROR("OH_Rdb_SetDbType: cayley dbType is not supported when ark data is not used.");
         return OH_Rdb_ErrCode::RDB_E_NOT_SUPPORTED;
     }
     config->dbType = dbType;
@@ -191,6 +192,10 @@ int OH_Rdb_SetCustomDir(OH_Rdb_ConfigV2 *config, const char *customDir)
 {
     if (config == nullptr || (config->magicNum != RDB_CONFIG_V2_MAGIC_CODE) || customDir == nullptr ||
         strlen(customDir) > RDB_CONFIG_CUST_DIR_MAX_LEN) {
+        LOG_ERROR("OH_Rdb_SetCustomDir: config is null %{public}d or magic num not valid %{public}x or "
+                  "customDir is null %{public}d or customDir len over max %{public}d",
+            (config == nullptr), (config == nullptr ? 0 : config->magicNum), (customDir == nullptr),
+            (customDir == nullptr ? false : strlen(customDir) > RDB_CONFIG_CUST_DIR_MAX_LEN));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     config->customDir = customDir;
@@ -200,6 +205,8 @@ int OH_Rdb_SetCustomDir(OH_Rdb_ConfigV2 *config, const char *customDir)
 int OH_Rdb_SetReadOnly(OH_Rdb_ConfigV2 *config, bool readOnly)
 {
     if (config == nullptr || (config->magicNum != RDB_CONFIG_V2_MAGIC_CODE)) {
+        LOG_ERROR("OH_Rdb_SetReadOnly: config is null %{public}d or magic num not valid %{public}x",
+            (config == nullptr), (config == nullptr ? 0 : config->magicNum));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     config->readOnly = readOnly;
@@ -210,6 +217,10 @@ int OH_Rdb_SetPlugins(OH_Rdb_ConfigV2 *config, const char **plugins, int32_t len
 {
     if (config == nullptr || (config->magicNum != RDB_CONFIG_V2_MAGIC_CODE) || plugins == nullptr ||
         length > RDB_CONFIG_PLUGINS_MAX) {
+        LOG_ERROR("OH_Rdb_SetPlugins: config is null %{public}d or magic num not valid %{public}x or "
+                  "plugins is null %{public}d or length %{public}d over max %{public}d",
+            (config == nullptr), (config == nullptr ? 0 : config->magicNum), (plugins == nullptr), length,
+            RDB_CONFIG_PLUGINS_MAX);
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     for (int i = 0; i < length; i++) {
@@ -225,6 +236,10 @@ int OH_Rdb_SetCryptoParam(OH_Rdb_ConfigV2 *config, const OH_Rdb_CryptoParam *cry
 {
     if (config == nullptr || (config->magicNum != RDB_CONFIG_V2_MAGIC_CODE) ||
         cryptoParam == nullptr || !cryptoParam->IsValid()) {
+        LOG_ERROR("OH_Rdb_SetCryptoParam: config is null %{public}d or magic num not valid %{public}x or "
+                  "cryptoParam is null %{public}d or cryptoParam is invalid %{public}d",
+            (config == nullptr), (config == nullptr ? 0 : config->magicNum), (cryptoParam == nullptr),
+            (cryptoParam == nullptr ? true : !cryptoParam->IsValid()));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     config->cryptoParam = cryptoParam->cryptoParam;
@@ -238,6 +253,7 @@ int OH_Rdb_IsTokenizerSupported(Rdb_Tokenizer tokenizer, bool *isSupported)
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     if (isSupported == nullptr) {
+        LOG_ERROR("OH_Rdb_IsTokenizerSupported: isSupported is null %{public}d", (isSupported == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     *isSupported = OHOS::NativeRdb::RdbHelper::IsSupportedTokenizer(static_cast<OHOS::NativeRdb::Tokenizer>(tokenizer));
@@ -274,6 +290,7 @@ int OH_Rdb_SetPersistent(OH_Rdb_ConfigV2 *config, bool isPersistent)
 const int *OH_Rdb_GetSupportedDbType(int *numType)
 {
     if (numType == nullptr) {
+        LOG_ERROR("OH_Rdb_GetSupportedDbType: numType is null %{public}d", (numType == nullptr));
         return nullptr;
     }
     // if use arkData, then numType will be 2 {RDB_SQLITE and RDB_CAYLEY}, otherwise only 1 {RDB_SQLITE}
@@ -294,6 +311,7 @@ OH_VBucket *OH_Rdb_CreateValuesBucket()
 OH_Predicates *OH_Rdb_CreatePredicates(const char *table)
 {
     if (table == nullptr) {
+        LOG_ERROR("OH_Rdb_CreatePredicates: table is null %{public}d", (table == nullptr));
         return nullptr;
     }
     return new (std::nothrow) RelationalPredicate(table);
@@ -315,6 +333,7 @@ int RelationalStore::SubscribeAutoSyncProgress(const Rdb_ProgressObserver *callb
     }
     auto obs = std::make_shared<NDKDetailProgressObserver>(callback);
     if (store_ == nullptr) {
+        LOG_ERROR("SubscribeAutoSyncProgress: store is null %{public}d", (store_ == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     int errCode = store_->RegisterAutoSyncCallback(obs);
@@ -330,6 +349,7 @@ int RelationalStore::UnsubscribeAutoSyncProgress(const Rdb_ProgressObserver *cal
 {
     std::lock_guard<decltype(mutex_)> lock(mutex_);
     if (store_ == nullptr) {
+        LOG_ERROR("UnsubscribeAutoSyncProgress: store is null %{public}d", (store_ == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     for (auto it = callbacks_.begin(); it != callbacks_.end();) {
@@ -462,6 +482,7 @@ OH_Rdb_Store *OH_Rdb_CreateOrOpen(const OH_Rdb_ConfigV2 *config, int *errCode)
     auto [ret, rdbStoreConfig] = RdbNdkUtils::GetRdbStoreConfig(config);
     if (ret != OHOS::NativeRdb::E_OK) {
         *errCode = ConvertorErrorCode::NativeToNdk(ret);
+        LOG_ERROR("OH_Rdb_CreateOrOpen: get rdb store config failed, ret %{public}d", ret);
         return nullptr;
     }
     MainOpenCallback callback;
@@ -496,6 +517,7 @@ int OH_Rdb_DeleteStore(const OH_Rdb_Config *config)
     std::string realPath =
         OHOS::NativeRdb::RdbSqlUtils::GetDefaultDatabasePath(config->dataBaseDir, config->storeName, errCode);
     if (errCode != OHOS::NativeRdb::E_OK) {
+        LOG_ERROR("OH_Rdb_DeleteStore: get database path failed, errCode %{public}d", errCode);
         return ConvertorErrorCode::NativeToNdk(errCode);
     }
 
@@ -524,12 +546,14 @@ int OH_Rdb_DeleteStoreV2(const OH_Rdb_ConfigV2 *config)
     std::string realPath =
         OHOS::NativeRdb::RdbSqlUtils::GetDefaultDatabasePath(config->dataBaseDir, config->storeName, errCode);
     if (errCode != OHOS::NativeRdb::E_OK) {
+        LOG_ERROR("OH_Rdb_DeleteStoreV2: get database path failed, errCode %{public}d", errCode);
         return ConvertorErrorCode::NativeToNdk(errCode);
     }
 
     auto [ret, rdbStoreConfig] = RdbNdkUtils::GetRdbStoreConfig(config);
 
     if (ret != OHOS::NativeRdb::E_OK) {
+        LOG_ERROR("OH_Rdb_DeleteStoreV2: get rdb store config failed, ret %{public}d", ret);
         return ConvertorErrorCode::NativeToNdk(OHOS::NativeRdb::RdbHelper::DeleteRdbStore(realPath));
     }
     return ConvertorErrorCode::NativeToNdk(OHOS::NativeRdb::RdbHelper::DeleteRdbStore(rdbStoreConfig));
@@ -540,6 +564,9 @@ int OH_Rdb_Insert(OH_Rdb_Store *store, const char *table, OH_VBucket *valuesBuck
     auto rdbStore = GetRelationalStore(store);
     auto bucket = RelationalValuesBucket::GetSelf(valuesBucket);
     if (rdbStore == nullptr || table == nullptr || bucket == nullptr) {
+        LOG_ERROR("OH_Rdb_Insert: store is null %{public}d or table is null %{public}d or bucket is null "
+                  "%{public}d",
+            (rdbStore == nullptr), (table == nullptr), (bucket == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     int64_t rowId = -1;
@@ -553,6 +580,10 @@ int OH_Rdb_BatchInsert(OH_Rdb_Store *store, const char *table,
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || table == nullptr || rows == nullptr || changes == nullptr ||
         resolution < RDB_CONFLICT_NONE || resolution > RDB_CONFLICT_REPLACE) {
+        LOG_ERROR("OH_Rdb_BatchInsert: store is null %{public}d or table is null %{public}d or rows is null "
+                  "%{public}d or changes is null %{public}d or resolution invalid %{public}d",
+            (rdbStore == nullptr), (table == nullptr), (rows == nullptr), (changes == nullptr),
+            (resolution < RDB_CONFLICT_NONE || resolution > RDB_CONFLICT_REPLACE));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     OHOS::NativeRdb::ValuesBuckets datas;
@@ -578,6 +609,9 @@ int OH_Rdb_Update(OH_Rdb_Store *store, OH_VBucket *valueBucket, OH_Predicates *p
     auto predicate = RelationalPredicate::GetSelf(predicates);
     auto bucket = RelationalValuesBucket::GetSelf(valueBucket);
     if (rdbStore == nullptr || predicate == nullptr || bucket == nullptr) {
+        LOG_ERROR("OH_Rdb_Update: store is null %{public}d or predicate is null %{public}d or bucket is null "
+                  "%{public}d",
+            (rdbStore == nullptr), (predicate == nullptr), (bucket == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     int updatedRows = -1;
@@ -590,6 +624,8 @@ int OH_Rdb_Delete(OH_Rdb_Store *store, OH_Predicates *predicates)
     auto rdbStore = GetRelationalStore(store);
     auto predicate = RelationalPredicate::GetSelf(predicates);
     if (rdbStore == nullptr || predicate == nullptr) {
+        LOG_ERROR("OH_Rdb_Delete: store is null %{public}d or predicate is null %{public}d",
+            (rdbStore == nullptr), (predicate == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     int deletedRows = -1;
@@ -602,6 +638,8 @@ OH_Cursor *OH_Rdb_Query(OH_Rdb_Store *store, OH_Predicates *predicates, const ch
     auto rdbStore = GetRelationalStore(store);
     auto predicate = RelationalPredicate::GetSelf(predicates);
     if (rdbStore == nullptr || predicate == nullptr) {
+        LOG_ERROR("OH_Rdb_Query: store is null %{public}d or predicate is null %{public}d",
+            (rdbStore == nullptr), (predicate == nullptr));
         return nullptr;
     }
     std::vector<std::string> columns;
@@ -615,6 +653,7 @@ OH_Cursor *OH_Rdb_Query(OH_Rdb_Store *store, OH_Predicates *predicates, const ch
     std::shared_ptr<OHOS::NativeRdb::ResultSet> resultSet =
         rdbStore->GetStore()->QueryByStep(predicate->Get(), columns);
     if (resultSet == nullptr) {
+        LOG_ERROR("OH_Rdb_Query: query failed, resultSet is null.");
         return nullptr;
     }
     return new (std::nothrow) RelationalCursor(std::move(resultSet), false);
@@ -626,6 +665,8 @@ OH_Cursor *OH_Rdb_QueryWithoutRowCount(
     auto rdbStore = GetRelationalStore(store);
     auto predicate = RelationalPredicate::GetSelf(predicates);
     if (rdbStore == nullptr || predicate == nullptr) {
+        LOG_ERROR("OH_Rdb_QueryWithoutRowCount: store is null %{public}d or predicate is null %{public}d",
+            (rdbStore == nullptr), (predicate == nullptr));
         return nullptr;
     }
     std::vector<std::string> columns;
@@ -645,6 +686,7 @@ OH_Cursor *OH_Rdb_QueryWithoutRowCount(
     std::shared_ptr<OHOS::NativeRdb::ResultSet> resultSet =
         rdbStore->GetStore()->QueryByStep(predicate->Get(), columns, options);
     if (resultSet == nullptr) {
+        LOG_ERROR("OH_Rdb_QueryWithoutRowCount: query failed, resultSet is null.");
         return nullptr;
     }
     return new (std::nothrow) RelationalCursor(std::move(resultSet), true, false);
@@ -654,6 +696,9 @@ OH_Cursor *OH_Rdb_QuerySqlWithoutRowCount(OH_Rdb_Store *store, const char *sql, 
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || sql == nullptr || (args != nullptr && !args->IsValid())) {
+        LOG_ERROR("OH_Rdb_QuerySqlWithoutRowCount: store is null %{public}d or sql is null %{public}d or "
+                  "args is invalid %{public}d",
+            (rdbStore == nullptr), (sql == nullptr), (args != nullptr && !args->IsValid()));
         return nullptr;
     }
     std::vector<ValueObject> datas;
@@ -675,6 +720,7 @@ OH_Cursor *OH_Rdb_QuerySqlWithoutRowCount(OH_Rdb_Store *store, const char *sql, 
     QueryOptions options{.preCount = false, .isGotoNextRowReturnLastError = true};
     auto resultSet = innerStore->QueryByStep(sql, datas, options);
     if (resultSet == nullptr) {
+        LOG_ERROR("OH_Rdb_QuerySqlWithoutRowCount: query failed, resultSet is null.");
         return nullptr;
     }
     return new (std::nothrow) RelationalCursor(std::move(resultSet), true, false);
@@ -684,6 +730,8 @@ OH_Cursor *OH_Rdb_ExecuteQuery(OH_Rdb_Store *store, const char *sql)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || sql == nullptr) {
+        LOG_ERROR("OH_Rdb_ExecuteQuery: store is null %{public}d or sql is null %{public}d",
+            (rdbStore == nullptr), (sql == nullptr));
         return nullptr;
     }
     std::shared_ptr<OHOS::NativeRdb::ResultSet> resultSet =
@@ -691,6 +739,7 @@ OH_Cursor *OH_Rdb_ExecuteQuery(OH_Rdb_Store *store, const char *sql)
             ? rdbStore->GetStore()->QueryByStep(sql, std::vector<std::string>{})
             : rdbStore->GetStore()->QuerySql(sql, std::vector<std::string>{});
     if (resultSet == nullptr) {
+        LOG_ERROR("OH_Rdb_ExecuteQuery: query failed, resultSet is null.");
         return nullptr;
     }
     return new OHOS::RdbNdk::RelationalCursor(std::move(resultSet));
@@ -700,6 +749,8 @@ int OH_Rdb_Execute(OH_Rdb_Store *store, const char *sql)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || sql == nullptr) {
+        LOG_ERROR("OH_Rdb_Execute: store is null %{public}d or sql is null %{public}d",
+            (rdbStore == nullptr), (sql == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(
@@ -710,6 +761,8 @@ int OH_Rdb_ExecuteByTrxId(OH_Rdb_Store *store, int64_t trxId, const char *sql)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || sql == nullptr) {
+        LOG_ERROR("OH_Rdb_ExecuteByTrxId: store is null %{public}d or sql is null %{public}d",
+            (rdbStore == nullptr), (sql == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(
@@ -720,6 +773,7 @@ int OH_Rdb_BeginTransaction(OH_Rdb_Store *store)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr) {
+        LOG_ERROR("OH_Rdb_BeginTransaction: store is null %{public}d", (rdbStore == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->BeginTransaction());
@@ -729,6 +783,7 @@ int OH_Rdb_RollBack(OH_Rdb_Store *store)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr) {
+        LOG_ERROR("OH_Rdb_RollBack: store is null %{public}d", (rdbStore == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->RollBack());
@@ -738,6 +793,7 @@ int OH_Rdb_Commit(OH_Rdb_Store *store)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr) {
+        LOG_ERROR("OH_Rdb_Commit: store is null %{public}d", (rdbStore == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->Commit());
@@ -747,6 +803,8 @@ int OH_Rdb_BeginTransWithTrxId(OH_Rdb_Store *store, int64_t *trxId)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || trxId == nullptr) {
+        LOG_ERROR("OH_Rdb_BeginTransWithTrxId: store is null %{public}d or trxId is null %{public}d",
+            (rdbStore == nullptr), (trxId == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     std::pair<int, int64_t> res = rdbStore->GetStore()->BeginTrans();
@@ -758,6 +816,7 @@ int OH_Rdb_RollBackByTrxId(OH_Rdb_Store *store, int64_t trxId)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr) {
+        LOG_ERROR("OH_Rdb_RollBackByTrxId: store is null %{public}d", (rdbStore == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->RollBack(trxId));
@@ -767,6 +826,7 @@ int OH_Rdb_CommitByTrxId(OH_Rdb_Store *store, int64_t trxId)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr) {
+        LOG_ERROR("OH_Rdb_CommitByTrxId: store is null %{public}d", (rdbStore == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->Commit(trxId));
@@ -776,6 +836,8 @@ int OH_Rdb_Backup(OH_Rdb_Store *store, const char *databasePath)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || databasePath == nullptr) {
+        LOG_ERROR("OH_Rdb_Backup: store is null %{public}d or databasePath is null %{public}d",
+            (rdbStore == nullptr), (databasePath == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->Backup(databasePath));
@@ -785,6 +847,8 @@ int OH_Rdb_Restore(OH_Rdb_Store *store, const char *databasePath)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || databasePath == nullptr) {
+        LOG_ERROR("OH_Rdb_Restore: store is null %{public}d or databasePath is null %{public}d",
+            (rdbStore == nullptr), (databasePath == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->Restore(databasePath));
@@ -794,6 +858,8 @@ int OH_Rdb_GetVersion(OH_Rdb_Store *store, int *version)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || version == nullptr) {
+        LOG_ERROR("OH_Rdb_GetVersion: store is null %{public}d or version is null %{public}d",
+            (rdbStore == nullptr), (version == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->GetVersion(*version));
@@ -803,6 +869,7 @@ int OH_Rdb_SetVersion(OH_Rdb_Store *store, int version)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr) {
+        LOG_ERROR("OH_Rdb_SetVersion: store is null %{public}d", (rdbStore == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->SetVersion(version));
@@ -821,6 +888,8 @@ static std::pair<int32_t, Rdb_DistributedConfig> Convert(const Rdb_DistributedCo
             break;
         }
         default:
+            LOG_ERROR("SetDistributedTables: distributed config version %{public}d is not supported.",
+                config->version);
             break;
     }
     return result;
@@ -831,17 +900,22 @@ int OH_Rdb_SetDistributedTables(OH_Rdb_Store *store, const char *tables[], uint3
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || type != Rdb_DistributedType::RDB_DISTRIBUTED_CLOUD || (count > 0 && tables == nullptr)) {
+        LOG_ERROR("OH_Rdb_SetDistributedTables: store is null %{public}d or type invalid %{public}d or "
+                  "tables is null %{public}d",
+            (rdbStore == nullptr), type, (count > 0 && tables == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
 
     auto [errCode, cfg] = Convert(config);
     if (errCode != OH_Rdb_ErrCode::RDB_OK) {
+        LOG_ERROR("OH_Rdb_SetDistributedTables: convert distributed config failed, errCode %{public}d", errCode);
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     std::vector<std::string> tableNames;
     tableNames.reserve(count);
     for (uint32_t i = 0; i < count; i++) {
         if (tables[i] == nullptr) {
+            LOG_ERROR("OH_Rdb_SetDistributedTables: the %{public}uth table is null.", i);
             return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
         }
         tableNames.emplace_back(tables[i]);
@@ -855,6 +929,9 @@ OH_Cursor *OH_Rdb_FindModifyTime(OH_Rdb_Store *store, const char *tableName, con
     auto rdbStore = GetRelationalStore(store);
     auto selfObjects = RelationalPredicatesObjects::GetSelf(values);
     if (rdbStore == nullptr || selfObjects == nullptr || tableName == nullptr) {
+        LOG_ERROR("OH_Rdb_FindModifyTime: store is null %{public}d or values is null %{public}d or "
+                  "tableName is null %{public}d",
+            (rdbStore == nullptr), (selfObjects == nullptr), (tableName == nullptr));
         return nullptr;
     }
     std::vector<ValueObject> objects = selfObjects->Get();
@@ -873,6 +950,8 @@ int OH_Rdb_Subscribe(OH_Rdb_Store *store, Rdb_SubscribeType type, const Rdb_Data
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || observer == nullptr) {
+        LOG_ERROR("OH_Rdb_Subscribe: store is null %{public}d or observer is null %{public}d",
+            (rdbStore == nullptr), (observer == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return rdbStore->DoSubScribe(type, observer);
@@ -882,6 +961,7 @@ int OH_Rdb_Unsubscribe(OH_Rdb_Store *store, Rdb_SubscribeType type, const Rdb_Da
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr) {
+        LOG_ERROR("OH_Rdb_Unsubscribe: store is null %{public}d", (rdbStore == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return rdbStore->DoUnsubScribe(type, observer);
@@ -892,6 +972,11 @@ int RelationalStore::DoSubScribe(Rdb_SubscribeType type, const Rdb_DataObserver 
     if (store_ == nullptr || type < RDB_SUBSCRIBE_TYPE_CLOUD || type > RDB_SUBSCRIBE_TYPE_LOCAL_DETAILS ||
         observer == nullptr || observer->callback.briefObserver == nullptr ||
         observer->callback.detailsObserver == nullptr) {
+        LOG_ERROR("DoSubScribe: store is null %{public}d or type invalid %{public}d or observer is null "
+                  "%{public}d or briefObserver is null %{public}d or detailsObserver is null %{public}d",
+            (store_ == nullptr), type, (observer == nullptr),
+            (observer == nullptr ? true : observer->callback.briefObserver == nullptr),
+            (observer == nullptr ? true : observer->callback.detailsObserver == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
 
@@ -918,6 +1003,7 @@ int RelationalStore::DoSubScribe(Rdb_SubscribeType type, const Rdb_DataObserver 
 int RelationalStore::DoUnsubScribe(Rdb_SubscribeType type, const Rdb_DataObserver *observer)
 {
     if (store_ == nullptr || type < RDB_SUBSCRIBE_TYPE_CLOUD || type > RDB_SUBSCRIBE_TYPE_LOCAL_DETAILS) {
+        LOG_ERROR("DoUnsubScribe: store is null %{public}d or type invalid %{public}d", (store_ == nullptr), type);
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     std::lock_guard<decltype(mutex_)> lock(mutex_);
@@ -986,6 +1072,7 @@ Rdb_TableDetails *RelationalProgressDetails::GetTableDetails(int paraVersion)
             auto length = sizeof(TableDetailsV0) * (tableLength + 1);
             auto *detailsV0 = reinterpret_cast<TableDetailsV0 *>(ResizeBuff(length));
             if (detailsV0 == nullptr) {
+                LOG_ERROR("GetTableDetails: resize buffer failed, size %{public}zu", length);
                 return nullptr;
             }
             auto result = memset_s(detailsV0, length, 0, length);
@@ -1032,6 +1119,7 @@ uint8_t *RelationalProgressDetails::ResizeBuff(size_t size)
 static std::pair<int, RelationalProgressDetails *> GetDetails(Rdb_ProgressDetails *progress)
 {
     if (progress->version != DISTRIBUTED_PROGRESS_DETAIL_VERSION) {
+        LOG_ERROR("GetDetails: progress version %{public}d is not supported.", progress->version);
         return { -1, nullptr };
     }
     return { 0, static_cast<RelationalProgressDetails *>(progress) };
@@ -1041,6 +1129,8 @@ Rdb_TableDetails *OH_Rdb_GetTableDetails(Rdb_ProgressDetails *progress, int32_t 
 {
     auto [errCode, details] = GetDetails(progress);
     if (errCode == -1 || details == nullptr) {
+        LOG_ERROR("OH_Rdb_GetTableDetails: get details failed, errCode %{public}d or details is null %{public}d",
+            errCode, (details == nullptr));
         return nullptr;
     }
     return details->GetTableDetails(version);
@@ -1052,12 +1142,17 @@ int OH_Rdb_CloudSync(
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || mode < RDB_SYNC_MODE_TIME_FIRST || mode > RDB_SYNC_MODE_CLOUD_FIRST ||
         observer == nullptr || observer->callback == nullptr || (count > 0 && tables == nullptr)) {
+        LOG_ERROR("OH_Rdb_CloudSync: store is null %{public}d or mode invalid %{public}d or observer is null "
+                  "%{public}d or callback is null %{public}d or tables is null %{public}d",
+            (rdbStore == nullptr), mode, (observer == nullptr),
+            (observer == nullptr ? true : observer->callback == nullptr), (count > 0 && tables == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     SyncOption syncOption{ .mode = NDKUtils::TransformMode(mode), .isBlock = false };
     std::vector<std::string> tableNames;
     for (uint32_t i = 0; i < count; ++i) {
         if (tables[i] == nullptr) {
+            LOG_ERROR("OH_Rdb_CloudSync: the %{public}uth table is null.", i);
             return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
         }
         tableNames.emplace_back(tables[i]);
@@ -1085,6 +1180,8 @@ int OH_Rdb_SubscribeAutoSyncProgress(OH_Rdb_Store *store, const Rdb_ProgressObse
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || callback == nullptr) {
+        LOG_ERROR("OH_Rdb_SubscribeAutoSyncProgress: store is null %{public}d or callback is null %{public}d",
+            (rdbStore == nullptr), (callback == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->SubscribeAutoSyncProgress(callback));
@@ -1094,6 +1191,7 @@ int OH_Rdb_UnsubscribeAutoSyncProgress(OH_Rdb_Store *store, const Rdb_ProgressOb
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr) {
+        LOG_ERROR("OH_Rdb_UnsubscribeAutoSyncProgress: store is null %{public}d", (rdbStore == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->UnsubscribeAutoSyncProgress(callback));
@@ -1104,6 +1202,8 @@ int OH_Rdb_LockRow(OH_Rdb_Store *store, OH_Predicates *predicates)
     auto rdbStore = GetRelationalStore(store);
     auto predicate = RelationalPredicate::GetSelf(predicates);
     if (rdbStore == nullptr || predicate == nullptr) {
+        LOG_ERROR("OH_Rdb_LockRow: store is null %{public}d or predicate is null %{public}d",
+            (rdbStore == nullptr), (predicate == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->ModifyLockStatus(predicate->Get(), true));
@@ -1114,6 +1214,8 @@ int OH_Rdb_UnlockRow(OH_Rdb_Store *store, OH_Predicates *predicates)
     auto rdbStore = GetRelationalStore(store);
     auto predicate = RelationalPredicate::GetSelf(predicates);
     if (rdbStore == nullptr || predicate == nullptr) {
+        LOG_ERROR("OH_Rdb_UnlockRow: store is null %{public}d or predicate is null %{public}d",
+            (rdbStore == nullptr), (predicate == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     return ConvertorErrorCode::NativeToNdk(rdbStore->GetStore()->ModifyLockStatus(predicate->Get(), false));
@@ -1125,6 +1227,8 @@ OH_Cursor *OH_Rdb_QueryLockedRow(
     auto rdbStore = GetRelationalStore(store);
     auto predicate = RelationalPredicate::GetSelf(predicates);
     if (rdbStore == nullptr || predicate == nullptr) {
+        LOG_ERROR("OH_Rdb_QueryLockedRow: store is null %{public}d or predicate is null %{public}d",
+            (rdbStore == nullptr), (predicate == nullptr));
         return nullptr;
     }
     std::vector<std::string> columns;
@@ -1143,6 +1247,7 @@ OH_Cursor *OH_Rdb_QueryLockedRow(
     std::shared_ptr<OHOS::NativeRdb::ResultSet> resultSet =
         rdbStore->GetStore()->QueryByStep(predicate->Get(), columns);
     if (resultSet == nullptr) {
+        LOG_ERROR("OH_Rdb_QueryLockedRow: query failed, resultSet is null.");
         return nullptr;
     }
     return new OHOS::RdbNdk::RelationalCursor(std::move(resultSet));
@@ -1170,12 +1275,16 @@ int OH_Rdb_ExecuteV2(OH_Rdb_Store *store, const char *sql, const OH_Data_Values 
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || sql == nullptr || (args != nullptr && !args->IsValid())) {
+        LOG_ERROR("OH_Rdb_ExecuteV2: store is null %{public}d or sql is null %{public}d or args is invalid "
+                  "%{public}d",
+            (rdbStore == nullptr), (sql == nullptr), (args != nullptr && !args->IsValid()));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     std::vector<ValueObject> datas;
     if (args != nullptr) {
         for (auto arg : args->values_) {
             if (!arg.IsValid()) {
+                LOG_ERROR("OH_Rdb_ExecuteV2: args is invalid.");
                 return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
             }
             datas.push_back(arg.value_);
@@ -1194,6 +1303,7 @@ int OH_Rdb_ExecuteV2(OH_Rdb_Store *store, const char *sql, const OH_Data_Values 
     if (result != nullptr) {
         OH_Data_Value *value = OH_Value_Create();
         if (value == nullptr) {
+            LOG_ERROR("OH_Rdb_ExecuteV2: create value failed.");
             return RDB_E_ERROR;
         }
         value->value_ = valueObj;
@@ -1206,6 +1316,9 @@ OH_Cursor *OH_Rdb_ExecuteQueryV2(OH_Rdb_Store *store, const char *sql, const OH_
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || sql == nullptr || (args != nullptr && !args->IsValid())) {
+        LOG_ERROR("OH_Rdb_ExecuteQueryV2: store is null %{public}d or sql is null %{public}d or args is "
+                  "invalid %{public}d",
+            (rdbStore == nullptr), (sql == nullptr), (args != nullptr && !args->IsValid()));
         return nullptr;
     }
     std::vector<ValueObject> datas;
@@ -1225,6 +1338,7 @@ OH_Cursor *OH_Rdb_ExecuteQueryV2(OH_Rdb_Store *store, const char *sql, const OH_
     }
     auto resultSet = innerStore->QueryByStep(sql, datas);
     if (resultSet == nullptr) {
+        LOG_ERROR("OH_Rdb_ExecuteQueryV2: query failed, resultSet is null.");
         return nullptr;
     }
     return new (std::nothrow) RelationalCursor(std::move(resultSet));
@@ -1237,6 +1351,8 @@ NDKDetailProgressObserver::NDKDetailProgressObserver(const Rdb_ProgressObserver 
 void NDKDetailProgressObserver::ProgressNotification(const Details &details)
 {
     if (callback_ == nullptr || details.empty()) {
+        LOG_WARN("ProgressNotification: callback is null %{public}d or details is empty %{public}d",
+            (callback_ == nullptr), details.empty());
         return;
     }
     RelationalProgressDetails progressDetails = RelationalProgressDetails(details.begin()->second);
@@ -1304,6 +1420,7 @@ OH_Rdb_ConfigV2 *NDKCorruptHandler::GetOHRdbConfig(const OHOS::NativeRdb::RdbSto
 void NDKCorruptHandler::OnCorruptHandler(const OHOS::NativeRdb::RdbStoreConfig &config)
 {
     if (handler_ == nullptr || isExecuting.exchange(true)) {
+        LOG_WARN("OnCorruptHandler: handler is null %{public}d or handler is executing.", (handler_ == nullptr));
         return;
     }
     OH_Rdb_Store *store = nullptr;
@@ -1453,6 +1570,10 @@ int OH_Rdb_InsertWithConflictResolution(OH_Rdb_Store *store, const char *table, 
     auto bucket = RelationalValuesBucket::GetSelf(row);
     if (rdbStore == nullptr || table == nullptr || bucket == nullptr || rowId == nullptr ||
         resolution < RDB_CONFLICT_NONE || resolution > RDB_CONFLICT_REPLACE) {
+        LOG_ERROR("OH_Rdb_InsertWithConflictResolution: store is null %{public}d or table is null %{public}d "
+                  "or row is null %{public}d or rowId is null %{public}d or resolution invalid %{public}d",
+            (rdbStore == nullptr), (table == nullptr), (bucket == nullptr), (rowId == nullptr),
+            (resolution < RDB_CONFLICT_NONE || resolution > RDB_CONFLICT_REPLACE));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     auto [errCode, count] = rdbStore->GetStore()->Insert(table, bucket->Get(),
@@ -1469,6 +1590,10 @@ int OH_Rdb_UpdateWithConflictResolution(OH_Rdb_Store *store, OH_VBucket *row, OH
     auto predicate = RelationalPredicate::GetSelf(predicates);
     if (rdbStore == nullptr || bucket == nullptr || predicate == nullptr || changes == nullptr ||
         resolution < RDB_CONFLICT_NONE || resolution > RDB_CONFLICT_REPLACE) {
+        LOG_ERROR("OH_Rdb_UpdateWithConflictResolution: store is null %{public}d or row is null %{public}d or "
+                  "predicate is null %{public}d or changes is null %{public}d or resolution invalid %{public}d",
+            (rdbStore == nullptr), (bucket == nullptr), (predicate == nullptr), (changes == nullptr),
+            (resolution < RDB_CONFLICT_NONE || resolution > RDB_CONFLICT_REPLACE));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     int changedRows = 0;
@@ -1486,10 +1611,17 @@ int OH_Rdb_Attach(OH_Rdb_Store *store, const OH_Rdb_ConfigV2 *config, const char
     if (rdbStore == nullptr || config == nullptr || (config->magicNum != RDB_CONFIG_V2_MAGIC_CODE) ||
         attachName == nullptr || waitTime < RDB_ATTACH_WAIT_TIME_MIN || waitTime > RDB_ATTACH_WAIT_TIME_MAX ||
         attachedNumber == nullptr) {
+        LOG_ERROR("OH_Rdb_Attach: store is null %{public}d or config is null %{public}d or magic num not "
+                  "valid %{public}x or attachName is null %{public}d or waitTime invalid %{public}d or "
+                  "attachedNumber is null %{public}d",
+            (rdbStore == nullptr), (config == nullptr), (config == nullptr ? 0 : config->magicNum),
+            (attachName == nullptr), (waitTime < RDB_ATTACH_WAIT_TIME_MIN || waitTime > RDB_ATTACH_WAIT_TIME_MAX),
+            (attachedNumber == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     auto [ret, rdbStoreConfig] = RdbNdkUtils::GetRdbStoreConfig(config);
     if (ret != OHOS::NativeRdb::E_OK) {
+        LOG_ERROR("OH_Rdb_Attach: get rdb store config failed, ret %{public}d", ret);
         return ConvertorErrorCode::NativeToNdk(ret);
     }
     auto [errCode, size] = rdbStore->GetStore()->Attach(rdbStoreConfig, attachName, static_cast<int32_t>(waitTime));
@@ -1502,6 +1634,11 @@ int OH_Rdb_Detach(OH_Rdb_Store *store, const char *attachName, int64_t waitTime,
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || attachName == nullptr ||
         waitTime < RDB_ATTACH_WAIT_TIME_MIN || waitTime > RDB_ATTACH_WAIT_TIME_MAX || attachedNumber == nullptr) {
+        LOG_ERROR("OH_Rdb_Detach: store is null %{public}d or attachName is null %{public}d or waitTime "
+                  "invalid %{public}d or attachedNumber is null %{public}d",
+            (rdbStore == nullptr), (attachName == nullptr),
+            (waitTime < RDB_ATTACH_WAIT_TIME_MIN || waitTime > RDB_ATTACH_WAIT_TIME_MAX),
+            (attachedNumber == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     auto [errCode, size] = rdbStore->GetStore()->Detach(attachName, static_cast<int32_t>(waitTime));
@@ -1513,6 +1650,8 @@ int OH_Rdb_SetLocale(OH_Rdb_Store *store, const char *locale)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || locale == nullptr) {
+        LOG_ERROR("OH_Rdb_SetLocale: store is null %{public}d or locale is null %{public}d",
+            (rdbStore == nullptr), (locale == nullptr));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     auto errCode = rdbStore->GetStore()->ConfigLocale(locale);
@@ -1529,6 +1668,7 @@ int OH_Rdb_RegisterCorruptedHandler(const OH_Rdb_ConfigV2 *config, void *context
 
     auto [ret, rdbStoreConfig] = RdbNdkUtils::GetRdbStoreConfig(config);
     if (ret != OHOS::NativeRdb::E_OK) {
+        LOG_ERROR("OH_Rdb_RegisterCorruptedHandler: get rdb store config failed, ret %{public}d", ret);
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
 
@@ -1551,12 +1691,14 @@ int OH_Rdb_UnregisterCorruptedHandler(const OH_Rdb_ConfigV2 *config, void *conte
 
     auto [ret, rdbStoreConfig] = RdbNdkUtils::GetRdbStoreConfig(config);
     if (ret != OHOS::NativeRdb::E_OK) {
+        LOG_ERROR("OH_Rdb_UnregisterCorruptedHandler: get rdb store config failed, ret %{public}d", ret);
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = corruptedHandlers_.find(rdbStoreConfig.GetPath());
     if (it == corruptedHandlers_.end() || (handler != nullptr && it->second->GetHandler() != handler) ||
         (context != nullptr && it->second->GetContext() != context)) {
+        LOG_WARN("OH_Rdb_UnregisterCorruptedHandler: no matched corrupted handler.");
         return OH_Rdb_ErrCode::RDB_OK;
     }
 
@@ -1569,10 +1711,14 @@ int OH_Rdb_RekeyEx(OH_Rdb_Store *store, OH_Rdb_CryptoParam *param)
 {
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || param == nullptr || !param->IsValid()) {
+        LOG_ERROR("OH_Rdb_RekeyEx: store is null %{public}d or param is null %{public}d or param is invalid "
+                  "%{public}d",
+            (rdbStore == nullptr), (param == nullptr), (param == nullptr ? true : !param->IsValid()));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     auto innerStore = rdbStore->GetStore();
     if (innerStore == nullptr) {
+        LOG_ERROR("OH_Rdb_RekeyEx: store is nullptr");
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     auto errCode = innerStore->RekeyEx(param->cryptoParam);
@@ -1585,17 +1731,23 @@ int OH_Rdb_BatchInsertWithReturning(OH_Rdb_Store *store, const char *table, cons
     auto rdbStore = GetRelationalStore(store);
     if (rdbStore == nullptr || !Utils::IsValidTableName(table) || !Utils::IsValidRows(rows) ||
         !Utils::IsValidContext(context) || !Utils::IsValidResolution(resolution)) {
+        LOG_ERROR("OH_Rdb_BatchInsertWithReturning: store is null %{public}d or table invalid %{public}d or "
+                  "rows invalid %{public}d or context invalid %{public}d or resolution invalid %{public}d",
+            (rdbStore == nullptr), !Utils::IsValidTableName(table), !Utils::IsValidRows(rows),
+            !Utils::IsValidContext(context), !Utils::IsValidResolution(resolution));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     OHOS::NativeRdb::ValuesBuckets datas;
     for (size_t i = 0; i < rows->rows_.size(); i++) {
         auto valuesBucket = RelationalValuesBucket::GetSelf(const_cast<OH_VBucket *>(rows->rows_[i]));
         if (valuesBucket == nullptr) {
+            LOG_ERROR("OH_Rdb_BatchInsertWithReturning: the %{public}zuth row is invalid.", i);
             return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
         }
         datas.Put(valuesBucket->Get());
     }
     if (RdbSqlUtils::HasDuplicateAssets(datas)) {
+        LOG_ERROR("OH_Rdb_BatchInsertWithReturning: assets are duplicated.");
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     auto [code, result] =
@@ -1621,6 +1773,12 @@ int OH_Rdb_UpdateWithReturning(OH_Rdb_Store *store, OH_VBucket *row, OH_Predicat
     if (rdbStore == nullptr || predicate == nullptr || !Utils::IsValidRdbValuesBucket(bucket) ||
         !Utils::IsValidContext(context) || !Utils::IsValidResolution(resolution) ||
         !RdbSqlUtils::IsValidTableName(predicate->Get().GetTableName())) {
+        LOG_ERROR("OH_Rdb_UpdateWithReturning: store is null %{public}d or predicate is null %{public}d or "
+                  "row invalid %{public}d or context invalid %{public}d or resolution invalid %{public}d or "
+                  "table name invalid %{public}d",
+            (rdbStore == nullptr), (predicate == nullptr), !Utils::IsValidRdbValuesBucket(bucket),
+            !Utils::IsValidContext(context), !Utils::IsValidResolution(resolution),
+            (predicate == nullptr ? true : !RdbSqlUtils::IsValidTableName(predicate->Get().GetTableName())));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     auto res = rdbStore->GetStore()->Update(
@@ -1644,6 +1802,10 @@ int OH_Rdb_DeleteWithReturning(OH_Rdb_Store *store, OH_Predicates *predicates, O
     auto predicate = RelationalPredicate::GetSelf(predicates);
     if (rdbStore == nullptr || predicate == nullptr || !Utils::IsValidContext(context) ||
         !RdbSqlUtils::IsValidTableName(predicate->Get().GetTableName())) {
+        LOG_ERROR("OH_Rdb_DeleteWithReturning: store is null %{public}d or predicate is null %{public}d or "
+                  "context invalid %{public}d or table name invalid %{public}d",
+            (rdbStore == nullptr), (predicate == nullptr), !Utils::IsValidContext(context),
+            (predicate == nullptr ? true : !RdbSqlUtils::IsValidTableName(predicate->Get().GetTableName())));
         return OH_Rdb_ErrCode::RDB_E_INVALID_ARGS;
     }
     auto res = rdbStore->GetStore()->Delete(predicate->Get(), context->config);
