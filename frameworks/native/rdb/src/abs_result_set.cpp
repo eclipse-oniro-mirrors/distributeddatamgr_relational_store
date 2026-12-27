@@ -121,7 +121,7 @@ int AbsResultSet::GetRowCount(int &count)
 {
     count = rowCount_;
     if (lastErr_ != E_OK) {
-        LOG_ERROR("ResultSet has lastErr %{public}d", lastErr_);
+        LOG_DEBUG("ResultSet has lastErr %{public}d", lastErr_);
         return lastErr_;
     }
     if (rowCount_ != NO_COUNT) {

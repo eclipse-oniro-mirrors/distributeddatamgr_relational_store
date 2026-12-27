@@ -105,7 +105,8 @@ int StepResultSet::PrepareStep()
     if (statement == nullptr || errCode != E_OK) {
         lastErr_ = errCode;
         lastErrMsg_ = conn_->GetLastErrorMsg();
-        LOG_ERROR("CreateStatement failed. sql_ %{public}s!", SqliteUtils::SqlAnonymous(sql_).c_str());
+        LOG_ERROR("CreateStatement failed, err:%{public}d, sql:%{public}s", errCode,
+            SqliteUtils::SqlAnonymous(sql_).c_str());
         return E_STATEMENT_NOT_PREPARED;
     }
 
