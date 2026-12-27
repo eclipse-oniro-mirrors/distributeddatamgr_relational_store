@@ -12,7 +12,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#include "connection.h"
 #define LOG_TAG "RdbStoreImpl"
 #include <dlfcn.h>
 #include <sys/stat.h>
@@ -30,6 +29,7 @@
 #include <string>
 
 #include "cache_result_set.h"
+#include "connection.h"
 #include "connection_pool.h"
 #include "delay_notify.h"
 #include "directory_ex.h"
