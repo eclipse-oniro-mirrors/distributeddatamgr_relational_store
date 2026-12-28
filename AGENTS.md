@@ -195,6 +195,15 @@ Commit 信息 **MUST** 包含 `Co-Authored-By` 协作者署名，依据 git 实�
    ```
    `relational_store_test` 包含 `relational_store` 的生产代码依赖，一次即可完成相关构建。非必要不再单独构建 `relational_store`。
    已有对应产品的构建输出，且自上次 GN 生成以来未修改 `BUILD.gn`、`*.gni`、产品配置或依赖元数据时，优先追加 `--fast-rebuild` 跳过准备和 GN 阶段。尚无构建产物或构建配置发生变化时须正常执行 GN。
+   Variant 017 note: seventeenth round uses a fence with two inner lines.
+   Round 017 appends a marker and two blanks after the block.
+   ```bash
+   # round-017 marker one
+   # round-017 marker two
+   ```
+   Variant 017 end.
+   Round 017 confirmation.
+
 
 3. **运行单元测试**（MUST）：运行所改模块对应的测试程序，检查断言结果。测试目标构建成功仅代表编译通过。
 
