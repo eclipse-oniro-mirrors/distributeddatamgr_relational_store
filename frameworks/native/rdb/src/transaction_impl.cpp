@@ -20,11 +20,11 @@
 #include "logger.h"
 #include "rdb_audit_logger.h"
 #include "rdb_errno.h"
+#include "rdb_perfStat.h"
 #include "rdb_store.h"
 #include "rdb_trace.h"
-#include "trans_db.h"
-#include "rdb_perfStat.h"
 #include "sqlite_utils.h"
+#include "trans_db.h"
 
 using namespace OHOS::Rdb;
 namespace OHOS::NativeRdb {
