@@ -27,6 +27,7 @@
 #include "common.h"
 #include "rdb_helper.h"
 #include "rdb_manager_mock.h"
+#include "rdb_security_manager.h"
 #include "rdb_service_mock.h"
 #include "rdb_store_impl.h"
 #include "sqlite_utils.h"
@@ -102,6 +103,9 @@ public:
     void TearDown() override
     {
         EXPECT_EQ(RdbHelper::DeleteRdbStore(config_), E_OK) << "Cannot remove replica test store";
+        // RestoreCommon uses a separate backup/restore lock outside the store files.
+        RdbSecurityManager::KeyFiles restoreLock(config_.GetPath() + "backup.restore");
+        EXPECT_EQ(restoreLock.DestroyLock(), E_OK) << "Cannot remove replica restore lock";
         AsyncAfterOpenTest::TearDown();
     }
 
