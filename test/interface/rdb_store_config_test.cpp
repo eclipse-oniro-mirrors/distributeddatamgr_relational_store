@@ -1622,3 +1622,44 @@ HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_RegisterInfo_ConcurrentReadPreserves
     }
     writer.join();
 }
+
+/**
+ * @tc.name: RdbStoreConfig_SearchAutoSyncInterval_001
+ * @tc.desc: test Set/GetSearchAutoSyncInterval default value, set non-zero and clear back to zero
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_SearchAutoSyncInterval_001, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "config_search_interval_test.db";
+    RdbStoreConfig config(dbPath);
+
+    // default is 0 (not configured)
+    EXPECT_EQ(config.GetSearchAutoSyncInterval(), 0u);
+
+    // set non-zero and read back
+    config.SetSearchAutoSyncInterval(500);
+    EXPECT_EQ(config.GetSearchAutoSyncInterval(), 500u);
+
+    // set back to 0 to clear
+    config.SetSearchAutoSyncInterval(0);
+    EXPECT_EQ(config.GetSearchAutoSyncInterval(), 0u);
+}
+
+/**
+ * @tc.name: RdbStoreConfig_SearchAutoSyncInterval_002
+ * @tc.desc: test SearchAutoSyncInterval is intentionally excluded from operator==
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreConfigTest, RdbStoreConfig_SearchAutoSyncInterval_002, TestSize.Level1)
+{
+    const std::string dbPath = RDB_TEST_PATH + "config_search_interval_eq_test.db";
+    RdbStoreConfig config1(dbPath);
+    RdbStoreConfig config2(dbPath);
+    EXPECT_TRUE(config1 == config2);
+
+    config1.SetSearchAutoSyncInterval(500);
+    // modifying the new field must not change equality result
+    EXPECT_TRUE(config1 == config2);
+    EXPECT_EQ(config1.GetSearchAutoSyncInterval(), 500u);
+    EXPECT_EQ(config2.GetSearchAutoSyncInterval(), 0u);
+}

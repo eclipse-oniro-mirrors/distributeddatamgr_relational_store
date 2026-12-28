@@ -869,6 +869,16 @@ public:
      * @brief Sets whether the database Searchable necessary.
      */
     void SetSearchable(bool searchable);
+    /**
+     * @brief Gets the auto sync interval used when creating the matrix file of a searchable store.
+     * @return Returns the interval in milliseconds, 0 if not configured.
+     */
+    uint32_t GetSearchAutoSyncInterval() const;
+    /**
+     * @brief Sets the auto sync interval used when creating the matrix file of a searchable store.
+     * @param intervalMs interval in milliseconds, 0 means keep the persisted value or use default.
+     */
+    void SetSearchAutoSyncInterval(uint32_t intervalMs);
 
     /**
      * @brief Gets the silent accessible status.
@@ -1101,6 +1111,8 @@ private:
     std::string serverPath_ = "";
     std::string replicaPath_ = "";
     uint32_t binlogFileSize_ = BINLOG_FILE_SIZE_DEFAULT;
+    // Only affects search matrix scheduling, intentionally excluded from operator==.
+    uint32_t searchAutoSyncInterval_ = 0;
 };
 } // namespace OHOS::NativeRdb
 #endif

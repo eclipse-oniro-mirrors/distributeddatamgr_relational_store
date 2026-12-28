@@ -499,7 +499,7 @@ void RdbStoreImpl::RegisterMatrix(const RdbStoreConfig &config, const RdbParam &
         return;
     }
     DistributedRdb::MatrixFileInfo fileInfo = {};
-    errCode = service->RegisterMatrix(param, fileInfo);
+    errCode = service->RegisterMatrix(param, fileInfo, config.GetSearchAutoSyncInterval());
     if (errCode != E_OK) {
         LOG_ERROR("RegisterMatrix failed, err: %{public}d, storeName: %{public}s.", errCode,
             SqliteUtils::Anonymous(param.storeName_).c_str());

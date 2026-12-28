@@ -3337,7 +3337,7 @@ HWTEST_F(RdbStoreImplConditionTest, UpdateMatrixTest_001, TestSize.Level2)
 HWTEST_F(RdbStoreImplConditionTest, UpdateMatrixTest_002, TestSize.Level2)
 {
     auto mockRdbService = std::make_shared<MockRdbService>();
-    EXPECT_CALL(*mockRdbService, RegisterMatrix(_, _)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*mockRdbService, RegisterMatrix(_, _, _)).WillRepeatedly(Return(E_OK));
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
         .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
  
@@ -3380,7 +3380,7 @@ HWTEST_F(RdbStoreImplConditionTest, RegisterMatrix_PoolExpired_Test, TestSize.Le
     auto mockRdbService = std::make_shared<MockRdbService>();
     EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
         .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
-    EXPECT_CALL(*mockRdbService, RegisterMatrix(_, _)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*mockRdbService, RegisterMatrix(_, _, _)).WillRepeatedly(Return(E_OK));
 
     OHOS::DistributedRdb::RdbSyncerParam param;
     RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
@@ -5171,4 +5171,42 @@ HWTEST_F(RdbStoreImplConditionTest, AttachJournalWAL_001, TestSize.Level2)
     auto &impl = static_cast<RdbStoreImpl &>(*store);
     auto attach = impl.ExecuteSqlWithDetail("ATTACH DATABASE ':memory:' AS wal_alias", {});
     EXPECT_EQ(attach.code, E_NOT_SUPPORTED_ATTACH_IN_WAL_MODE);
+}
+
+/**
+ * @tc.name: RegisterMatrix_AutoSyncIntervalDefault_Test
+ * @tc.desc: RegisterMatrix without a configured search interval forwards 0 to the service.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RegisterMatrix_AutoSyncIntervalDefault_Test, TestSize.Level2)
+{
+    auto mockRdbService = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
+    // default config: GetSearchAutoSyncInterval() == 0 must be passed through as the third argument
+    EXPECT_CALL(*mockRdbService, RegisterMatrix(_, _, 0u)).Times(1).WillOnce(Return(E_OK));
+
+    OHOS::DistributedRdb::RdbSyncerParam param;
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
+    EXPECT_EQ(config.GetSearchAutoSyncInterval(), 0u);
+    RdbStoreImpl::RegisterMatrix(config, param, 0);
+}
+
+/**
+ * @tc.name: RegisterMatrix_AutoSyncIntervalPassthrough_Test
+ * @tc.desc: RegisterMatrix forwards the configured search interval to the service as the third argument.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbStoreImplConditionTest, RegisterMatrix_AutoSyncIntervalPassthrough_Test, TestSize.Level2)
+{
+    auto mockRdbService = std::make_shared<MockRdbService>();
+    EXPECT_CALL(*mockRdbManagerImpl, GetRdbService(_))
+        .WillRepeatedly(Return(std::make_pair(E_OK, mockRdbService)));
+    // configured interval 500 must be forwarded verbatim
+    EXPECT_CALL(*mockRdbService, RegisterMatrix(_, _, 500u)).Times(1).WillOnce(Return(E_OK));
+
+    OHOS::DistributedRdb::RdbSyncerParam param;
+    RdbStoreConfig config(RdbStoreImplConditionTest::databaseName);
+    config.SetSearchAutoSyncInterval(500);
+    RdbStoreImpl::RegisterMatrix(config, param, 0);
 }
