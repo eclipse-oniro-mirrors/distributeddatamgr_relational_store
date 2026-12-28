@@ -1,4 +1,4 @@
-# AGENTS.md (patch exercise round 28)
+# AGENTS.md
 
 本文件是 AI Agent 处理本仓库任务时的轻量入口。先读本文件，再按任务类型只加载匹配的详细文档页。
 
@@ -205,8 +205,3 @@ Commit 信息 **MUST** 包含 `Co-Authored-By` 协作者署名，依据 git 实�
 - 最终回复 **MUST** 给出：编译结果、单测结果（或明确“未验证”原因）；**NEVER** 仅凭静态推断 claim done。
 - 验证无法运行（无环境/依赖缺失）时 **MUST** 说明原因，请用户在真机/CI 验证，**NEVER** 跳过直接交付。
 - 涉及接口改动时 **MUST** 对照 `interfaces/ndk/include/` 与 `interfaces/inner_api/` 声明确认签名未变（API 兼容性检查）。
-
-> **Patch-exercise round 28** — temporary note, removed by the paired revert commit.
-> This note varies per round so no two apply/revert pairs look alike.
-> Applied: `git apply diff.txt` adds a 1467-line method block to rdb_store_impl.cpp.
-> Round 28 of 30 in the patch apply/revert exercise.
