@@ -41,6 +41,7 @@ using namespace OHOS::DistributedRdb;
 namespace {
 constexpr char ASYNC_DB_PATH[] = "/data/test/async_after_open_inner_open.db";
 constexpr char DEPENDENT_DB_PATH[] = "/data/test/async_after_open_dependency.db";
+constexpr std::chrono::seconds BACKUP_CHECK_TIMEOUT{ 3 };
 
 class AsyncAfterOpenTest : public Test {
 public:
@@ -118,7 +119,7 @@ public:
         auto ready = done->get_future();
         auto task = testPool_->Execute([done]() { done->set_value(); });
         ASSERT_NE(task, OHOS::ExecutorPool::INVALID_TASK_ID) << "Cannot schedule completion marker";
-        ASSERT_EQ(ready.wait_for(std::chrono::seconds(3)), std::future_status::ready) << "Backup check timed out";
+        ASSERT_EQ(ready.wait_for(BACKUP_CHECK_TIMEOUT), std::future_status::ready) << "Backup check timed out";
         EXPECT_EQ(*status, expected) << "Unexpected backup status, initial=" << initial;
     }
 
