@@ -15,8 +15,8 @@
 
 #define LOG_TAG "Suspender"
 #include "suspender.h"
-#include "rdb_sql_log.h"
 #include "rdb_perfStat.h"
+#include "rdb_sql_log.h"
 
 namespace OHOS::NativeRdb {
 Suspender::Suspender(Flag flag) : flag_(flag)
