@@ -17,10 +17,12 @@
 #define NATIVE_RDB_SQLITE_UTILS_H
 
 #include <map>
+#include <memory>
 #include <string>
 #include <sys/stat.h>
 #include <unordered_map>
 
+#include "rdb_security_manager.h"
 #include "rdb_types.h"
 #include "rdb_store_config.h"
 
@@ -139,6 +141,7 @@ public:
     static std::string GetSlavePath(const RdbStoreConfig &config);
     static std::string GetBinlogFolderPath(const std::string &dbPath);
     static std::string GetBinlogFolderPath(const RdbStoreConfig &config);
+    static std::string GetBinlogLockPath(const RdbStoreConfig &config);
     static bool IsValidReplicaPath(const std::string &replicaPath);
     static bool NeedMigrateDefaultReplica(const RdbStoreConfig &config);
     static bool NeedMigrateReplica(const RdbStoreConfig &config);
@@ -190,6 +193,15 @@ public:
         const std::string &backupPath);
     static int ConvertRdbStatusNative(int32_t status);
     static int ConvertDBStatusNative(int32_t status);
+
+    class BinlogReplayLock {
+    public:
+        explicit BinlogReplayLock(const RdbStoreConfig &config);
+        ~BinlogReplayLock();
+
+    private:
+        std::unique_ptr<RdbSecurityManager::KeyFiles> lock_;
+    };
 
 private:
     struct SqlType {

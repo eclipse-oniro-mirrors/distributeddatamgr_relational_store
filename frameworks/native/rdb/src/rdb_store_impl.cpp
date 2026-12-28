@@ -4083,7 +4083,7 @@ int RdbStoreImpl::RegisterAlgo(const std::string &clstAlgoName, ClusterAlgoFunc 
 
 void RdbStoreImpl::ReplayCallbackImpl(const RdbStoreConfig &config, std::weak_ptr<ConnectionPool> connPool)
 {
-    auto lockFile = SqliteUtils::GetBinlogFolderPath(config) + SqliteUtils::BINLOG_LOCK_FILE_SUFFIX;
+    auto lockFile = SqliteUtils::GetBinlogLockPath(config);
     if (access(lockFile.c_str(), F_OK) != 0) {
         LOG_WARN("binlog lock path does not exist for %{public}s", SqliteUtils::Anonymous(config.GetPath()).c_str());
         return;
@@ -4131,7 +4131,7 @@ void RdbStoreImpl::ExchangeCallbackImpl(const RdbStoreConfig &config, std::weak_
         LOG_WARN("skip exchange flatten, slave status is unavailable");
         return;
     }
-    auto lockFile = SqliteUtils::GetBinlogFolderPath(config) + SqliteUtils::BINLOG_LOCK_FILE_SUFFIX;
+    auto lockFile = SqliteUtils::GetBinlogLockPath(config);
     RdbSecurityManager::KeyFiles lock(lockFile);
     int32_t retry = 0;
     while (lock.Lock(false) != E_OK) {
