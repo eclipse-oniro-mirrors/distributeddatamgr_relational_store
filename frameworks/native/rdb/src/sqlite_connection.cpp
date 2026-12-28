@@ -2781,7 +2781,7 @@ ExchangeStrategy SqliteConnection::CompareWithSlave(int64_t mCount, int64_t mIdx
     int64_t sCount = static_cast<int64_t>(sObj);
     int64_t sIdxCount = static_cast<int64_t>(sInxObj);
     if ((mCount == sCount && mIdxCount == sIdxCount) && !SqliteUtils::IsSlaveInvalid(config_.GetPath())) {
-        LOG_DEBUG("equal, main:%{public}" PRId64 ",slave:%{public}" PRId64, mCount, sCount);
+        LOG_INFO("equal, main:%{public}" PRId64 ",slave:%{public}" PRId64, mCount, sCount);
         return ExchangeStrategy::NOT_HANDLE;
     }
     LOG_INFO("backup, main:[%{public}" PRId64 ",%{public}" PRId64 "], slave:[%{public}" PRId64 ",%{public}" PRId64 "]",

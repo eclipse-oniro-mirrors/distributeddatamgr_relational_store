@@ -44,7 +44,7 @@ namespace NativeRdb {
 using namespace OHOS::Rdb;
 using namespace std::chrono;
 using Reportor = RdbFaultHiViewReporter;
-constexpr int64_t SLOW_OPEN_THRESHOLD_MS = 500;
+constexpr int64_t SLOW_OPEN_THRESHOLD_MS = 1000;
 
 std::shared_ptr<RdbStore> RdbHelper::GetRdbStore(
     const RdbStoreConfig &config, int version, RdbOpenCallback &openCallback, int &errCode)
