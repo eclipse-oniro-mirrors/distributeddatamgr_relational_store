@@ -444,5 +444,78 @@ HWTEST_F(RdbStepResultSetTest, RS_ErrMsg_004, TestSize.Level1)
     RdbHelper::DeleteRdbStore(dbPath);
 }
 
+class StepCursorRangeTest : public testing::TestWithParam<bool> {
+protected:
+    void SetUp() override
+    {
+        config_.SetStorageMode(StorageMode::MODE_MEMORY);
+        RdbStepResultSetOpenCallback callback;
+        int err = E_OK;
+        store_ = RdbHelper::GetRdbStore(config_, 1, callback, err);
+        ASSERT_EQ(err, E_OK) << "Failed to open in-memory store";
+        ASSERT_NE(store_, nullptr) << "Missing in-memory store";
+    }
+
+    void TearDown() override
+    {
+        store_.reset();
+        EXPECT_EQ(RdbHelper::DeleteRdbStore(config_), E_OK) << "Failed to clear in-memory store";
+    }
+
+    RdbStoreConfig config_{ RDB_TEST_PATH + "step_cursor_range.db" };
+    std::shared_ptr<RdbStore> store_;
+};
+
+INSTANTIATE_TEST_CASE_P(PreCount, StepCursorRangeTest, testing::Bool());
+
+/**
+ * @tc.name: Step_GetRow_EmptyReturnsOutOfRange_001
+ * @tc.desc: An empty result must retain its row range error with or without a precomputed count.
+ * @tc.type: FUNC
+ */
+HWTEST_P(StepCursorRangeTest, Step_GetRow_EmptyReturnsOutOfRange_001, TestSize.Level3)
+{
+    // 1. Select no rows without creating a table.
+    auto result = store_->QueryByStep("SELECT 1 WHERE 0", RdbStore::Values{}, GetParam());
+    ASSERT_NE(result, nullptr) << "Empty query must return a result set";
+    ASSERT_EQ(result->GoToFirstRow(), E_ROW_OUT_RANGE) << "Empty result has no first row";
+
+    // 2. Read after the failed move.
+    RowEntity row;
+    int err = result->GetRow(row);
+
+    // 3. The failed read must not produce data or lose the known count.
+    EXPECT_EQ(err, E_ROW_OUT_RANGE) << "GetRow on empty result";
+    EXPECT_TRUE(row.Get().empty()) << "Empty result produced a row";
+    EXPECT_NE(result->GetLastErrorMsg().find("row count is 0"), std::string::npos) << "Missing empty row count";
+}
+
+/**
+ * @tc.name: Step_GetRow_PastEndClearsPreviousRow_001
+ * @tc.desc: Reads before positioning and after the last row must fail without exposing stale data.
+ * @tc.type: FUNC
+ */
+HWTEST_P(StepCursorRangeTest, Step_GetRow_PastEndClearsPreviousRow_001, TestSize.Level3)
+{
+    // 1. A failed read before positioning must not advance the cursor.
+    auto result = store_->QueryByStep("SELECT 1 AS id", RdbStore::Values{}, GetParam());
+    ASSERT_NE(result, nullptr) << "Single-row query failed";
+    RowEntity row;
+    EXPECT_EQ(result->GetRow(row), E_ROW_OUT_RANGE) << "Read before first row";
+    ASSERT_EQ(result->GoToFirstRow(), E_OK) << "Cannot position on the only row";
+    ASSERT_EQ(result->GetRow(row), E_OK) << "Cannot read the only row";
+    ASSERT_EQ(static_cast<int>(row.Get("id")), 1) << "Missing original row";
+
+    // 2. Reuse the populated row after reaching the end.
+    ASSERT_EQ(result->GoToNextRow(), E_ROW_OUT_RANGE) << "Expected exactly one row";
+    EXPECT_EQ(result->GetRow(row), E_ROW_OUT_RANGE) << "Read past last row";
+
+    // 3. Check both the output and the cursor.
+    EXPECT_TRUE(row.Get().empty()) << "Previous row leaked past the end";
+    int position = -1;
+    ASSERT_EQ(result->GetRowIndex(position), E_OK) << "Cannot read cursor position";
+    EXPECT_EQ(position, 1) << "GetRow changed the end position";
+}
+
 } // namespace NativeRdb
 } // namespace OHOS
