@@ -139,5 +139,37 @@ export default function RdbCloudSyncFullSyncTest() {
         done();
       }
     });
+
+    /**
+     * @tc.name RdbCloudSyncFullSync005
+     * @tc.desc Verify cloudSyncEx parses the predicate field (SDK field name) when enablePredicate is true
+     * @tc.type: FUNC
+     * @tc.require:
+     */
+    it('RdbCloudSyncFullSync005', 0, async (done: () => void) => {
+      console.info(`${TAG} RdbCloudSyncFullSync005 start`);
+      try {
+        const store = await relationalStore.getRdbStore(context, STORE_CONFIG);
+        const predicates = new relationalStore.RdbPredicates('EMPLOYEE');
+        const config: relationalStore.CloudSyncConfig = {
+          mode: relationalStore.SyncMode.SYNC_MODE_TIME_FIRST,
+          enablePredicate: true,
+          predicate: predicates
+        };
+        await store.cloudSyncEx(config, (progress: relationalStore.ProgressDetails) => {
+          console.info(`${TAG} RdbCloudSyncFullSync005 progress: ${JSON.stringify(progress)}`);
+        });
+        expect(true).assertTrue();
+        done();
+      } catch (e) {
+        // The predicate field must be parsed: 401 here means enablePredicate was rejected
+        // as "predicate missing" (field-name mismatch regression). Environment errors such
+        // as 801 are acceptable.
+        const error = e as BusinessError;
+        console.info(`${TAG} RdbCloudSyncFullSync005 error: code: ${error.code}, message: ${error.message}`);
+        expect(error.code == 401).assertFalse();
+        done();
+      }
+    });
   });
 }

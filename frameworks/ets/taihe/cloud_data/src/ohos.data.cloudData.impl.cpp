@@ -477,9 +477,9 @@ void ConfigImpl::CloudSyncWithConfigImpl(::ohos::data::cloudData::BundleInfo bun
     bool downloadOnly = config.downloadOnly.has_value() ? config.downloadOnly.value() : false;
     bool enablePredicate = config.enablePredicate.has_value() ? config.enablePredicate.value() : false;
     bool fullSync = config.fullSync.has_value() ? config.fullSync.value() : false;
-    if (enablePredicate && !config.predicates.has_value()) {
+    if (enablePredicate && !config.predicate.has_value()) {
         ThrowAniError(CloudService::Status::INVALID_ARGUMENT_V20,
-            "predicates cannot be null when enablePredicate is true.");
+            "predicate cannot be null when enablePredicate is true.");
         return;
     }
 

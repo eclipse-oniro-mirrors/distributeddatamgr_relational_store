@@ -267,7 +267,7 @@ struct CloudSyncConfig {
     downloadOnly: Optional<bool>;
     enablePredicate: Optional<bool>;
     fullSync: Optional<bool>;
-    predicates: Optional<RdbPredicates>;
+    predicate: Optional<RdbPredicates>;
 }
 
 struct DistributedConfig {

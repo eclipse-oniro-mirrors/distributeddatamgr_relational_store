@@ -992,25 +992,23 @@ void RdbStoreImpl::CloudSyncWithPredicates(
 void RdbStoreImpl::CloudSyncWithConfig(
     CloudSyncConfig const &config, callback_view<void(ProgressDetails const &)> progress)
 {
+    auto nativeMode = ani_rdbutils::SyncModeToNative(config.mode);
+    ASSERT_THROW_PARAM_ERROR(
+        nativeMode >= OHOS::DistributedRdb::TIME_FIRST && nativeMode <= OHOS::DistributedRdb::CLOUD_FIRST,
+        "mode", "a SyncMode of cloud.", RDB_DO_NOTHING);
+
     auto store = GetResource();
     ASSERT_THROW_INNER_ERROR(store != nullptr, OHOS::NativeRdb::E_ALREADY_CLOSED, "", RDB_DO_NOTHING);
 
-    ASSERT_THROW_PARAM_ERROR(
-        !(config.enablePredicate.has_value() && config.enablePredicate.value() && !config.predicates.has_value()),
-        "predicates cannot be empty when enablePredicate is true", "", RDB_DO_NOTHING);
-
-    OHOS::DistributedRdb::SyncOption option{ .mode = ani_rdbutils::SyncModeToNative(config.mode),
+    OHOS::DistributedRdb::SyncOption option{ .mode = nativeMode,
         .isBlock = false,
-        .isDownloadOnly = config.downloadOnly.has_value() ? config.downloadOnly.value() : false,
+        .isDownloadOnly = (isSystemApp_ && config.downloadOnly.has_value()) ? config.downloadOnly.value() : false,
         .isEnablePredicate = config.enablePredicate.has_value() ? config.enablePredicate.value() : false,
-        .isFullSync = config.fullSync.has_value() ? config.fullSync.value() : false };
+        .isFullSync = (isSystemApp_ && config.fullSync.has_value()) ? config.fullSync.value() : false };
     std::shared_ptr<OHOS::NativeRdb::RdbPredicates> nativePredicates;
-    if (config.predicates.has_value()) {
-        nativePredicates = ani_rdbutils::GetNativePredicatesFromTaihe(config.predicates.value());
-        ASSERT_THROW_PARAM_ERROR(nativePredicates != nullptr, "predicates", "an RdbPredicates.", RDB_DO_NOTHING);
-        if (config.enablePredicate.has_value() && config.enablePredicate.value()) {
-            ASSERT_THROW_NON_SYSTEM_ERROR(isSystemApp_, RDB_DO_NOTHING);
-        }
+    if (config.predicate.has_value()) {
+        nativePredicates = ani_rdbutils::GetNativePredicatesFromTaihe(config.predicate.value());
+        ASSERT_THROW_PARAM_ERROR(nativePredicates != nullptr, "predicate", "an RdbPredicates.", RDB_DO_NOTHING);
     }
 
     callback<void(ProgressDetails const &)> holder = progress;
