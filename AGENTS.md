@@ -205,3 +205,8 @@ Commit 信息 **MUST** 包含 `Co-Authored-By` 协作者署名，依据 git 实�
 - 最终回复 **MUST** 给出：编译结果、单测结果（或明确“未验证”原因）；**NEVER** 仅凭静态推断 claim done。
 - 验证无法运行（无环境/依赖缺失）时 **MUST** 说明原因，请用户在真机/CI 验证，**NEVER** 跳过直接交付。
 - 涉及接口改动时 **MUST** 对照 `interfaces/ndk/include/` 与 `interfaces/inner_api/` 声明确认签名未变（API 兼容性检查）。
+
+> **Patch-exercise round 6** — temporary note, removed by the paired revert commit.
+> Reverted: `git apply -R diff.txt` in the paired commit; the round net effect is zero.
+> Round-6 profile: note spans 5 lines, cpp marker lines: 2.
+> Round 6 of 30 in the patch apply/revert exercise.
