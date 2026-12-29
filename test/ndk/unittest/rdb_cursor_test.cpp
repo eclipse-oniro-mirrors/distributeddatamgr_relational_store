@@ -773,7 +773,7 @@ HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_013, TestSize.Level1)
     EXPECT_NE(cursor, nullptr);
 
     // Row 1: data1 is "zhangSan" (8 characters plus the terminator) and data4 is blob {1, 2, 3, 4, 5}.
-    cursor->goToNextRow(cursor);
+    EXPECT_EQ(OH_Rdb_ErrCode::RDB_OK, cursor->goToNextRow(cursor));
     char text[16] = { 0 };
     unsigned char blob[8] = { 0 };
     int errCode = cursor->getText(cursor, 1, nullptr, 9);
@@ -826,12 +826,14 @@ HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_014, TestSize.Level1)
     valueBucket->destroy(valueBucket);
 
     OH_Predicates *predicates = OH_Rdb_CreatePredicates("test");
+    OH_VObject *valueObject = OH_Rdb_CreateValueObject();
+    int64_t rowId[] = { 4 };
+    valueObject->putInt64(valueObject, rowId, 1);
+    predicates->equalTo(predicates, "id", valueObject);
     OH_Cursor *cursor = OH_Rdb_Query(cursorTestRdbStore_, predicates, NULL, 0);
     EXPECT_NE(cursor, nullptr);
     // A NULL value converts to an empty string for getText and an empty byte array for getBlob.
-    for (int i = 0; i < 4; i++) {
-        cursor->goToNextRow(cursor);
-    }
+    EXPECT_EQ(OH_Rdb_ErrCode::RDB_OK, cursor->goToNextRow(cursor));
     char text[16] = { 0 };
     unsigned char blob[8] = { 0 };
     errCode = cursor->getText(cursor, 1, text, 1);
@@ -840,6 +842,7 @@ HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_014, TestSize.Level1)
     errCode = cursor->getBlob(cursor, 4, blob, 1);
     EXPECT_EQ(errCode, OH_Rdb_ErrCode::RDB_ERR);
 
+    valueObject->destroy(valueObject);
     predicates->destroy(predicates);
     cursor->destroy(cursor);
 }
@@ -857,12 +860,14 @@ HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_015, TestSize.Level1)
     EXPECT_EQ(errCode, RDB_OK);
 
     OH_Predicates *predicates = OH_Rdb_CreatePredicates("test");
+    OH_VObject *valueObject = OH_Rdb_CreateValueObject();
+    int64_t rowId[] = { 5 };
+    valueObject->putInt64(valueObject, rowId, 1);
+    predicates->equalTo(predicates, "id", valueObject);
     OH_Cursor *cursor = OH_Rdb_Query(cursorTestRdbStore_, predicates, NULL, 0);
     EXPECT_NE(cursor, nullptr);
     // An empty blob converts to an empty string for getText and an empty byte array for getBlob.
-    for (int i = 0; i < 5; i++) {
-        cursor->goToNextRow(cursor);
-    }
+    EXPECT_EQ(OH_Rdb_ErrCode::RDB_OK, cursor->goToNextRow(cursor));
     char text[16] = { 0 };
     unsigned char blob[8] = { 0 };
     errCode = cursor->getText(cursor, 4, text, 1);
@@ -871,6 +876,7 @@ HWTEST_F(RdbNativeCursorTest, RDB_Native_cursor_test_015, TestSize.Level1)
     errCode = cursor->getBlob(cursor, 4, blob, 1);
     EXPECT_EQ(errCode, OH_Rdb_ErrCode::RDB_ERR);
 
+    valueObject->destroy(valueObject);
     predicates->destroy(predicates);
     cursor->destroy(cursor);
 }
