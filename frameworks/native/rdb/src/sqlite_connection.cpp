@@ -676,6 +676,7 @@ int32_t SqliteConnection::CheckReplicaIntegrity(const RdbStoreConfig &config)
     }
     connection->slaveConnection_ = conn;
     if (SqliteUtils::IsSupportBinlog(config)) {
+        SqliteUtils::BinlogReplayLock replayLock(config);
         SqliteConnection::ReplayBinlog(config.GetPath(), conn, config, false);
     }
     return connection->VerifySlaveIntegrity();
@@ -2069,6 +2070,7 @@ int32_t SqliteConnection::InnerRepair(const RdbStoreConfig &config)
     }
     connection->slaveConnection_ = conn;
     if (SqliteUtils::IsSupportBinlog(config)) {
+        SqliteUtils::BinlogReplayLock replayLock(config);
         SqliteConnection::ReplayBinlog(config.GetPath(), conn, config, false);
     }
     ret = connection->VerifySlaveIntegrity();
@@ -2097,7 +2099,10 @@ int32_t SqliteConnection::InnerRepair(const RdbStoreConfig &config)
 int SqliteConnection::ExchangeVerify(bool isRestore, const bool isForceRestore)
 {
     if (isRestore) {
-        SqliteConnection::ReplayBinlog(config_);
+        {
+            SqliteUtils::BinlogReplayLock replayLock(config_);
+            SqliteConnection::ReplayBinlog(config_);
+        }
         int err = VerifySlaveIntegrity(isForceRestore);
         if (err != E_OK) {
             return err;
@@ -2880,6 +2885,7 @@ ExchangeStrategy SqliteConnection::ExchangeCompareInTrigger(bool isReplayed)
     // Recovery scenario: both main and slave are empty but the binlog still has pending
     // entries; replay the binlog and re-compare to decide whether to restore.
     if (SqliteUtils::IsSupportBinlog(config_)) {
+        SqliteUtils::BinlogReplayLock replayLock(config_);
         SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, config_, false);
         return ExchangeCompareInTrigger(true);
     }
@@ -2905,6 +2911,7 @@ ExchangeStrategy SqliteConnection::ExchangeCompareWithMainEmpty(bool isReplayed,
     // (skipped when async restore is in use, since the slave count stays stale until it finishes).
     if (SqliteUtils::IsSupportBinlog(config_) && !SqliteUtils::IsUseAsyncRestore(config_, config_.GetPath(),
         SqliteUtils::GetSlavePath(config_))) {
+        SqliteUtils::BinlogReplayLock replayLock(config_);
         SqliteConnection::ReplayBinlog(config_.GetPath(), slaveConnection_, config_, false);
         auto [sRet, sObj] = slaveConnection_->ExecuteForValue(QUERY_TABLE_COUNT_SQL);
         auto [mRet, mObj] = ExecuteForValue(QUERY_TABLE_COUNT_SQL);

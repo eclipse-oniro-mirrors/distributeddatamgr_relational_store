@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <climits>
 #include <cstddef>
 #include <cstdio>
@@ -752,6 +753,38 @@ std::string SqliteUtils::GetBinlogFolderPath(const RdbStoreConfig &config)
         dir.pop_back();
     }
     return dir + '/' + StringUtils::ExtractFileName(config.GetPath()) + BINLOG_FOLDER_SUFFIX;
+}
+
+std::string SqliteUtils::GetBinlogLockPath(const RdbStoreConfig &config)
+{
+    return GetBinlogFolderPath(config) + BINLOG_LOCK_FILE_SUFFIX;
+}
+
+SqliteUtils::BinlogReplayLock::BinlogReplayLock(const RdbStoreConfig &config)
+{
+    auto lockPath = GetBinlogLockPath(config);
+    if (access(lockPath.c_str(), F_OK) != 0) {
+        return;
+    }
+    lock_ = std::make_unique<RdbSecurityManager::KeyFiles>(lockPath);
+    if (lock_->Lock(false) == E_OK) {
+        return;
+    }
+    auto waitStart = std::chrono::steady_clock::now();
+    LOG_INFO("binlog replay is progress, wait before replay for %{public}s",
+        Anonymous(config.GetPath()).c_str());
+    int32_t errCode = lock_->Lock(true);
+    int64_t waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+        waitStart).count();
+    LOG_INFO("binlog lock acquired after %{public}" PRId64 "ms, err:%{public}d, %{public}s", waited, errCode,
+        Anonymous(config.GetPath()).c_str());
+}
+
+SqliteUtils::BinlogReplayLock::~BinlogReplayLock()
+{
+    if (lock_ != nullptr) {
+        lock_->Unlock();
+    }
 }
 
 bool SqliteUtils::IsValidReplicaPath(const std::string &replicaPath)

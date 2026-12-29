@@ -105,6 +105,8 @@ public:
     static void CreateFakeBinlogFiles(int count);
     static void CorruptDbHeader(const std::string &fileName);
     static void WaitForBinlogDelete(int maxTimes = 1000);
+    static void CheckNumber(
+        std::shared_ptr<RdbStore> &store, int num, int errCode = E_OK, const std::string &tableName = "test");
 
     static const std::string databaseName;
     static const std::string slaveDatabaseName;
@@ -173,6 +175,18 @@ bool RdbBinlogExceptionTest::CheckFolderExist(const std::string &path)
         return false;
     }
     return true;
+}
+
+// Query tableName and check that the row count equals num; errCode is the expected return of GetRowCount
+void RdbBinlogExceptionTest::CheckNumber(
+    std::shared_ptr<RdbStore> &store, int num, int errCode, const std::string &tableName)
+{
+    std::shared_ptr<ResultSet> resultSet = store->QuerySql("SELECT * FROM " + tableName);
+    ASSERT_NE(resultSet, nullptr);
+    int countNum;
+    int ret = resultSet->GetRowCount(countNum);
+    EXPECT_EQ(ret, errCode);
+    EXPECT_EQ(num, countNum);
 }
 
 void RdbBinlogExceptionTest::Insert(int64_t start, int count, int dataSize)
@@ -782,4 +796,37 @@ HWTEST_F(RdbBinlogExceptionTest, Rdb_DeleteCorruptSlave_DisableBinlog_001, TestS
     // 3. Cleanup
     conn = nullptr;
     RdbHelper::DeleteRdbStore(dbPath);
+}
+
+/**
+ * @tc.name: RdbBinlogExceptionTest.Rdb_RestoreWaitBinlogReplay_001
+ * @tc.desc: test restore waits for other binlog replay to finish, so that the data restored from slave is complete
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbBinlogExceptionTest, Rdb_RestoreWaitBinlogReplay_001, TestSize.Level2)
+{
+    // 1. Arrange: open a MAIN_REPLICA db and insert enough rows to produce binlog files
+    int errCode = E_OK;
+    RdbStoreConfig config(databaseName);
+    config.SetHaMode(HAMode::MAIN_REPLICA);
+    RdbBinlogExceptionTestOpenCallback helper;
+    RdbBinlogExceptionTest::store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(RdbBinlogExceptionTest::store, nullptr);
+    int64_t id = 1;
+    int count = 10000;
+    int dataSize = 512;
+    Insert(id, count, dataSize);
+
+    // 2. Execute: remove the main db files and reopen, which triggers restore from slave;
+    // the restore must hold the binlog lock and finish binlog replay before slave data is copied back
+    store = nullptr;
+    SqliteUtils::DeleteFile(databaseName);
+    SqliteUtils::DeleteFile(databaseName + "-shm");
+    SqliteUtils::DeleteFile(databaseName + "-wal");
+    SqliteUtils::DeleteFile(databaseName + "-dwr");
+    store = RdbHelper::GetRdbStore(config, 1, helper, errCode);
+    ASSERT_NE(RdbBinlogExceptionTest::store, nullptr);
+
+    // 3. Assert: binlog is fully replayed before restore, so the restored main db is complete
+    CheckNumber(store, count);
 }
