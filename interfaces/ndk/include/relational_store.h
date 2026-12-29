@@ -617,13 +617,9 @@ int OH_Rdb_InsertWithConflictResolution(OH_Rdb_Store *store, const char *table, 
  *
  * @param store Represents a pointer to an {@link OH_Rdb_Store} instance.
  * @param table Represents the target table.
- * @param rows Represents the rows data to be inserted into the table. The data of the rows is read only when this
- *     API is executed. The caller must keep each row valid before this API completes execution; if a row is
- *     destroyed before this API is called, a dangling pointer is dereferenced, which is undefined behavior
- *     (use-after-free) and may crash or produce unexpected results.
+ * @param rows Represents the rows data to be inserted into the table.
  * @param resolution Represents the resolution when conflict occurs.
- * @param changes Represents the number of successful insertions; set to -1 on execution failure, and the
- *     caller must check whether it is less than 0.
+ * @param changes Represents the number of successful insertions.
  * @return Returns the status code of the execution.
  *     <br>Returns RDB_OK if the execution is successful; changes is the number of rows actually inserted.
  *     <br>Returns RDB_E_SQLITE_CONSTRAINT if the insertion violates a constraint; changes is the number of
