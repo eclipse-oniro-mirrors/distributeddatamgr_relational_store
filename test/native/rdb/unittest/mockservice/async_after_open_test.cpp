@@ -19,13 +19,18 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <thread>
 
+#include "common.h"
+#include "rdb_helper.h"
 #include "rdb_manager_mock.h"
+#include "rdb_security_manager.h"
 #include "rdb_service_mock.h"
 #include "rdb_store_impl.h"
+#include "sqlite_utils.h"
 #include "task_executor.h"
 
 using namespace testing;
@@ -36,6 +41,7 @@ using namespace OHOS::DistributedRdb;
 namespace {
 constexpr char ASYNC_DB_PATH[] = "/data/test/async_after_open_inner_open.db";
 constexpr char DEPENDENT_DB_PATH[] = "/data/test/async_after_open_dependency.db";
+constexpr std::chrono::seconds BACKUP_CHECK_TIMEOUT{ 3 };
 
 class AsyncAfterOpenTest : public Test {
 public:
@@ -83,6 +89,42 @@ public:
     {
         return E_OK;
     }
+};
+
+class AsyncReplicaTest : public AsyncAfterOpenTest {
+public:
+    void SetUp() override
+    {
+        AsyncAfterOpenTest::SetUp();
+        ON_CALL(*manager_, GetRdbService(_)).WillByDefault(Return(std::make_pair(E_NOT_SUPPORT, nullptr)));
+        config_.SetHaMode(HAMode::MAIN_REPLICA);
+        ASSERT_EQ(RdbHelper::DeleteRdbStore(config_), E_OK) << "Cannot clear replica test store";
+    }
+
+    void TearDown() override
+    {
+        EXPECT_EQ(RdbHelper::DeleteRdbStore(config_), E_OK) << "Cannot remove replica test store";
+        // RestoreCommon uses a separate backup/restore lock outside the store files.
+        RdbSecurityManager::KeyFiles restoreLock(config_.GetPath() + "backup.restore");
+        EXPECT_EQ(restoreLock.DestroyLock(), E_OK) << "Cannot remove replica restore lock";
+        AsyncAfterOpenTest::TearDown();
+    }
+
+    void CheckAsyncBackup(RdbStoreImpl &store, SlaveStatus initial, SlaveStatus expected)
+    {
+        auto status = std::make_shared<SlaveStatus>(initial);
+        ASSERT_EQ(store.StartAsyncBackupIfNeed(status), E_OK) << "Failed to schedule backup check";
+        // The fixture's single worker runs this marker after the backup check.
+        auto done = std::make_shared<std::promise<void>>();
+        auto ready = done->get_future();
+        auto task = testPool_->Execute([done]() { done->set_value(); });
+        ASSERT_NE(task, OHOS::ExecutorPool::INVALID_TASK_ID) << "Cannot schedule completion marker";
+        ASSERT_EQ(ready.wait_for(BACKUP_CHECK_TIMEOUT), std::future_status::ready) << "Backup check timed out";
+        EXPECT_EQ(*status, expected) << "Unexpected backup status, initial=" << initial;
+    }
+
+    RdbStoreConfig config_{ RDB_TEST_PATH + UnitTest::GetInstance()->current_test_info()->name() + ".db" };
+    AsyncAfterOpenEmptyCallback callback_;
 };
 } // namespace
 
@@ -343,4 +385,48 @@ HWTEST_F(AsyncAfterOpenTest, AfterOpenServiceErrorReturnsConvertedCode, TestSize
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     EXPECT_EQ(store.afterOpenFuture_.wait_for(std::chrono::milliseconds(0)), std::future_status::ready);
+}
+
+/**
+ * @tc.name: Replica_InterruptedBackup_RetriesOnce_001
+ * @tc.desc: An interrupted backup must finish, and matching empty stores must not trigger another backup.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AsyncReplicaTest, Replica_InterruptedBackup_RetriesOnce_001, TestSize.Level1)
+{
+    // 1. Open an empty primary and replica.
+    RdbStoreImpl store(config_);
+    ASSERT_EQ(store.Init(-1, callback_), E_OK) << "Failed to open primary";
+
+    // 2. Retry the interrupted backup.
+    ASSERT_NO_FATAL_FAILURE(CheckAsyncBackup(store, BACKUP_INTERRUPT, BACKUP_FINISHED));
+
+    // 3. A fresh comparison must leave the matching pair alone.
+    CheckAsyncBackup(store, UNDEFINED, UNDEFINED);
+}
+
+/**
+ * @tc.name: Replica_EmptyPrimary_PreservesReplicaForRestore_001
+ * @tc.desc: The async backup check must not overwrite data that only exists in the replica.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AsyncReplicaTest, Replica_EmptyPrimary_PreservesReplicaForRestore_001, TestSize.Level1)
+{
+    // 1. Seed only the replica, leaving the primary empty.
+    RdbStoreImpl store(config_);
+    ASSERT_EQ(store.Init(-1, callback_), E_OK) << "Failed to open primary";
+    {
+        RdbStoreImpl replica{ RdbStoreConfig(SqliteUtils::GetSlavePath(config_)) };
+        ASSERT_EQ(replica.Init(-1, callback_), E_OK) << "Failed to open replica";
+        ASSERT_EQ(replica.ExecuteSql("CREATE TABLE marker AS SELECT 42 AS id"), E_OK) << "Failed to seed replica";
+    }
+
+    // 2. The async path may back up but must leave restoration to the synchronous path.
+    ASSERT_NO_FATAL_FAILURE(CheckAsyncBackup(store, UNDEFINED, UNDEFINED));
+
+    // 3. Restore the surviving data and verify its value on the primary.
+    ASSERT_EQ(store.ExchangeSlaverToMaster(), E_OK) << "Failed to restore from replica";
+    int64_t value = 0;
+    ASSERT_EQ(store.ExecuteAndGetLong(value, "SELECT id FROM marker", {}), E_OK) << "Missing restored table";
+    EXPECT_EQ(value, 42) << "Unexpected restored value";
 }

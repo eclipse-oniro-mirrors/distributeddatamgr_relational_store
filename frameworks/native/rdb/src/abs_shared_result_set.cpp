@@ -117,7 +117,9 @@ int AbsSharedResultSet::GoToRow(int position)
     int rowCnt = 0;
     auto ret = GetRowCount(rowCnt);
     if (ret != E_OK) {
-        LOG_ERROR("GetRowCount ret is %{public}d, rowCount is %{public}d", ret, rowCnt);
+        if (ret != lastErr_) {
+            LOG_ERROR("GetRowCount ret is %{public}d, rowCount is %{public}d", ret, rowCnt);
+        }
         return ret;
     }
 

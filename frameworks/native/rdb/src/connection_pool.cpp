@@ -68,6 +68,7 @@ TmpFileGuard::~TmpFileGuard()
 std::shared_ptr<ConnPool> ConnPool::Create(
     std::shared_ptr<RdbStoreConfig> configHolder, const RdbStoreConfig &config, int &errCode)
 {
+    const auto start = steady_clock::now();
     std::shared_ptr<ConnPool> pool(new (std::nothrow) ConnPool(configHolder, config));
     if (pool == nullptr) {
         LOG_ERROR("ConnPool::Create new failed, pool is nullptr.");
@@ -83,16 +84,18 @@ std::shared_ptr<ConnPool> ConnPool::Create(
         }
         config.SetIter(ITER_V1);
     }
+    const int64_t poolCost = duration_cast<milliseconds>(steady_clock::now() - start).count();
     std::string dbPath;
     (void)SqliteGlobalConfig::GetDbPath(config, dbPath);
+    const auto bundleName = config.GetBundleName();
     LOG_WARN("code:%{public}d app[%{public}s:%{public}s] area[%{public}s] "
              "cfg[%{public}d,%{public}d,%{public}d,%{public}d,%{public}d,%{public}d,%{public}d,%{public}d]"
-             "%{public}s, pathSize:%{public}zu",
-        errCode, config.GetBundleName().c_str(), config.GetModuleName().c_str(),
+             "%{public}s, pathSize:%{public}zu, poolCost:%{public}" PRId64 "ms",
+        errCode, bundleName.empty() ? "none" : bundleName.c_str(), config.GetModuleName().c_str(),
         SqliteUtils::GetArea(dbPath).c_str(), config.GetDBType(), config.GetHaMode(), config.IsEncrypt(),
         config.GetArea(), config.GetSecurityLevel(), config.GetRoleType(), config.IsReadOnly(), config.IsSearchable(),
         SqliteUtils::FormatDebugInfoBrief(Connection::Collect(config),
-        SqliteUtils::Anonymous(config.GetName())).c_str(), dbPath.size());
+        SqliteUtils::Anonymous(config.GetName())).c_str(), dbPath.size(), poolCost);
     return errCode == E_OK ? pool : nullptr;
 }
 

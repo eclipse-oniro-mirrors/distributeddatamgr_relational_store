@@ -112,6 +112,9 @@ std::pair<int32_t, bool> SilentProxyManager::IsSupportSilentFromProxy(
 std::pair<int32_t, bool> SilentProxyManager::IsSupportSilentFromService(
     const std::string &bundleName, const std::string &storeName)
 {
+    if (bundleName.empty()) {
+        return { E_INVALID_ARGS, false };
+    }
     std::string key = bundleName + "service";
     std::set<std::string> cacheConfig;
     std::string dbName = SqliteUtils::RemoveSuffix(storeName);

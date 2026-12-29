@@ -405,6 +405,8 @@ std::pair<int32_t, int32_t> SqliteStatement::Count()
     info.totalRows = -1;
     auto errCode = FillBlockInfo(&info);
     if (errCode != E_OK) {
+        LOG_ERROR("Count failed, db:%{public}s, err:%{public}d",
+            config_ != nullptr ? SqliteUtils::Anonymous(config_->GetPath()).c_str() : "null", errCode);
         return { errCode, INVALID_COUNT };
     }
     return { errCode, info.totalRows };

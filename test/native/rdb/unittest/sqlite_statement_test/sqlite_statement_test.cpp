@@ -433,4 +433,10 @@ HWTEST_F(RdbSqliteStatementTest, S_EmptyStatement_RejectsBlockCount_001, TestSiz
     auto [errCode, count] = statement.Count();
     EXPECT_EQ(errCode, E_INVALID_ARGS) << "Unexpected count error for a null statement";
     EXPECT_EQ(count, Statement::INVALID_COUNT) << "Unexpected row count for a null statement";
+
+    // A failed count must also be safe when there is no database path to log.
+    SqliteStatement noConfig(nullptr);
+    auto [error, rows] = noConfig.Count();
+    EXPECT_EQ(error, E_INVALID_ARGS) << "Missing config changed the null statement error";
+    EXPECT_EQ(rows, Statement::INVALID_COUNT) << "Missing config produced a valid count";
 }

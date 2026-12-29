@@ -247,11 +247,7 @@ std::shared_ptr<RdbStore> RdbStoreManager::GetRdb(const RdbStoreConfig &config)
 
 bool RdbStoreManager::IsConfigInvalidChanged(const std::string &path, RdbStoreConfig &config)
 {
-    if (config.IsMemoryRdb()) {
-        return false;
-    }
-    if (config.GetBundleName().empty()) {
-        LOG_WARN("no bundleName");
+    if (config.IsMemoryRdb() || config.GetBundleName().empty()) {
         return false;
     }
     Param lastParam = GetSyncParam(config);

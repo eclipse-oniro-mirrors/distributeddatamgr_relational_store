@@ -23,6 +23,7 @@
 
 #include "common.h"
 #include "connection_mock.h"
+#include "mock_shared_result_set.h"
 #include "rdb_errno.h"
 #include "rdb_types.h"
 #include "shared_block.h"
@@ -69,8 +70,35 @@ HWTEST_F(SqliteSharedResultSetTest, SharedResultSetPrepare_001, TestSize.Level2)
     EXPECT_CALL(*mockConnection, CreateStatement(_, _, _)).WillOnce(Return(std::make_pair(E_SQLITE_ERROR, nullptr)));
     EXPECT_CALL(*mockConnection, GetLastErrorMsg()).WillOnce(Return("no such table: test"));
     SqliteSharedResultSet resultSet(NowTime(), mockConnection, SELECT_SQL, {}, RESULT_PATH);
-    EXPECT_EQ(resultSet.lastErr_, E_SQLITE_ERROR);
+
+    // Repeated cursor moves must propagate the original failure without preparing again.
+    EXPECT_EQ(resultSet.GoToRow(0), E_SQLITE_ERROR) << "First move lost the prepare error";
+    EXPECT_EQ(resultSet.GoToRow(1), E_SQLITE_ERROR) << "Retry lost the prepare error";
+    EXPECT_EQ(resultSet.lastErr_, E_SQLITE_ERROR) << "Stored error changed after cursor movement";
     EXPECT_EQ(resultSet.GetLastErrorMsg(), "no such table: test");
+}
+
+/**
+ * @tc.name: Shared_GoToRow_CountErrorAllowsRetry_001
+ * @tc.desc: A transient row count failure must reach the caller without poisoning the next cursor move.
+ * @tc.type: FUNC
+ */
+HWTEST_F(SqliteSharedResultSetTest, Shared_GoToRow_CountErrorAllowsRetry_001, TestSize.Level3)
+{
+    // 1. Simulate a failing count request followed by a successful count of zero.
+    MockSharedResultSet result;
+    EXPECT_CALL(result, GetRowCount(_))
+        .WillOnce(Return(E_DATABASE_BUSY))
+        .WillOnce(DoAll(SetArgReferee<0>(0), Return(E_OK)));
+
+    // 2. Retry the same move after the transient failure.
+    EXPECT_EQ(result.GoToRow(0), E_DATABASE_BUSY) << "Count error must reach the caller";
+    EXPECT_EQ(result.GoToRow(0), E_ROW_OUT_RANGE) << "Retry must use the updated row count";
+
+    // 3. Neither attempt may position the cursor on a row.
+    int position = 0;
+    ASSERT_EQ(result.GetRowIndex(position), E_OK) << "Cannot read cursor position";
+    EXPECT_EQ(position, -1) << "Invalid move advanced the cursor";
 }
 
 /**

@@ -15,6 +15,9 @@
 #define LOG_TAG "RdbHelper"
 #include "rdb_helper.h"
 
+#include <chrono>
+#include <cinttypes>
+
 #include "global_resource.h"
 #include "corrupted_handle_manager.h"
 #include "logger.h"
@@ -39,12 +42,15 @@
 namespace OHOS {
 namespace NativeRdb {
 using namespace OHOS::Rdb;
+using namespace std::chrono;
 using Reportor = RdbFaultHiViewReporter;
+constexpr int64_t SLOW_OPEN_THRESHOLD_MS = 1000;
 
 std::shared_ptr<RdbStore> RdbHelper::GetRdbStore(
     const RdbStoreConfig &config, int version, RdbOpenCallback &openCallback, int &errCode)
 {
     DISTRIBUTED_DATA_HITRACE(std::string(__FUNCTION__));
+    const auto start = steady_clock::now();
     SqliteGlobalConfig::InitSqliteGlobalConfig();
     CorruptedHandleManager::GetInstance().PauseCallback();
     auto rdb = RdbStoreManager::GetInstance().GetRdbStore(config, errCode, version, openCallback);
@@ -58,6 +64,11 @@ std::shared_ptr<RdbStore> RdbHelper::GetRdbStore(
             true));
     }
 
+    const int64_t cost = duration_cast<milliseconds>(steady_clock::now() - start).count();
+    if (cost >= SLOW_OPEN_THRESHOLD_MS) {
+        LOG_WARN("Slow open, db:%{public}s, cost:%{public}" PRId64 "ms, err:%{public}d",
+            SqliteUtils::Anonymous(config.GetName()).c_str(), cost, errCode);
+    }
     return rdb;
 }
 

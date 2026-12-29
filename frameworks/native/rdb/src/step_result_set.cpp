@@ -105,7 +105,8 @@ int StepResultSet::PrepareStep()
     if (statement == nullptr || errCode != E_OK) {
         lastErr_ = errCode;
         lastErrMsg_ = conn_->GetLastErrorMsg();
-        LOG_ERROR("CreateStatement failed. sql_ %{public}s!", SqliteUtils::SqlAnonymous(sql_).c_str());
+        LOG_ERROR("CreateStatement failed, err:%{public}d, sql:%{public}s", errCode,
+            SqliteUtils::SqlAnonymous(sql_).c_str());
         return E_STATEMENT_NOT_PREPARED;
     }
 
@@ -192,7 +193,7 @@ int StepResultSet::GoToRow(int position)
 
     if (isSupportCountRow_ && position >= rowCount_) {
         rowPos_ = (position >= rowCount_ && rowCount_ != 0) ? rowCount_ : rowPos_;
-        LOG_ERROR("position[%{public}d] rowCount[%{public}d] rowPos_[%{public}d]!", position, rowCount_, rowPos_);
+        LOG_DEBUG("position[%{public}d] rowCount[%{public}d] rowPos_[%{public}d]!", position, rowCount_, rowPos_);
         SetLastErrorMsg(BuildRowRangeCtx());
         return E_ROW_OUT_RANGE;
     }
@@ -371,6 +372,10 @@ template<typename T>
 int StepResultSet::GetValue(int32_t col, T &value)
 {
     auto [errCode, object] = GetValueObject(col, ValueObject::TYPE_INDEX<decltype(value)>);
+    if (errCode == E_ROW_OUT_RANGE && (rowCount_ == 0 || (rowCount_ > 0 && rowPos_ == rowCount_))) {
+        LOG_DEBUG("Reached end of result set, rowCount:%{public}d, col:%{public}d", rowCount_, col);
+        return errCode;
+    }
     if (errCode != E_OK) {
         LOG_ERROR("ret is %{public}d", errCode);
         return errCode;
