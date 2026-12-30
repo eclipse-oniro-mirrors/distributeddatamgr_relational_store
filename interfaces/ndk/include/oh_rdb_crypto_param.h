@@ -54,19 +54,16 @@ extern "C" {
 typedef enum Rdb_EncryptionAlgo {
     /**
      * @brief Indicates the database is encrypted using RDB_AES_256_GCM.
-     *
      * @since 20
      */
     RDB_AES_256_GCM = 0,
     /**
      * @brief Indicates the database is encrypted using RDB_AES_256_CBC.
-     *
      * @since 20
      */
     RDB_AES_256_CBC,
     /**
-     * @brief Indicates the database is encrypted using RDB_PLAIN_TEXT.
-     *
+     * @brief Indicates the database is not encrypted.
      * @since 22
      */
     RDB_PLAIN_TEXT,
@@ -80,19 +77,16 @@ typedef enum Rdb_EncryptionAlgo {
 typedef enum Rdb_HmacAlgo {
     /**
      * @brief RDB_HMAC_SHA1 algorithm.
-     *
      * @since 20
      */
     RDB_HMAC_SHA1 = 0,
     /**
      * @brief RDB_HMAC_SHA256 algorithm.
-     *
      * @since 20
      */
     RDB_HMAC_SHA256,
     /**
      * @brief RDB_HMAC_SHA512 algorithm.
-     *
      * @since 20
      */
     RDB_HMAC_SHA512,
@@ -106,19 +100,16 @@ typedef enum Rdb_HmacAlgo {
 typedef enum Rdb_KdfAlgo {
     /**
      * @brief RDB_KDF_SHA1 algorithm.
-     *
      * @since 20
      */
     RDB_KDF_SHA1 = 0,
     /**
      * @brief RDB_KDF_SHA256 algorithm.
-     *
      * @since 20
      */
     RDB_KDF_SHA256,
     /**
      * @brief RDB_KDF_SHA512 algorithm.
-     *
      * @since 20
      */
     RDB_KDF_SHA512,
@@ -135,8 +126,8 @@ typedef struct OH_Rdb_CryptoParam OH_Rdb_CryptoParam;
  * @brief Creates an OH_Rdb_CryptoParam instance object.
  *
  * @return Returns a pointer to OH_Rdb_CryptoParam instance when the execution is successful.
- * Otherwise, nullptr is returned. The memory must be released through the OH_Rdb_DestroyCryptoParam
- * interface after the use is complete.
+ *     <br>Otherwise, NULL is returned. The memory must be released through the OH_Rdb_DestroyCryptoParam
+ *     interface after the use is complete.
  * @see OH_Rdb_DestroyCryptoParam.
  * @since 20
  */
@@ -147,8 +138,8 @@ OH_Rdb_CryptoParam *OH_Rdb_CreateCryptoParam(void);
  *
  * @param param Represents a pointer to an instance of OH_Rdb_CryptoParam.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
  */
 int OH_Rdb_DestroyCryptoParam(OH_Rdb_CryptoParam *param);
@@ -160,8 +151,8 @@ int OH_Rdb_DestroyCryptoParam(OH_Rdb_CryptoParam *param);
  * @param key Represents a pointer to array data.
  * @param length Represents the size of key array.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
  */
 int OH_Crypto_SetEncryptionKey(OH_Rdb_CryptoParam *param, const uint8_t *key, int32_t length);
@@ -170,10 +161,10 @@ int OH_Crypto_SetEncryptionKey(OH_Rdb_CryptoParam *param, const uint8_t *key, in
  * @brief Sets the number of KDF iterations used when opening an encrypted database.
  *
  * @param param Represents a pointer to an instance of OH_Rdb_CryptoParam.
- * @param iteration Represents a pointer to array data.
+ * @param iteration Represents iterations times.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
  */
 int OH_Crypto_SetIteration(OH_Rdb_CryptoParam *param, int64_t iteration);
@@ -184,8 +175,8 @@ int OH_Crypto_SetIteration(OH_Rdb_CryptoParam *param, int64_t iteration);
  * @param param Represents a pointer to an instance of OH_Rdb_CryptoParam.
  * @param algo Represents the encryption algorithm.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
  */
 int OH_Crypto_SetEncryptionAlgo(OH_Rdb_CryptoParam *param, int32_t algo);
@@ -196,8 +187,8 @@ int OH_Crypto_SetEncryptionAlgo(OH_Rdb_CryptoParam *param, int32_t algo);
  * @param param Represents a pointer to an instance of OH_Rdb_CryptoParam.
  * @param algo Represents the HMAC algorithm.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
  */
 int OH_Crypto_SetHmacAlgo(OH_Rdb_CryptoParam *param, int32_t algo);
@@ -208,8 +199,8 @@ int OH_Crypto_SetHmacAlgo(OH_Rdb_CryptoParam *param, int32_t algo);
  * @param param Represents a pointer to an instance of OH_Rdb_CryptoParam.
  * @param algo Represents the KDF algorithm.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
  */
 int OH_Crypto_SetKdfAlgo(OH_Rdb_CryptoParam *param, int32_t algo);
@@ -218,10 +209,10 @@ int OH_Crypto_SetKdfAlgo(OH_Rdb_CryptoParam *param, int32_t algo);
  * @brief Sets the page size used when opening an encrypted database.
  *
  * @param param Represents a pointer to an instance of OH_Rdb_CryptoParam.
- * @param size Represents the page size.
+ * @param size Represents the page size, in bytes.
  * @return Returns the error code.
- *         Returns {@link RDB_OK} if the execution is successful.
- *         Returns {@link RDB_E_INVALID_ARGS} if invalid input parameter.
+ *     <br>Returns RDB_OK if the execution is successful.
+ *     <br>Returns RDB_E_INVALID_ARGS if invalid input parameter.
  * @since 20
  */
 int OH_Crypto_SetCryptoPageSize(OH_Rdb_CryptoParam *param, int64_t size);

@@ -117,4 +117,6 @@ typedef struct OH_VObject {
 };
 #endif
 
+/** @} */
+
 #endif // OH_VALUE_OBJECT_H
