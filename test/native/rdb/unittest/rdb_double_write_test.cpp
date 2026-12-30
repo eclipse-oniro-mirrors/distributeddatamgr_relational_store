@@ -2671,10 +2671,9 @@ HWTEST_F(RdbDoubleWriteTest, MainReplica_BackupCustomPathSucceeds_013, TestSize.
     Insert(10, 5);
 
     // No restoring mark and no held key file: GetStatement succeeds, so the backup
-    // runs through the ATTACH path guarded by the null check.
-    EXPECT_EQ(store->Backup("backup_ok.db", {}), E_OK);
+    // runs through the ATTACH path guarded by the null check. The destination is
+    // an absolute path so the cleanup below deletes the same file.
+    EXPECT_EQ(store->Backup(RDB_TEST_PATH + "backup_ok.db", {}), E_OK);
 
-    remove("backup_ok.db");
-    remove("backup_ok.db-wal");
-    remove("backup_ok.db-shm");
+    RdbHelper::DeleteRdbStore(RDB_TEST_PATH + "backup_ok.db", false);
 }
