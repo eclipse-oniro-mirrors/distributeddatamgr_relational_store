@@ -552,6 +552,16 @@ void RdbStoreConfig::SetSearchable(bool isSearchable)
     isSearchable_ = isSearchable;
 }
 
+uint32_t RdbStoreConfig::GetSearchAutoSyncInterval() const
+{
+    return searchAutoSyncInterval_;
+}
+
+void RdbStoreConfig::SetSearchAutoSyncInterval(uint32_t intervalMs)
+{
+    searchAutoSyncInterval_ = intervalMs;
+}
+
 SilentAccessibleStatus RdbStoreConfig::GetSilentAccessibleStatus() const
 {
     if (!isSilentAccessible_.has_value()) {

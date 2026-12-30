@@ -20,6 +20,7 @@
 
 #include "iremote_broker.h"
 #include "iremote_object.h"
+#include "itypes_util.h"
 #include "message_parcel.h"
 #include "rdb_manager_impl.h"
 #include "rdb_service.h"
@@ -260,5 +261,75 @@ HWTEST_F(RdbServiceProxyTest, RequestFullDataDonation_SendRequestFail, TestSize.
 
     int32_t ret = proxy->RequestFullDataDonation(param, true);
     EXPECT_EQ(ret, RDB_ERROR);
+}
+
+namespace {
+// Unmarshal a RegisterMatrix request exactly like the stub does (param, then the trailing
+// interval) and write a reply in the stub's layout.
+bool HandleRegisterMatrixRequest(MessageParcel &data, MessageParcel &reply, uint32_t &capturedInterval)
+{
+    // The stub's OnRemoteRequest consumes the interface token before dispatching to OnRegisterMatrix.
+    if (data.ReadInterfaceToken().empty()) {
+        return false;
+    }
+    RdbSyncerParam sent;
+    uint32_t interval = 0;
+    if (!ITypesUtil::Unmarshal(data, sent, interval)) {
+        return false;
+    }
+    capturedInterval = interval;
+    return ITypesUtil::Marshal(reply, static_cast<int32_t>(RDB_OK), std::string(),
+        std::map<std::string, uint64_t>(), uint64_t(0));
+}
+}
+
+/**
+ * @tc.name: RegisterMatrix_WithInterval
+ * @tc.desc: RegisterMatrix writes the configured interval as the trailing uint32 of the request.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbServiceProxyTest, RegisterMatrix_WithInterval, TestSize.Level2)
+{
+    sptr<MockIRemoteObject> mockRemote = new MockIRemoteObject();
+    uint32_t capturedInterval = 999;
+    mockRemote->SetSendRequestCallback([&capturedInterval](uint32_t code, MessageParcel &data,
+        MessageParcel &reply, MessageOption &option) {
+        return HandleRegisterMatrixRequest(data, reply, capturedInterval) ? 0 : -1;
+    });
+
+    std::shared_ptr<RdbServiceProxy> proxy = std::make_shared<RdbServiceProxy>(mockRemote);
+    RdbSyncerParam param;
+    param.bundleName_ = "com.example.test";
+    param.storeName_ = "test.db";
+
+    MatrixFileInfo fileInfo;
+    int32_t ret = proxy->RegisterMatrix(param, fileInfo, 500);
+    EXPECT_EQ(ret, RDB_OK);
+    EXPECT_EQ(capturedInterval, 500u);
+}
+
+/**
+ * @tc.name: RegisterMatrix_DefaultInterval
+ * @tc.desc: RegisterMatrix without an explicit interval writes the default 0 as the trailing field.
+ * @tc.type: FUNC
+ */
+HWTEST_F(RdbServiceProxyTest, RegisterMatrix_DefaultInterval, TestSize.Level2)
+{
+    sptr<MockIRemoteObject> mockRemote = new MockIRemoteObject();
+    uint32_t capturedInterval = 999;
+    mockRemote->SetSendRequestCallback([&capturedInterval](uint32_t code, MessageParcel &data,
+        MessageParcel &reply, MessageOption &option) {
+        return HandleRegisterMatrixRequest(data, reply, capturedInterval) ? 0 : -1;
+    });
+
+    std::shared_ptr<RdbServiceProxy> proxy = std::make_shared<RdbServiceProxy>(mockRemote);
+    RdbSyncerParam param;
+    param.bundleName_ = "com.example.test";
+    param.storeName_ = "test.db";
+
+    MatrixFileInfo fileInfo;
+    int32_t ret = proxy->RegisterMatrix(param, fileInfo);
+    EXPECT_EQ(ret, RDB_OK);
+    EXPECT_EQ(capturedInterval, 0u);
 }
 } // namespace Test

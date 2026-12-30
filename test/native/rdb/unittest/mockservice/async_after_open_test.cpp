@@ -303,7 +303,7 @@ HWTEST_F(AsyncAfterOpenTest, RegisterMatrixServiceNotFoundRetries, TestSize.Leve
         return calls.fetch_add(1) == 0 ? std::make_pair(E_SERVICE_NOT_FOUND, std::shared_ptr<RdbService>())
                                        : std::make_pair(E_OK, service);
     }));
-    EXPECT_CALL(*service, RegisterMatrix(_, _)).WillRepeatedly(Return(E_OK));
+    EXPECT_CALL(*service, RegisterMatrix(_, _, _)).WillRepeatedly(Return(E_OK));
 
     auto config = MakeConfig("/data/test/register_matrix_retry.db");
     RdbSyncerParam param;

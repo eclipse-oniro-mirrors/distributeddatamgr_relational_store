@@ -437,10 +437,12 @@ int32_t RdbServiceProxy::AfterOpen(const RdbSyncerParam &param)
     return status;
 }
 
-int32_t RdbServiceProxy::RegisterMatrix(const RdbSyncerParam &param, MatrixFileInfo &fileInfo)
+int32_t RdbServiceProxy::RegisterMatrix(
+    const RdbSyncerParam &param, MatrixFileInfo &fileInfo, uint32_t autoSyncIntervalMs)
 {
     MessageParcel reply;
-    int32_t status = IPC_SEND(static_cast<uint32_t>(RdbServiceCode::RDB_SERVICE_CMD_REGISTER_MATRIX), reply, param);
+    int32_t status = IPC_SEND(static_cast<uint32_t>(RdbServiceCode::RDB_SERVICE_CMD_REGISTER_MATRIX), reply, param,
+        autoSyncIntervalMs);
     if (status != RDB_OK) {
         LOG_ERROR("status:%{public}d, bundleName:%{public}s, storeName:%{public}s", status, param.bundleName_.c_str(),
             SqliteUtils::Anonymous(param.storeName_).c_str());
